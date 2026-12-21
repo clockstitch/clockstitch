@@ -58,7 +58,7 @@
     "istanbul-lib-instrument": "^6.0.3",
     "istanbul-lib-report": "^3.0.1",
     "istanbul-reports": "^3.2.0",
-    "lucide-react": "1.90.0",
+    "lucide-react": "1.91.0",
     "node-api-headers": "1.9.0",
     "parse5": "8.1.1",
     "playwright": "1.66.0",
