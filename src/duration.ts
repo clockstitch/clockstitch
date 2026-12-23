@@ -1,4 +1,5 @@
-import { addDays, type Entry } from './model';
+import { addDays, dayStart, type Entry } from './model';
+import { local, readLocal } from './time-format';
 
 export const minute = 60000;
 export type TimeRange = { start: number; end: number };
@@ -96,4 +97,17 @@ export function suggestRange(
   }
   consider(limit);
   return best;
+}
+
+// The first time the clock shows this time after the start: later that day
+// or, when it is earlier than the start, the next day. NaN if it is invalid
+// or equal to the start.
+export function endAfter(start: number, time: string) {
+  const day = dayStart(start);
+  for (const date of [day, addDays(day, 1)]) {
+    const end = readLocal(local(date).slice(0, 11) + time);
+    if (!(end <= start)) return end;
+    if (end === start) break;
+  }
+  return NaN;
 }

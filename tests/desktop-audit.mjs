@@ -16,9 +16,11 @@ import {
   tempHome,
   clean,
   click,
+  discardChanges,
   getState,
   actionTimeout,
   saveWindowCoverage,
+  dialogsClosed,
 } from './desktop-fixture.mjs';
 
 const home = await tempHome();
@@ -87,6 +89,8 @@ try {
   const go = (name) => click(p, name);
   await audit('Welcome');
   await go('Create your first project');
+  // The first project starts by default. This audit starts it from the list.
+  await p.getByRole('checkbox', { name: 'Start timer now', checked: true }).uncheck();
   await p.getByLabel('Project name').fill('Studio');
   await p.getByText('Color and icon', { exact: true }).click();
   for (const swatch of await p.locator('input[name=color]').all()) await swatch.click();
@@ -122,7 +126,7 @@ try {
     .waitFor();
   assert.ok(await stoppedNote.evaluate((el) => document.activeElement === el));
   await go('Save note');
-  await p.getByRole('dialog').waitFor({ state: 'detached' });
+  await dialogsClosed(p);
   assert.equal((await getState(p)).entries[0].note, 'Keep this draft1');
   await go('Start Studio');
   await audit('Timers');
@@ -134,9 +138,9 @@ try {
   await audit('Add time');
   await go('Set start time');
   await go('Change day');
-  await p.getByRole('button', { name: 'Add note' }).press('Enter');
+  await p.getByRole('button', { name: 'Add note', exact: true }).press('Enter');
   await p.locator('textarea[name=note]:focus').waitFor();
-  await go('Close');
+  await discardChanges(p, () => go('Close'));
   const showMini = async () => {
     await p.evaluate(() => window.clockstitch.show('tray'));
     if (app.windows().length < 2) await app.waitForEvent('window', { timeout: actionTimeout });
@@ -333,6 +337,15 @@ try {
         assert.equal(await p.locator('.news-row :is(button, a)').count(), 0, 'Read-only release ' + version);
         assert.equal(await p.locator('.news-versions [aria-pressed="true"]').count(), 1);
         assert(await p.locator('.news-versions').evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+        assert(
+          await p
+            .locator('.news-versions')
+            .evaluate(
+              (el) =>
+                el.nextElementSibling.getBoundingClientRect().top - el.getBoundingClientRect().bottom >= 12,
+            ),
+          'Releases need space below their tabs',
+        );
       }
       assert(await releaseButton('Older release').isDisabled());
       await go('Newer release');
@@ -665,7 +678,7 @@ try {
   await p.getByRole('dialog', { name: 'Add time' }).getByRole('combobox').selectOption('1');
   await p.getByLabel('Hours', { exact: true }).fill('1');
   await p.getByText(/No free time fits/).waitFor();
-  await go('Cancel');
+  await discardChanges(p);
   await app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler('history');
     globalThis.reads = 0;

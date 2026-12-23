@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, Eye, EyeOff } from 'lucide-react';
 import { monthStart, dateKey, price, type Money } from '../billing';
-import type { BillingReport, BudgetPace, ProjectSummary } from '../billing-report';
+import type { BilledPeriod, BillingReport, BudgetPace, ProjectSummary } from '../billing-report';
 import type { Charge } from '../ledger';
-import { addDays, dayStart, summary, type Project } from '../model';
+import { addDays, dayStart, summary, type Action, type Project } from '../model';
 import { OtherMonths, SeriesToggle, TrendAmount, type ProjectTrend } from './SeriesLegend';
 import {
   api,
@@ -20,6 +20,17 @@ import {
 } from './shared';
 import { budgetTime } from '../budget';
 import { MeterBar, money, moneyList, useReport } from './Billing';
+import {
+  BilledDetails,
+  BilledStatus,
+  billableWork,
+  MarkBilled,
+  UnmarkBilled,
+  type BillableWork,
+} from './BillingLocks';
+import { zoneLabel } from './BillingSettings';
+import { reportQuery } from './ReportOptions';
+import { DateInput } from './TimeInput';
 import { BudgetChart } from './BudgetChart';
 import { type Metric, withLiveTime } from '../report-graphs';
 import {
@@ -38,8 +49,8 @@ import {
 
 export function MonthPicker({ ui }: { ui: UI }) {
   const month = monthStart(ui.date),
-    latest = monthStart(ui.now),
-    today = dayStart(ui.now);
+    { today } = ui,
+    latest = monthStart(today);
   function select(t: number) {
     ui.setDate(t === latest ? today : t);
   }
@@ -55,15 +66,17 @@ export function MonthPicker({ ui }: { ui: UI }) {
       </button>
       <label className="datelabel">
         <span aria-live="polite">{monthName(month)}</span>
-        <input
+        <DateInput
           type="month"
           aria-label="Choose month"
           value={dateKey(month).slice(0, 7)}
           max={dateKey(latest).slice(0, 7)}
           min="1970-01"
-          onChange={(e) => {
-            const t = Date.parse(e.target.value + '-01T00:00');
-            if (t >= 0 && t <= latest) select(t);
+          change={(value) => {
+            const t = Date.parse(value + '-01T00:00');
+            const valid = t >= 0 && t <= latest;
+            if (valid) select(t);
+            return valid;
           }}
         />
       </label>
@@ -240,40 +253,50 @@ export function DayEntries({
   ui,
   projectId,
   reviews,
+  range = { from: ui.date, until: addDays(ui.date, 1) },
 }: {
   ui: UI;
   projectId: number;
   reviews?: Map<number, ReactNode>;
+  // A billing date in another time zone starts at a different instant.
+  range?: { from: number; until: number };
 }) {
-  const { state, date, now } = ui;
-  const until = addDays(date, 1);
+  const { state, now } = ui;
+  const { from, until } = range;
   if (ui.historyStatus)
     return <small>{ui.historyStatus === 'error' ? 'Entries unavailable' : 'Loading entries…'}</small>;
   const entries = state.entries.filter(
-    (e) => e.projectId === projectId && Math.min(e.end ?? now, until) > Math.max(e.start, date),
+    (e) => e.projectId === projectId && Math.min(e.end ?? now, until) > Math.max(e.start, from),
   );
   return (
     <ul className="report-entries" aria-label="Time entries">
       {entries.map((e) => {
         const end = e.end ?? now;
         const running = e.end === null && end < until;
-        const elapsed = Math.min(end, until) - Math.max(e.start, date);
+        const elapsed = Math.min(end, until) - Math.max(e.start, from);
         // A short entry can start and stop within the same clock minute.
         const precise =
           elapsed < 60_000 ||
           (state.settings.seconds && (e.start % 60_000 !== 0 || (!running && end % 60_000 !== 0)));
         return (
           <li key={e.id}>
-            <span className="entry-range">
-              {e.start < date ? 'Earlier' : clock(e.start, precise)} –{' '}
-              {end >= until ? 'Next day' : running ? 'Now' : clock(end, precise)}
-            </span>
-            <span className="entry-note">{e.note}</span>
-            <strong className={'mono' + (running ? ' on' : ' entry-time')} title={duration(elapsed)}>
-              {running
-                ? duration(elapsed, state.settings.seconds || elapsed < 60_000)
-                : entryTime(elapsed, state.settings.seconds)}
-            </strong>
+            <button
+              className="entry-open"
+              title="Edit time entry"
+              onClick={() => ui.open({ kind: 'session', entry: e, date: dayStart(Math.max(e.start, from)) })}
+            >
+              <span className="entry-range">
+                {e.start < from ? 'Earlier' : clock(e.start, precise)} –{' '}
+                {end >= until ? 'Next day' : running ? 'Now' : clock(end, precise)}
+              </span>
+              <span className="entry-note">{e.note}</span>
+              <strong className={'mono' + (running ? ' on' : ' entry-time')} title={duration(elapsed)}>
+                {running
+                  ? duration(elapsed, state.settings.seconds || elapsed < 60_000)
+                  : entryTime(elapsed, state.settings.seconds)}
+              </strong>
+              {icons.edit}
+            </button>
             {reviews?.get(e.id)}
           </li>
         );
@@ -299,13 +322,20 @@ export function DailyBreakdown({
         {dateLabel(d.day, true)}
       </button>
       <small>
-        {span(d.tracked + (d.day === dayStart(ui.now) ? extra : 0))} tracked
+        {span(d.tracked + (d.day === ui.today ? extra : 0))} tracked
         {ui.billingEnabled && ' · ' + span(d.billable) + ' billable'}
       </small>
     </div>
   ));
 }
 
+type ProjectActions = {
+  decide: Decide;
+  openDay: (day: number) => void;
+  range: { from: number; until: number };
+  work?: BillableWork;
+  billed?: ReactNode;
+};
 function ProjectLine({
   ui,
   item,
@@ -318,7 +348,10 @@ function ProjectLine({
   budget,
   decide,
   openDay,
-}: {
+  range,
+  billed,
+  work,
+}: ProjectActions & {
   ui: UI;
   item: ReportRow;
   maxHours: number;
@@ -328,8 +361,6 @@ function ProjectLine({
   mix?: ProjectMix;
   onExpand: (open: boolean) => void;
   budget?: ReactNode;
-  decide: Decide;
-  openDay: (day: number) => void;
 }) {
   const { project: p } = item;
   const hidden = !showMoney;
@@ -337,6 +368,7 @@ function ProjectLine({
     r.rate === null ? 'Rate not set' : money(r.rate, r.currency, true) + '/hr',
   );
   const pending = item.overages.filter((r) => r.status === 'pending').length;
+  const changed = !!work?.periods.some((period) => period.change);
   const status = !ui.billingEnabled
     ? ''
     : item.rates.length
@@ -360,6 +392,7 @@ function ProjectLine({
           className={trend ? 'trend-summary' : 'billing-line'}
           id={'overages-' + p.id}
           data-pending={pending > 0 || undefined}
+          data-changed={changed || undefined}
         >
           {trend ? (
             <>
@@ -422,6 +455,10 @@ function ProjectLine({
           <span className="line-state">
             {pending ? (
               <span className="needs-review">{pending} pending</span>
+            ) : changed ? (
+              <span className="needs-review">Changed</span>
+            ) : work?.periods.length ? (
+              <small>{work.open.count ? 'Partly billed' : 'Billed'}</small>
             ) : item.capped > 0 ? (
               <small>Capped</small>
             ) : item.overages.length > 0 ? (
@@ -444,7 +481,15 @@ function ProjectLine({
           )}
         </div>
       )}
-      <ProjectDetails item={item} ui={ui} budget={budget} decide={decide} openDay={openDay} />
+      <ProjectDetails
+        item={item}
+        ui={ui}
+        budget={budget}
+        decide={decide}
+        openDay={openDay}
+        range={range}
+        billed={billed}
+      />
     </ReportProject>
   );
 }
@@ -455,13 +500,9 @@ function ProjectDetails({
   budget,
   decide,
   openDay,
-}: {
-  item: ReportRow;
-  ui: UI;
-  budget?: ReactNode;
-  decide: Decide;
-  openDay: (day: number) => void;
-}) {
+  range,
+  billed,
+}: ProjectActions & { item: ReportRow; ui: UI; budget?: ReactNode }) {
   const entryReviews = new Map<number, ReactNode>();
   const reviews: ReactNode[] = [];
   for (const [i, row] of item.overages.entries()) {
@@ -488,10 +529,11 @@ function ProjectDetails({
       {ui.period === 'day' && (
         <>
           {counts}
-          <DayEntries ui={ui} projectId={item.projectId} reviews={entryReviews} />
+          <DayEntries ui={ui} projectId={item.projectId} reviews={entryReviews} range={range} />
         </>
       )}
       {reviews}
+      {billed}
       {ui.period !== 'day' && (
         <details className="day-totals" open={!budget}>
           <summary>
@@ -505,8 +547,16 @@ function ProjectDetails({
   );
 }
 
-export function ReportExport({ ui }: { ui: UI }) {
+export function ReportExport({ ui, notes, children }: { ui: UI; notes: boolean; children: ReactNode }) {
+  const query = reportQuery(ui);
+  // A result belongs to the report that was on screen when it was exported.
+  const view = JSON.stringify([query, ui.billingEnabled, notes]);
+  const shown = useRef(view);
   const [status, setStatus] = useState('');
+  useLayoutEffect(() => {
+    shown.current = view;
+    setStatus('');
+  }, [view]);
   const busy = status === 'Saving…';
   const hidden = !!ui.state.billing?.hideAmounts;
   const exportLabel = !ui.billingEnabled
@@ -516,15 +566,16 @@ export function ReportExport({ ui }: { ui: UI }) {
       : 'Export billing CSV';
   const saved = !ui.billingEnabled ? 'Time CSV saved' : hidden ? 'Hours CSV saved' : 'Billing CSV saved';
   async function save() {
+    const finish = (message: string) => shown.current === view && setStatus(message);
     setStatus('Saving…');
     try {
       const result = await api.billingCsv(
-        { day: ui.date, period: ui.period, trackingOnly: !ui.billingEnabled },
+        { ...query, trackingOnly: !ui.billingEnabled, notes },
         ui.state.revision,
       );
-      setStatus(result.error ?? (result.canceled ? '' : saved));
+      finish(result.error ?? (result.canceled ? '' : saved));
     } catch {
-      setStatus('Could not save the report CSV. Try again.');
+      finish('Could not save the report CSV. Try again.');
     }
   }
   return (
@@ -539,13 +590,19 @@ export function ReportExport({ ui }: { ui: UI }) {
                 ? 'Show rates and earnings and include them in CSV exports'
                 : 'Hide rates and earnings and export hours only'
             }
-            onClick={() => ui.act({ kind: 'hideAmounts', value: !hidden })}
+            onClick={() => void ui.act({ kind: 'hideAmounts', value: !hidden })}
           >
             {hidden ? <Eye /> : <EyeOff />}
             {hidden ? 'Show amounts' : 'Hide amounts'}
           </button>
         )}
-        <button className="outline" title={exportLabel} disabled={busy} onClick={save}>
+        {children}
+        <button
+          className="outline"
+          title={exportLabel + (notes ? ' with notes' : '')}
+          disabled={busy}
+          onClick={() => void save()}
+        >
           <Download />
           {exportLabel}
         </button>
@@ -566,7 +623,7 @@ export function BillingReportView({
   openDay: (day: number) => void;
   charts: ChartState;
 }) {
-  const { report, failed, retry } = useReport(ui, ui.period);
+  const { report, failed, retry } = useReport(ui, reportQuery(ui));
   const container = useRef<HTMLDivElement>(null);
   const [sort, setSort] = useState<{ metric: Metric; descending: boolean; currency?: string }>({
     metric: 'tracked',
@@ -583,20 +640,37 @@ export function BillingReportView({
       container.current?.querySelector<HTMLElement>('.trend button[aria-pressed=true]')?.focus();
     focusMonth.current = false;
   }, [report]);
-  const [review, setReview] = useState<{ projectId: number; revision: number; height: number }>();
-  const decide: Decide = async ({ projectId, reviewKey }, decision) => {
+  const [review, setReview] = useState<{
+    projectId?: number;
+    expand: boolean;
+    revision: number;
+    height: number;
+  }>();
+  const [marking, setMarking] = useState<{ report: BillingReport; projectId?: number }>();
+  const [unmarking, setUnmarking] = useState<{
+    report: BillingReport;
+    project: Project;
+    period: BilledPeriod;
+  }>();
+  async function save(action: Action, projectId?: number, expand = false) {
     // The worker rebuilds totals after a decision. Preserve space for the
-    // report and restore keyboard focus to the project being reviewed.
-    setReview({ projectId, revision: ui.state.revision + 1, height: container.current!.offsetHeight });
-    const saved = await ui.act({ kind: 'reviewBilling', projectId, key: reviewKey!, decision });
-    if (!saved) setReview(undefined);
-  };
+    // report and restore keyboard focus to the project being changed.
+    setReview({
+      projectId,
+      expand,
+      revision: ui.state.revision + 1,
+      height: container.current!.offsetHeight,
+    });
+    if (!(await ui.act(action))) setReview(undefined);
+  }
+  const decide: Decide = ({ projectId, reviewKey }, decision) =>
+    void save({ kind: 'reviewBilling', projectId, key: reviewKey!, decision }, projectId);
   useLayoutEffect(() => {
     if (!review || !report || ui.state.revision < review.revision) return;
-    if (ui.state.revision === review.revision && document.activeElement === document.body) {
+    if (ui.state.revision === review.revision && document.activeElement?.matches('body, main h1')) {
       const row = document.getElementById('overages-' + review.projectId);
-      if (row?.dataset.pending) row.closest('details')!.open = true;
-      row?.focus();
+      if (row && (review.expand || row.dataset.pending)) row.closest('details')!.open = true;
+      (row ?? container.current?.querySelector<HTMLElement>('.billed-status'))?.focus();
     }
     setReview(undefined);
   }, [review, report, ui.state.revision]);
@@ -619,7 +693,11 @@ export function BillingReportView({
   const hidden = !!ui.state.billing?.hideAmounts;
   // Only open timers keep advancing between commits. Completed charges stay
   // fixed while the displayed project hours follow the same clock as Timers.
-  const extra = summary(ui.state.entries, Math.max(at, from), until, ui.now);
+  const range = report.zone ?? { from, until };
+  const today = report.zone?.today ?? dayStart(ui.now);
+  const { projects: chosen } = ui.reportScope;
+  const shown = chosen ? ui.state.entries.filter((e) => chosen.includes(e.projectId)) : ui.state.entries;
+  const extra = summary(shown, Math.max(at, range.from), range.until, ui.now);
   const financial = ui.billingEnabled;
   const monthly = ui.period === 'month';
   const running = t.running + extra.total;
@@ -640,22 +718,26 @@ export function BillingReportView({
     }
     return row;
   });
+  const work = financial ? rows.map((row) => billableWork(row, ui.state.entries, range, ui.now)) : [];
+  const changed = work.filter((item) => item.periods.some((period) => period.change)).length;
   const budgets = new Map<number, BudgetPace>();
   for (const budget of report.budgets) {
     if (financial || budget.budget.basis === 'tracked') budgets.set(budget.projectId, budget);
   }
   const reported = new Set(rows.map((r) => r.projectId));
   const unused = [...budgets.values()].filter((b) => !reported.has(b.projectId));
-  const through = dayStart(Math.max(from, Math.min(at, until - 1)));
+  const through = dayStart(Math.max(from, Math.min(report.zone?.today ?? at, until - 1)));
   const chart = (meter?: BudgetPace) =>
-    meter && <BudgetChart meter={meter} through={through} current={through === dayStart(ui.now)} />;
+    meter && <BudgetChart meter={meter} through={through} current={through === today} />;
   const showBudget = rows.some((r) => r.meter);
   const maxHours = rows.reduce((max, r) => Math.max(max, r.tracked, financial ? r.billable : 0), 1);
   const codes = showMoney ? Object.keys(t.earnings).sort() : [];
   const { options } = charts;
   const mixing = monthly && !options.month.hidden && options.view === 'mix';
-  const reviewNext = () => {
-    const row = container.current?.querySelector<HTMLElement>('.billing-project > summary[data-pending]');
+  const showNext = (state: 'pending' | 'changed') => {
+    const row = container.current?.querySelector<HTMLElement>(
+      '.billing-project > summary[data-' + state + ']',
+    );
     if (!row) return;
     row.closest('details')!.open = true;
     row.focus({ preventScroll: true });
@@ -677,7 +759,7 @@ export function BillingReportView({
     if (month === from) return;
     setPinned({ trend: points, revision: ui.state.revision, day: dayStart(at) });
     focusMonth.current = true;
-    ui.setDate(month === monthStart(ui.now) ? dayStart(ui.now) : month);
+    ui.setDate(month === monthStart(today) ? today : month);
   };
 
   const explanation = (
@@ -725,8 +807,21 @@ export function BillingReportView({
               </p>
             )}
           </div>
-          <button className="outline" onClick={reviewNext}>
+          <button className="outline" onClick={() => showNext('pending')}>
             Review overages <ChevronRight />
+          </button>
+        </div>
+      )}
+      {changed > 0 && (
+        <div className="spread review-callout">
+          <p className="review-note">
+            <strong>
+              Entries changed in {changed} billed {changed === 1 ? 'project' : 'projects'}
+            </strong>{' '}
+            · Totals still show what was billed
+          </p>
+          <button className="outline" onClick={() => showNext('changed')}>
+            Show changes <ChevronRight />
           </button>
         </div>
       )}
@@ -748,9 +843,29 @@ export function BillingReportView({
             {t.excluded > 0 && ' · ' + span(t.excluded) + ' excluded'}
           </p>
         )}
+        {report.zone && ui.state.billing?.zone && (
+          <p>Dates follow the billing time zone, {zoneLabel(ui.state.billing.zone)}.</p>
+        )}
       </div>
+      <BilledStatus work={work} showMoney={showMoney} mark={() => setMarking({ report })} />
     </>
   );
+  const billing = (projectId: number) => {
+    const item = work.find(({ project }) => project.id === projectId);
+    if (!item) return {};
+    const { project } = item;
+    return {
+      work: item,
+      billed: (
+        <BilledDetails
+          work={item}
+          showMoney={showMoney}
+          mark={() => setMarking({ report, projectId })}
+          unmark={(period) => setUnmarking({ report, project, period })}
+        />
+      ),
+    };
+  };
   const list = (trend?: ProjectTrend) => {
     const requested = mixing ? options.currency : sort.currency;
     const currency = trend?.currency ?? (requested && codes.includes(requested) ? requested : codes[0]);
@@ -878,6 +993,8 @@ export function BillingReportView({
                 budget={chart(budgets.get(item.projectId))}
                 decide={decide}
                 openDay={openDay}
+                range={range}
+                {...billing(item.projectId)}
               />
             ))}
             {!projects.length && !mix && <div className="blank">No time tracked in this period</div>}
@@ -885,7 +1002,9 @@ export function BillingReportView({
         </div>
         {!!unused.length && (
           <section className="unused-budgets" aria-label="Other project budgets">
-            <div className="groupname">Projects without entries this {ui.period}</div>
+            <div className="groupname">
+              Projects without entries {ui.period === 'custom' ? 'in these dates' : 'this ' + ui.period}
+            </div>
             {unused.map((meter) => {
               const p = byId.get(meter.projectId)!;
               return (
@@ -952,7 +1071,7 @@ export function BillingReportView({
         )}
       </Stats>
 
-      {ui.period === 'day' ? (
+      {ui.period === 'day' || ui.period === 'custom' ? (
         <>
           {notices}
           {list()}
@@ -965,10 +1084,37 @@ export function BillingReportView({
           select={monthly ? selectMonth : openDay}
           {...(monthly
             ? { report, trend: points }
-            : { days: report.week.map((d) => (d.day === dayStart(ui.now) ? withLiveTime(d, extra) : d)) })}
+            : { days: report.week.map((d) => (d.day === today ? withLiveTime(d, extra) : d)) })}
         >
           {list}
         </ReportCharts>
+      )}
+      {marking?.report === report && (
+        <MarkBilled
+          ui={ui}
+          work={
+            marking.projectId === undefined
+              ? work
+              : work.filter(({ project }) => project.id === marking.projectId)
+          }
+          from={from}
+          to={Math.min(today, addDays(until, -1))}
+          showMoney={showMoney}
+          close={() => setMarking(undefined)}
+          submit={(projectIds, dates) =>
+            save({ kind: 'markBilled', projectIds, ...dates }, marking.projectId, true)
+          }
+        />
+      )}
+      {unmarking?.report === report && (
+        <UnmarkBilled
+          {...unmarking}
+          showMoney={showMoney}
+          close={() => setUnmarking(undefined)}
+          submit={() =>
+            save({ kind: 'unmarkBilled', ids: [unmarking.period.id] }, unmarking.project.id, true)
+          }
+        />
       )}
     </div>
   );

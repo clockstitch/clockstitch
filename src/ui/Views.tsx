@@ -11,11 +11,13 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react';
-import { ArrowUpRight, Clock3 } from 'lucide-react';
+import { ArrowUpRight, Clock3, Search } from 'lucide-react';
 import type { LiveMeter } from '../budget';
 import type { Charge } from '../ledger';
 import type { State } from '../model';
-import { indexPolicies, dateKey } from '../billing';
+import type { BillingQuery } from '../billing-model';
+import { billingDate, hasBillingIn, indexPolicies } from '../billing';
+import { calendarFor } from '../billing-calendar';
 import {
   type UI,
   pages,
@@ -45,9 +47,11 @@ import {
   api,
 } from './shared';
 import { addDays, ordered, dayStart, summary, weekStart, type Project, type Entry } from '../model';
+import { cycle } from './clock';
 import { Dialog } from './Dialogs';
+import { TrackingSettings } from './TrackingSettings';
 import { BackupSettings, BackupDestination } from './Backups';
-import { AlertDelivery, BillingSettings } from './BillingSettings';
+import { AlertDelivery, BillingSettings, ZoneSetting } from './BillingSettings';
 import { defaultReminder, limitLabel, reminderLimits } from '../reminders';
 import {
   BillingReportView,
@@ -57,9 +61,12 @@ import {
   ReportExport,
   ReportProject,
 } from './BillingReport';
+import { RangePicker, ReportOptions, reportQuery, ReportScopeNote } from './ReportOptions';
 import { trackedWeek } from '../report-graphs';
 import { ReportCharts, useReportCharts } from './ReportCharts';
 import { TrendAmount, type ProjectTrend } from './SeriesLegend';
+import { ProjectFilter, useProjectFilter } from './ProjectFilter';
+import { StartAgain } from './StartAgain';
 import {
   ProjectBudget,
   ProjectRate,
@@ -69,7 +76,7 @@ import {
   useProjectMeters,
 } from './Billing';
 
-function Empty({ children }: { children: ReactNode }) {
+export function Empty({ children }: { children: ReactNode }) {
   return (
     <div className="blank">
       <Clock3 />
@@ -118,6 +125,7 @@ const ProjectRow = memo(function ProjectRow({
   loading,
   failed,
   now,
+  date,
   columns,
   order,
   dragging,
@@ -134,10 +142,11 @@ const ProjectRow = memo(function ProjectRow({
   loading: boolean;
   failed?: boolean;
   now: number;
+  date: string;
   columns: string;
 }) {
   const { archived } = p;
-  const policy = policies.at(p.id, dateKey(now));
+  const policy = policies.at(p.id, date);
   const edit = () => open({ kind: 'project', project: p });
   return (
     <div
@@ -191,9 +200,9 @@ const ProjectRow = memo(function ProjectRow({
         {archived ? (
           <button
             className="outline project-restore"
-            onClick={async () => {
-              if (await act({ kind: 'archive', id: p.id, archived: false })) setArchived(false);
-            }}
+            onClick={() =>
+              void act({ kind: 'archive', id: p.id, archived: false }).then((ok) => ok && setArchived(false))
+            }
           >
             Restore
           </button>
@@ -311,11 +320,14 @@ export function Projects({ ui }: { ui: UI }) {
     () => (archived ? state.projects.filter((p) => p.archived) : ordered(state.projects)),
     [archived, state.projects],
   );
-  const { order, shown: projects, dragging } = useReorder(all, act);
+  const { order, shown, dragging } = useReorder(all, act);
+  const filter = useProjectFilter(shown);
+  const projects = filter.matches;
   const columns = 'project-columns' + (billingEnabled ? '' : ' tracking-only');
   const meters = useProjectMeters(ui.budgets);
   const today = dayStart(now);
   const policies = useMemo(() => indexPolicies(state.billing), [state.billing]);
+  const date = billingDate(state.billing, now);
   const data = summary(state.entries, today, now, now);
   return (
     <>
@@ -325,9 +337,11 @@ export function Projects({ ui }: { ui: UI }) {
       <div className="spread">
         <Segment first="Active" last="Archived" selected={archived} set={setArchived} />
         <small>
-          {projects.length} {projects.length === 1 ? 'project' : 'projects'}
+          {projects.length} {filter.active ? 'of ' + all.length + ' ' : ''}
+          {all.length === 1 ? 'project' : 'projects'}
         </small>
       </div>
+      <ProjectFilter filter={filter} />
       <div className={'groupname ' + columns}>
         <span>Project</span>
         {billingEnabled && <span className="billing-heading">Billing</span>}
@@ -348,14 +362,20 @@ export function Projects({ ui }: { ui: UI }) {
           billingEnabled={billingEnabled}
           meters={meters.get(p.id)}
           now={live(state, p) ? now : today}
+          date={date}
           loading={!ui.budgets}
           failed={ui.budgets?.failed}
           active={!!live(state, p)}
-          order={archived || projects.length < 2 ? undefined : order}
+          // A partial list cannot be reordered.
+          order={archived || filter.active || projects.length < 2 ? undefined : order}
           dragging={dragging === p.id}
         />
       ))}
-      {!projects.length && <Empty>{archived ? 'No archived projects' : 'No active projects'}</Empty>}
+      {!projects.length && (
+        <Empty>
+          {filter.active ? 'No matching projects' : archived ? 'No archived projects' : 'No active projects'}
+        </Empty>
+      )}
     </>
   );
 }
@@ -392,7 +412,7 @@ function UndoNotice({ restore, dismiss }: NonNullable<UI['undo']>) {
     </div>
   );
 }
-function EntriesHeader({ ui }: { ui: UI }) {
+export function EntriesHeader({ ui, children }: { ui: UI; children?: ReactNode }) {
   return (
     <>
       <Heading title={pages.history[0]}>
@@ -406,16 +426,26 @@ function EntriesHeader({ ui }: { ui: UI }) {
             : `${ui.undo.count} time entries deleted. Undo restores the last entry.`)}
       </div>
       {ui.undo && <UndoNotice {...ui.undo} />}
-      <div className="spread entry-toolbar">
-        <Picker ui={ui} />
-        <Segment
-          first="List"
-          last="Timeline"
-          selected={ui.page === 'day'}
-          set={(timeline) => ui.go(timeline ? 'day' : 'history')}
-        />
-      </div>
-      <HistoryStatus ui={ui} />
+      {children ?? (
+        <>
+          <div className="spread entry-toolbar">
+            <Picker ui={ui} />
+            <div className="row">
+              <button className="ghost open-search" onClick={() => ui.setSearch({ text: '', focus: 1 })}>
+                <Search />
+                Search
+              </button>
+              <Segment
+                first="List"
+                last="Timeline"
+                selected={ui.page === 'day'}
+                set={(timeline) => ui.go(timeline ? 'day' : 'history')}
+              />
+            </div>
+          </div>
+          <HistoryStatus ui={ui} />
+        </>
+      )}
     </>
   );
 }
@@ -438,10 +468,14 @@ const EntryRow = memo(function EntryRow({
   end,
   seconds,
   open,
+  start,
+  blocked,
   format,
   billing,
   row,
   daily,
+  chargeUntil,
+  elsewhere,
   loading,
   expanded,
   setExpanded,
@@ -452,10 +486,14 @@ const EntryRow = memo(function EntryRow({
   until: number;
   end: number;
   seconds: boolean;
+  start: UI['act'];
+  blocked: boolean;
   format: (ms: number) => string;
   billing: boolean;
   row?: Charge;
   daily?: Charge;
+  chargeUntil: number;
+  elsewhere?: string;
   loading: boolean;
   expanded?: State;
   setExpanded: (id?: string) => void;
@@ -480,7 +518,7 @@ const EntryRow = memo(function EntryRow({
             daily && {
               charge: daily,
               // Only the last contributing interval carries the shared amount.
-              primary: daily.end === Math.min(end, until),
+              primary: daily.end === Math.min(end, chargeUntil),
               name: p.name,
               detailId,
               open: !!expanded,
@@ -489,11 +527,15 @@ const EntryRow = memo(function EntryRow({
           }
           running={e.end === null}
           loading={loading}
+          elsewhere={elsewhere}
         />
       )}
-      <button className="iconbutton" onClick={edit} title={'Edit ' + p.name + ' time entry'}>
-        {icons.edit}
-      </button>
+      <div className="entry-actions">
+        <StartAgain e={e} p={p} blocked={blocked} start={start} />
+        <button className="iconbutton" onClick={edit} title={'Edit ' + p.name + ' time entry'}>
+          {icons.edit}
+        </button>
+      </div>
       {daily && expanded && <DailyDetails charge={daily} project={p} state={expanded} id={detailId} />}
     </div>
   );
@@ -515,10 +557,14 @@ export function History({ ui }: { ui: UI }) {
   );
   const billing = ui.billingEnabled;
   const ledgerClass = billing ? ' ledger-row' : '';
-  const { report, failed, retry } = useReport(ui, 'day', billing);
+  const { report, failed, retry } = useReport(ui, { day: ui.date, period: 'day' }, billing);
   const [expanded, setExpanded] = useState<string>();
+  const start = useRowAction(ui.act);
   const dailyCharges = useMemo(() => new Map(report?.projects.map((p) => [p.projectId, p.daily])), [report]);
   const byId = useMemo(() => new Map(state.projects.map((p) => [p.id, p])), [state.projects]);
+  // A billing date in another time zone starts and ends during these entries.
+  const zone = report?.zone;
+  const calendar = calendarFor(state.billing?.zone);
   if (ui.historyStatus === 'loading' || ui.historyStatus === 'error') return <EntriesHeader ui={ui} />;
   return (
     <>
@@ -533,7 +579,7 @@ export function History({ ui }: { ui: UI }) {
               <span>
                 <b>{span(total)}</b> tracked
               </span>
-              {report && (
+              {report && !zone && (
                 <span>
                   <b>{span(report.totals.billable)}</b> billable
                 </span>
@@ -556,7 +602,12 @@ export function History({ ui }: { ui: UI }) {
       {es.map((e) => {
         const p = byId.get(e.projectId)!;
         const row = report?.entries[e.id];
-        const daily = !row && e.end !== null && e.end > e.start ? dailyCharges.get(e.projectId) : undefined;
+        const elsewhere =
+          zone && ((e.end ?? now) <= zone.from || e.start >= zone.until)
+            ? dateLabel(calendar.toLocal(calendar.dayStart(e.start)), true)
+            : undefined;
+        const daily =
+          !row && !elsewhere && e.end !== null && e.end > e.start ? dailyCharges.get(e.projectId) : undefined;
         const length = Math.min(until, e.end ?? now) - Math.max(e.start, date);
         const short = e.end !== null && length < 60_000;
         return (
@@ -569,10 +620,14 @@ export function History({ ui }: { ui: UI }) {
             end={e.end ?? now}
             seconds={state.settings.seconds}
             open={ui.open}
+            start={start}
+            blocked={!!live(state, p)}
             format={short ? preciseClock.format : clockFormat.format}
             billing={billing}
             row={row}
             daily={daily}
+            chargeUntil={zone?.until ?? until}
+            elsewhere={elsewhere}
             loading={!report}
             expanded={expanded === 'rounding-' + date + '-' + e.id ? state : undefined}
             setExpanded={setExpanded}
@@ -688,7 +743,9 @@ const TimelineRow = memo(function TimelineRow({
     </div>
   );
 });
-const hourLabel = dateFormatter({ hour: 'numeric' });
+// A bare 24-hour number does not read as a time.
+const hourLabel = (t: number) => (cycle === '24' ? clock(t) : hourName(t));
+const hourName = dateFormatter({ hour: 'numeric' });
 export function Day({ ui }: { ui: UI }) {
   const { date, now, state } = ui,
     today = date === dayStart(now),
@@ -696,7 +753,7 @@ export function Day({ ui }: { ui: UI }) {
     hour = 3600000;
   const es = useDayEntries(state.entries, date, until, now);
   const data = summary(es, date, until, now);
-  const { report } = useReport(ui, 'day', ui.billingEnabled);
+  const { report } = useReport(ui, { day: ui.date, period: 'day' }, ui.billingEnabled);
   const projects = [
     ...ordered(state.projects),
     ...state.projects.filter((p) => p.archived && data.totals.has(p.id)),
@@ -809,7 +866,7 @@ export function Day({ ui }: { ui: UI }) {
         </div>
         {!projects.length && <Empty>Add a project to see your timeline</Empty>}
         <div className="footday">
-          <Stats data={data} billable={report?.totals.billable} />
+          <Stats data={data} billable={report?.zone ? undefined : report?.totals.billable} />
           {today ? (
             <Running ui={ui} />
           ) : (
@@ -925,7 +982,18 @@ function TimeReport({
     </>
   );
 }
-export function Reports({ ui }: { ui: UI }) {
+export function Reports({ ui: app }: { ui: UI }) {
+  // The dates on screen decide whether billing shows, so past amounts stay
+  // here after a project is archived or its billing ends.
+  const { state } = app;
+  const query = reportQuery(app);
+  const scope = JSON.stringify(query);
+  const billingEnabled = useMemo(
+    () => hasBillingIn(state, JSON.parse(scope) as BillingQuery),
+    [state, scope],
+  );
+  const [notes, setNotes] = useState(false);
+  const ui = { ...app, billingEnabled };
   const dayTab = useRef<HTMLButtonElement>(null);
   const charts = useReportCharts();
   function openDay(day: number) {
@@ -938,7 +1006,7 @@ export function Reports({ ui }: { ui: UI }) {
   const hasBudgets = ui.state.billing?.policies.some((p) => p.terms.budget?.basis === 'tracked');
   const periods = (
     <div className="seg" role="group" aria-label="Report period">
-      {(['day', 'week', 'month'] as const).map((v) => (
+      {(['day', 'week', 'month', 'custom'] as const).map((v) => (
         <button
           key={v}
           ref={v === 'day' ? dayTab : undefined}
@@ -951,19 +1019,36 @@ export function Reports({ ui }: { ui: UI }) {
       ))}
     </div>
   );
-  const picker = monthly ? <MonthPicker ui={ui} /> : <Picker ui={ui} weekly={week} />;
-  const detailed = monthly || ui.billingEnabled || hasBudgets;
+  const custom = ui.period === 'custom';
+  const picker = custom ? (
+    <RangePicker ui={ui} />
+  ) : monthly ? (
+    <MonthPicker ui={ui} />
+  ) : (
+    <Picker ui={ui} weekly={week} />
+  );
+  const detailed =
+    monthly ||
+    custom ||
+    !!query.projects ||
+    billingEnabled ||
+    hasBudgets ||
+    calendarFor(state.billing?.zone).zoned;
   return (
     <>
       <div className="report-toolbar">
         <h1 tabIndex={-1}>{pages.reports[0]}</h1>
         {picker}
         {periods}
-        <ReportExport key={ui.period + ':' + ui.date + ':' + ui.billingEnabled} ui={ui} />
+        <ReportExport ui={ui} notes={notes}>
+          <ReportOptions ui={ui} notes={notes} setNotes={setNotes} />
+        </ReportExport>
       </div>
+      <ReportScopeNote ui={ui} notes={notes} />
       <HistoryStatus ui={ui} />
+      {ui.undo && <UndoNotice {...ui.undo} />}
       {detailed ? (
-        <BillingReportView ui={ui} openDay={openDay} charts={charts} />
+        <BillingReportView key={String(query.projects)} ui={ui} openDay={openDay} charts={charts} />
       ) : (
         ui.historyStatus !== 'loading' &&
         ui.historyStatus !== 'error' && <TimeReport ui={ui} charts={charts} openDay={openDay} />
@@ -971,7 +1056,7 @@ export function Reports({ ui }: { ui: UI }) {
     </>
   );
 }
-function Setting({ label, sub, children }: { label: ReactNode; sub: string; children: ReactNode }) {
+export function Setting({ label, sub, children }: { label: ReactNode; sub: string; children: ReactNode }) {
   return (
     <div className="setting">
       <div className="stack">
@@ -1001,7 +1086,7 @@ function Switch({
       aria-label={label}
       checked={ui.state.settings[k]}
       disabled={disabled}
-      onChange={(e) => ui.act({ kind: 'settings', key: k, value: e.target.checked })}
+      onChange={(e) => void ui.act({ kind: 'settings', key: k, value: e.target.checked })}
     />
   );
 }
@@ -1056,6 +1141,11 @@ function LongTimerReminders({ ui }: { ui: UI }) {
     </>
   );
 }
+const clocks = [
+  ['system', 'System'],
+  ['12', '12-hour'],
+  ['24', '24-hour'],
+] as const;
 export function Settings({ ui }: { ui: UI }) {
   const {
     login,
@@ -1065,6 +1155,7 @@ export function Settings({ ui }: { ui: UI }) {
   } = ui;
   const [loginError, setLoginError] = useState('');
   const [folderError, setFolderError] = useState(false);
+  const [diagnostics, setDiagnostics] = useState<'copied' | 'failed'>();
   const [backups, setBackups] = useState(false);
   const manageBackups = useRef<HTMLButtonElement>(null);
   const wasInBackups = useRef(false);
@@ -1110,7 +1201,28 @@ export function Settings({ ui }: { ui: UI }) {
       setCsv(result);
     }
   }
+  async function moveApp() {
+    try {
+      if (await api.moveToApplications()) return;
+    } catch {
+      /* Show manual fallback below. */
+    }
+    setLoginError('Quit Clockstitch and drag the app to Applications.');
+  }
+  async function openAtLogin(enabled: boolean) {
+    setLoginError('');
+    try {
+      const saved = await api.setLogin(enabled);
+      setLogin(saved);
+      if (saved === enabled) return;
+    } catch {
+      /* Report the OS refusal. */
+    }
+    setLoginError('Could not change startup. Check your system login settings.');
+  }
   if (backups) return <BackupSettings ui={ui} back={() => setBackups(false)} />;
+  const billingSection = settingsBilling(ui);
+  const weeklyBudgets = ui.state.billing?.policies.some((p) => p.terms.budget?.period === 'week');
   const update = ui.update;
   const downloading = update?.stage === 'downloading';
   return (
@@ -1127,7 +1239,7 @@ export function Settings({ ui }: { ui: UI }) {
         </button>
       </Heading>
       <div className="preferences">
-        <SettingsNavigation billingEnabled={ui.billingEnabled} />
+        <SettingsNavigation billing={billingSection} />
         <div className="settings-groups">
           <section aria-labelledby="general">
             <h2 tabIndex={-1} id="general">
@@ -1144,6 +1256,7 @@ export function Settings({ ui }: { ui: UI }) {
                   ui.updateBannerVisible
                     ? 'Updating keeps your projects, timers and backup settings in place.'
                     : (update.error ??
+                      update.notice ??
                       (downloading
                         ? 'Downloading Clockstitch ' + update.latest + ' in the background.'
                         : update.stage === 'current'
@@ -1177,6 +1290,21 @@ export function Settings({ ui }: { ui: UI }) {
                 </div>
               </Setting>
             )}
+            {update && (
+              <Setting
+                label="Download updates automatically"
+                sub="Turn this off to choose when each download starts. Clockstitch still checks for new versions."
+              >
+                <input
+                  type="checkbox"
+                  role="switch"
+                  className="toggle"
+                  aria-label="Download updates automatically"
+                  checked={ui.device.autoDownload}
+                  onChange={(e) => void ui.setDevice({ autoDownload: e.target.checked })}
+                />
+              </Setting>
+            )}
             <Setting label="Appearance" sub="System follows your computer’s light or dark mode.">
               <Appearance ui={ui} />
             </Setting>
@@ -1185,17 +1313,7 @@ export function Settings({ ui }: { ui: UI }) {
                 label="Install Clockstitch"
                 sub="Move the app to Applications before copying your connector settings."
               >
-                <button
-                  className="outline"
-                  onClick={async () => {
-                    try {
-                      if (await api.moveToApplications()) return;
-                    } catch {
-                      /* Show manual fallback below. */
-                    }
-                    setLoginError('Quit Clockstitch and drag the app to Applications.');
-                  }}
-                >
+                <button className="outline" onClick={() => void moveApp()}>
                   Move to Applications
                 </button>
               </Setting>
@@ -1211,18 +1329,7 @@ export function Settings({ ui }: { ui: UI }) {
                   type="checkbox"
                   aria-label="Open at login"
                   checked={login}
-                  onChange={async (e) => {
-                    const enabled = e.target.checked;
-                    setLoginError('');
-                    try {
-                      const saved = await api.setLogin(enabled);
-                      setLogin(saved);
-                      if (saved === enabled) return;
-                    } catch {
-                      /* Report the OS refusal. */
-                    }
-                    setLoginError('Could not change startup. Check your system login settings.');
-                  }}
+                  onChange={(e) => void openAtLogin(e.target.checked)}
                 />
               </Setting>
             )}
@@ -1244,6 +1351,14 @@ export function Settings({ ui }: { ui: UI }) {
               </Setting>
             </section>
           )}
+          {!ui.billingEnabled && billingSection && (
+            <section aria-labelledby="billing">
+              <h2 tabIndex={-1} id="billing">
+                {billingSection}
+              </h2>
+              <ZoneSetting ui={ui} />
+            </section>
+          )}
           <section aria-labelledby="tracking">
             <h2 tabIndex={-1} id="tracking">
               Time tracking
@@ -1253,9 +1368,30 @@ export function Settings({ ui }: { ui: UI }) {
             </Setting>
             <Setting
               label="Start weeks on Sunday"
-              sub="Reports and the local connector use Monday by default."
+              sub={
+                'Reports and the local connector use Monday by default.' +
+                (weeklyBudgets
+                  ? ' Weekly budgets switch when the next new week starts, so the current one can end early.'
+                  : '')
+              }
             >
               <Switch ui={ui} k="sundayStart" label="Start weeks on Sunday" />
+            </Setting>
+            <Setting
+              label="Clock"
+              sub="For times shown in the app and time fields. System follows your computer’s setting."
+            >
+              <div role="group" aria-label="Clock" className="appearance">
+                {clocks.map(([value, label]) => (
+                  <button
+                    key={value}
+                    aria-pressed={ui.device.clock === value}
+                    onClick={() => void ui.setDevice({ clock: value })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </Setting>
             <Setting
               label="Number shortcuts"
@@ -1263,7 +1399,13 @@ export function Settings({ ui }: { ui: UI }) {
             >
               <Switch ui={ui} k="shortcuts" label="Number shortcuts" />
             </Setting>
+            <TrackingSettings ui={ui} />
             <LongTimerReminders ui={ui} />
+            <Setting label="Keyboard shortcuts" sub="See the keys you can use in Clockstitch.">
+              <button className="outline" onClick={() => ui.open({ kind: 'shortcuts' })}>
+                View shortcuts
+              </button>
+            </Setting>
           </section>
           <section aria-labelledby="data">
             <h2 tabIndex={-1} id="data">
@@ -1284,10 +1426,10 @@ export function Settings({ ui }: { ui: UI }) {
               sub="Export includes notes and time tracked so far. Import adds stopped entries and skips duplicates."
             >
               <div className="row">
-                <button className="outline" disabled={busy} onClick={() => transfer('import')}>
+                <button className="outline" disabled={busy} onClick={() => void transfer('import')}>
                   Import CSV
                 </button>
-                <button className="outline" disabled={busy} onClick={() => transfer('export')}>
+                <button className="outline" disabled={busy} onClick={() => void transfer('export')}>
                   Export CSV
                 </button>
               </div>
@@ -1316,10 +1458,12 @@ export function Settings({ ui }: { ui: UI }) {
             >
               <button
                 className="outline"
-                onClick={async () => {
-                  const opened = await api.openDataFolder().catch(() => false);
-                  setFolderError(!opened);
-                }}
+                onClick={() =>
+                  void api.openDataFolder().then(
+                    (opened) => setFolderError(!opened),
+                    () => setFolderError(true),
+                  )
+                }
               >
                 Open data folder
               </button>
@@ -1327,6 +1471,28 @@ export function Settings({ ui }: { ui: UI }) {
             {folderError && (
               <div role="alert">Could not open the data folder. Check your folder permissions.</div>
             )}
+            <Setting
+              label="Diagnostics"
+              sub="Copy the app version, system version and recent crash and storage errors for a bug report. The text has no projects, notes or time entries, and nothing is sent."
+            >
+              <button
+                className="outline"
+                onClick={() =>
+                  void api.copyDiagnostics().then(
+                    () => setDiagnostics('copied'),
+                    () => setDiagnostics('failed'),
+                  )
+                }
+              >
+                Copy diagnostics
+              </button>
+            </Setting>
+            <div className="error" role="alert">
+              {diagnostics === 'failed' ? 'Could not copy diagnostics. Try again.' : ''}
+            </div>
+            <div className="on" role="status">
+              {diagnostics === 'copied' ? 'Diagnostics copied. Read the text before you share it.' : ''}
+            </div>
           </section>
           <section aria-labelledby="connections">
             <h2 tabIndex={-1} id="connections">
@@ -1358,7 +1524,17 @@ export function Settings({ ui }: { ui: UI }) {
   );
 }
 
-function SettingsNavigation({ billingEnabled }: { billingEnabled: boolean }) {
+// Hour budgets use the billing time zone too, even if nothing is billable.
+function settingsBilling({ billingEnabled, state, now }: UI) {
+  if (billingEnabled) return 'Billing';
+  const { zone } = state.billing ?? {};
+  if (!zone) return;
+  const policies = indexPolicies(state.billing);
+  const date = billingDate(state.billing, now);
+  const budgets = state.projects.some((p) => !p.archived && policies.at(p.id, date).budget);
+  return budgets || calendarFor(zone).zoned ? 'Budgets & reports' : undefined;
+}
+function SettingsNavigation({ billing }: { billing?: string }) {
   const nav = useRef<HTMLElement>(null);
   const [active, setActive] = useState<string>('general');
   useLayoutEffect(() => {
@@ -1383,11 +1559,11 @@ function SettingsNavigation({ billingEnabled }: { billingEnabled: boolean }) {
       root.removeEventListener('scroll', markSection);
       observer.disconnect();
     };
-  }, [billingEnabled]);
+  }, [billing]);
   return (
     <nav ref={nav} className="settings-navigation" aria-label="Settings sections">
       {icons.settings
-        .filter(([id]) => billingEnabled || id !== 'billing')
+        .filter(([id]) => billing || id !== 'billing')
         .map(([id, title, symbol]) => (
           <button
             type="button"
@@ -1401,7 +1577,7 @@ function SettingsNavigation({ billingEnabled }: { billingEnabled: boolean }) {
             }}
           >
             {symbol}
-            {title}
+            {id === 'billing' ? billing : title}
           </button>
         ))}
     </nav>

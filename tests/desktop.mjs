@@ -1,11 +1,13 @@
 import {
   launchElectron,
+  discardChanges,
   tempHome,
   backgroundTests,
   desktopWindows,
   captureFailure,
   actionTimeout,
   saveWindowCoverage,
+  dialogsClosed,
 } from './desktop-fixture.mjs';
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, rm, readFile, writeFile } from 'node:fs/promises';
@@ -481,7 +483,9 @@ try {
     'delete_time',
     'edit_time',
     'export_csv',
+    'get_context',
     'import_csv',
+    'list_entries',
     'list_projects',
     'project_budgets',
     'running_timers',
@@ -495,6 +499,13 @@ try {
   const report = (await call('time_report', { period: 'today' })).content[0].text;
   assert(!report.includes('Private details'));
   assert(JSON.parse(report).projectMs >= JSON.parse(report).elapsedMs);
+  const context = (await call('get_context')).structuredContent;
+  assert.equal(context.access, 'read');
+  const range = { from: context.today, to: context.today };
+  const listed = await call('list_entries', range);
+  assert.ok(listed.structuredContent.entries.some((e) => e.running));
+  assert.ok(!listed.content[0].text.includes('Private details'));
+  assert.deepEqual((await helper('entries', range.from, range.to)).truncated, false);
   assert.equal((await call('start_timer', { projectId: 1 })).isError, true);
   await page.getByLabel('Permissions for Local assistant').selectOption('ask');
   await waitForState((s) => s.clients[0].access, 'ask');
@@ -534,18 +545,32 @@ try {
     assert.equal(await creating, true);
     assert.equal((await data()).projects.length, 5);
   }
+  // The reply can arrive before the window closes the dialog. The next step must
+  // not answer the old one, since the app refuses an outdated answer.
+  const answered = (text) =>
+    page.getByRole('dialog').filter({ hasText: text }).waitFor({ state: 'detached' });
   const deniedByButton = call('stop_timer', { projectId: 2 });
   await wait('Timer request');
+  // Recorded by the windowless preload instead of reaching the desktop.
+  const notices = await app.evaluate(() =>
+    globalThis.background?.notices.map(({ title, actions }) => ({ title, actions: actions?.length ?? 0 })),
+  );
+  if (notices) {
+    assert.match(notices.at(-1).title, /^Local assistant wants to stop the timer for /);
+    assert.equal(notices.at(-1).actions, 0);
+  }
   await click('Deny');
   assert((await deniedByButton).isError);
+  await answered('Timer request');
   assert.equal(await page.getByLabel('Project name').inputValue(), 'Unsaved project');
   const deniedWhileEditing = call('stop_timer', { projectId: 2 });
   await wait('Timer request');
   await page.evaluate(() => window.clockstitch.show('tray'));
   await page.keyboard.press('Escape');
   assert((await deniedWhileEditing).isError);
+  await answered('Timer request');
   assert.equal(await page.getByLabel('Project name').inputValue(), 'Unsaved project');
-  await click('Cancel');
+  await discardChanges(page);
   await click('Settings');
   await click('Integrations');
   const rejected = call('start_timer', { projectId: 1 });
@@ -553,11 +578,13 @@ try {
   await snap('permission');
   await click('Deny');
   assert((await rejected).isError);
+  await answered('Time is still running');
   await count(2);
   const allowed = call('start_timer', { projectId: 1 });
   await wait('Time is still running');
   await click('Run all together');
   assert(!(await allowed).isError);
+  await answered('Time is still running');
   await count(3);
   const stopping = helper('stop', '1');
   await wait('Timer request');
@@ -947,7 +974,7 @@ try {
   });
   await click('Save & stop');
   await count(0);
-  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  await dialogsClosed(page);
   assert.equal(await page.evaluate(() => window.stopNotices), 0);
   assert.ok((await data()).entries.some((e) => e.note === note && e.end !== null));
   console.log('Onboarding, week navigation, Projects controls and save while stopping OK');

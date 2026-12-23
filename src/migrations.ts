@@ -1,6 +1,8 @@
 import { dirname, join } from 'node:path';
+import { classify } from './failures';
 import { DatabaseSync } from 'node:sqlite';
 import { saveLocalBackup } from './backups';
+import { adoptZone, createLockTables } from './billing-store';
 import { pruneActivity, requestDigest } from './connections';
 
 // Append steps in order. A release may include any number of schema changes.
@@ -106,6 +108,32 @@ const migrations = [
       `);
     },
   },
+  {
+    version: 7,
+    apply(db: DatabaseSync) {
+      // Billing days no longer follow the computer's time zone or the current
+      // first day of the week. Billed work keeps a copy of its charges.
+      createLockTables(db);
+      adoptZone(db);
+    },
+  },
+  {
+    version: 8,
+    apply(db: DatabaseSync) {
+      // A retried request can return its first result. Older receipts keep only
+      // the digest. Earlier steps may run again on a current schema.
+      const has = (table: string, column: string) =>
+        db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name=?').get(table, column);
+      if (!has('time_requests', 'entryId'))
+        db.exec(`
+          ALTER TABLE time_requests ADD COLUMN entryId INTEGER;
+          ALTER TABLE time_requests ADD COLUMN details BLOB;
+        `);
+      if (!has('activity', 'clientId')) db.exec('ALTER TABLE activity ADD COLUMN clientId INTEGER');
+      if (has('activity', 'at'))
+        db.exec('CREATE INDEX IF NOT EXISTS activity_by_client ON activity(clientId, at)');
+    },
+  },
 ];
 
 export const schemaVersion = migrations.length;
@@ -172,7 +200,16 @@ export function migrate(db: DatabaseSync, file: string) {
       throw Error('The upgraded database did not pass integrity checks.');
     db.exec('COMMIT');
   } catch (error) {
-    if (db.isTransaction) db.exec('ROLLBACK');
+    try {
+      if (db.isTransaction) db.exec('ROLLBACK');
+    } catch {
+      /* Report the original failure. */
+    }
+    if (classify(error).kind === 'full')
+      throw Error(
+        'The disk is full, so Clockstitch could not upgrade your data. Nothing was changed. Free up some space, then reopen Clockstitch.',
+        { cause: error },
+      );
     throw error;
   }
 }

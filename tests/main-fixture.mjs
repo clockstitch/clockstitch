@@ -1,14 +1,20 @@
 // Run the actual main entry point with deterministic platform callbacks. The
 // native Electron suites exercise the real window, worker and IPC boundaries.
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { setImmediate as flush } from 'node:timers/promises';
 import { compileFunction } from 'node:vm';
-import { transformSync } from 'esbuild';
+import { build } from 'esbuild';
+import * as deviceSettings from '../src/device-settings.ts';
+import * as diagnostics from '../src/diagnostics.ts';
+import * as restore from '../src/restore.ts';
+import * as timeZone from '../src/time-zone.ts';
 import * as profiles from '../src/helper-profiles.ts';
+import * as approvalAlert from '../src/approval-alert.ts';
+import * as assistantInstall from '../src/assistant-install.ts';
 import * as assistantSetup from '../src/assistant-setup.ts';
 import * as installation from '../src/install-update.ts';
 import { InstallError, ManualInstallError } from '../src/updates.ts';
@@ -17,19 +23,41 @@ import * as recovery from '../src/recovery.ts';
 import { Service } from '../src/service.ts';
 import { Tracker } from '../src/store.ts';
 import { awayHandler } from '../src/away.ts';
+import * as shortcuts from '../src/shortcut.ts';
+import * as timeFormat from '../src/time-format.ts';
 import * as model from '../src/model.ts';
 import * as billing from '../src/billing.ts';
 import * as billingModel from '../src/billing-model.ts';
+import * as validation from '../src/validation.ts';
 import * as budgetMonitor from '../src/budget-monitor.ts';
 import * as reminders from '../src/reminders.ts';
 
 const entry = resolve('src/main.ts');
 const load = createRequire(entry);
-const { code } = transformSync(readFileSync(entry, 'utf8'), {
-  loader: 'ts',
+// Bundle the entry with src/main/ so that every split module sees the injected
+// process, timers and console. Other modules stay external and are resolved by
+// the modules map in desktop(), keyed by their path relative to src.
+const split = {
+  name: 'main-process',
+  setup(builder) {
+    builder.onResolve({ filter: /^\./ }, ({ path, importer }) => {
+      const id = relative(dirname(entry), resolve(dirname(importer), path)).replaceAll('\\', '/');
+      if (id.startsWith('main/')) return;
+      return { path: id.startsWith('.') ? id : './' + id, external: true };
+    });
+  },
+};
+const bundled = await build({
+  entryPoints: [entry],
+  bundle: true,
+  write: false,
+  platform: 'node',
   format: 'cjs',
   target: 'node22',
+  external: ['electron'],
+  plugins: [split],
 });
+const code = bundled.outputFiles[0].text;
 const start = compileFunction(code, [
   'require',
   '__dirname',
@@ -68,15 +96,16 @@ export async function desktop(t, options = {}) {
   const windows = [];
   const time = scheduler();
   const handlers = new Map();
-  const clock = { now: Date.now() };
-  const process = {
+  const clock = { now: Date.now(), ahead: 0 };
+  const process = Object.assign(new EventEmitter(), {
     platform,
     argv: [],
     resourcesPath: join(home, 'Resources'),
     execPath: join(home, 'Clockstitch.exe'),
     env: { SystemRoot: join(home, 'Windows'), LOCALAPPDATA: join(home, 'Local') },
     umask() {},
-  };
+    kill: (...args) => (calls.killed = args),
+  });
   const app = Object.assign(new EventEmitter(), {
     isPackaged: true,
     setName(name) {
@@ -92,6 +121,7 @@ export async function desktop(t, options = {}) {
     getVersion: () => '1.0.0',
     getLoginItemSettings: () => ({ wasOpenedAtLogin: login, openAtLogin: login }),
     requestSingleInstanceLock: () => !locked,
+    isInApplicationsFolder: () => !!options.installed,
     whenReady: () => Promise.resolve(),
     relaunch(options) {
       calls.relaunch = options;
@@ -102,6 +132,7 @@ export async function desktop(t, options = {}) {
     quit() {
       calls.quits++;
     },
+    dock: { bounce() {}, setBadge: (text) => (calls.badge = text) },
   });
   t.after(() => {
     if (calls.exitCode === undefined) app.emit('will-quit');
@@ -139,6 +170,16 @@ export async function desktop(t, options = {}) {
     }
     isVisible() {
       return this.visible;
+    }
+    isFocused() {
+      return !!this.focused;
+    }
+    showInactive() {
+      this.visible = true;
+      calls.revealed = (calls.revealed ?? 0) + 1;
+    }
+    flashFrame(on) {
+      calls.flashing = on;
     }
     isFullScreen() {
       return false;
@@ -216,7 +257,9 @@ export async function desktop(t, options = {}) {
     writeShortcutLink: (...args) => calls.shortcuts.push(args),
   };
   const nativeTheme = new EventEmitter();
-  const powerMonitor = new EventEmitter();
+  const powerMonitor = Object.assign(new EventEmitter(), { getSystemIdleTime: () => calls.idle ?? 0 });
+  const taken = new Set(options.taken);
+  const hotkeys = new Map();
   const ipcMain = Object.assign(new EventEmitter(), { handle: (name, fn) => handlers.set(name, fn) });
   const electron = {
     app,
@@ -232,9 +275,13 @@ export async function desktop(t, options = {}) {
         if (options.notifications === 'denied') throw Error('OS refusal');
         (calls.notifications ??= []).push(this);
       }
+      close() {
+        this.closed = true;
+      }
     },
     clipboard: {
-      writeText(text) {
+      async writeText(text) {
+        if (calls.clipboardFailure) throw Error(calls.clipboardFailure);
         calls.copied = text;
       },
     },
@@ -243,6 +290,15 @@ export async function desktop(t, options = {}) {
     ipcMain,
     nativeTheme,
     powerMonitor,
+    systemPreferences: { getUserDefault: (key) => key === options.macClock },
+    globalShortcut: {
+      register(keys, press) {
+        if (taken.has(keys) || hotkeys.has(keys)) return false;
+        hotkeys.set(keys, press);
+        return true;
+      },
+      unregister: (keys) => hotkeys.delete(keys),
+    },
     shell,
     Tray,
     protocol: { registerSchemesAsPrivileged() {}, handle() {} },
@@ -315,14 +371,31 @@ export async function desktop(t, options = {}) {
     // a second time with different offsets under the same coverage URL.
     './model': model,
     './billing': billing,
+    './device-settings': deviceSettings,
+    './diagnostics': diagnostics,
+    './restore': restore,
+    './time-zone': {
+      timeZoneWatcher: (change) => timeZone.timeZoneWatcher(change, options.zone ?? (() => 'UTC')),
+    },
     './billing-model': billingModel,
+    './validation': validation,
     './budget-monitor': budgetMonitor,
-    './reminders': reminders,
+    './reminders': {
+      ...reminders,
+      // Time asleep passes for reminders too.
+      ReminderMonitor: class extends reminders.ReminderMonitor {
+        constructor(source, away) {
+          super({ ...source, clock: () => Date.now() + clock.ahead }, away);
+        }
+      },
+    },
     './helper-profiles': profiles,
     './assistant-setup': assistantSetup,
+    './assistant-install': assistantInstall,
+    './approval-alert': approvalAlert,
     '../skills/clockstitch/SKILL.md': readFileSync('skills/clockstitch/SKILL.md', 'utf8'),
     './recovery': recovery,
-    './backup-client': { BackupClient },
+    './backup-client': { BackupClient, folderResponds: async (folder) => !!folder },
     './bridge': { LocalBridge },
     './updates': { Updates, InstallError, ManualInstallError },
     './install-update': installation,
@@ -336,7 +409,11 @@ export async function desktop(t, options = {}) {
         }
       },
     },
-    './away': { awayHandler: (review) => awayHandler(review, () => clock.now) },
+    './shortcut': shortcuts,
+    './time-format': timeFormat,
+    './away': {
+      awayHandler: (review, _, threshold) => awayHandler(review, () => clock.now, threshold),
+    },
     'node:module': {
       createRequire: () => () => (reply) => reply(options.macPermission ?? 'allowed'),
     },
@@ -358,6 +435,11 @@ export async function desktop(t, options = {}) {
         confirm({ created: clock.now, data: { projects: [] }, sessions: 0, running: new Set() }) !== 'cancel',
     };
   }
+  if (options.profile) {
+    const dir = join(platform === 'win32' ? process.env.LOCALAPPDATA : home, 'Clockstitch Time Tracker');
+    mkdirSync(dir, { recursive: true });
+    options.profile(dir);
+  }
   start(
     (id) => modules[id] ?? load(id),
     resolve('build'),
@@ -370,8 +452,8 @@ export async function desktop(t, options = {}) {
   );
   await flush();
   const main = windows[0];
-  const invoke = (name, ...args) =>
-    handlers.get(name)({ sender: main.webContents, senderFrame: main.webContents.mainFrame }, ...args);
+  const as = (web, name, ...args) => handlers.get(name)({ sender: web, senderFrame: web.mainFrame }, ...args);
+  const invoke = Object.assign((name, ...args) => as(main.webContents, name, ...args), { as });
   function menu(label) {
     const item = calls.menu.flatMap((item) => item.submenu ?? []).find((item) => item.label === label);
     item.click();
@@ -384,6 +466,7 @@ export async function desktop(t, options = {}) {
     clock.now = Date.now();
     powerMonitor.emit('suspend');
     clock.now += 31 * 60000;
+    clock.ahead += 31 * 60000;
     powerMonitor.emit('resume');
     await flush();
   }
@@ -391,6 +474,7 @@ export async function desktop(t, options = {}) {
     app,
     calls,
     dialog,
+    shell,
     main,
     windows,
     paths,
@@ -402,6 +486,8 @@ export async function desktop(t, options = {}) {
     sleep,
     nativeTheme,
     powerMonitor,
+    hotkeys,
+    clock,
     hasBounds: () => existsSync(join(paths.userData, 'window-state.json')),
   };
 }

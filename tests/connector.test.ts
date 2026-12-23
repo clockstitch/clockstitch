@@ -127,40 +127,113 @@ test(
     await Promise.all([cli('--profile', profile, 'check'), client.connect(transport)]);
     assert.equal(connections.mock.callCount(), 2);
     assert.deepEqual(requests.pop(), { token, connection, source: 'Desktop helper', input: { op: 'check' } });
+    const start = '2026-10-14T09:00:00.000Z';
+    const end = '2026-10-14T09:20:00.000Z';
+    const times = { start, end, durationMs: 1200000 };
+    const context = {
+      connected: true,
+      access: 'ask',
+      today: '2026-10-14',
+      yesterday: '2026-10-13',
+      timeZone: 'UTC',
+      weekStart: 'monday',
+    };
+    const week = { period: 'week', from: start, to: end, elapsedMs: 5, projectMs: 5, projects: [] };
+    const budgets = {
+      budgets: [
+        {
+          projectId: 1,
+          name: 'Studio',
+          period: 'lifetime',
+          from: null,
+          until: null,
+          basis: 'tracked',
+          limitMs: 10,
+          usedMs: 5,
+          remainingMs: 5,
+          percent: 50,
+        },
+      ],
+    };
+    const entry = { entryId: 4, projectId: 1, project: 'Studio', archived: false, date: '2026-10-14' };
+    const entries = {
+      from: '2026-10-01',
+      to: '2026-10-14',
+      entries: [{ ...entry, ...times, running: false, hasNote: true }],
+      truncated: false,
+      omitted: 0,
+    };
+    // Each reply has the shape the app returns, because results are validated.
     const tools = [
-      ['list_projects', {}, { op: 'projects' }],
-      ['running_timers', {}, { op: 'status' }],
-      ['time_report', { period: 'week' }, { op: 'report', period: 'week' }],
+      ['get_context', {}, { op: 'check' }, context],
+      ['list_projects', {}, { op: 'projects' }, { projects: [{ id: 1, name: 'Studio', running: true }] }],
+      ['running_timers', {}, { op: 'status' }, { running: [{ id: 1, name: 'Studio', since: start }] }],
+      ['time_report', { period: 'week' }, { op: 'report', period: 'week' }, week],
       [
         'time_report',
-        { from: '2026-10-01', to: '2026-10-31' },
-        { op: 'report', from: '2026-10-01', to: '2026-10-31' },
+        { from: '2026-10-01', to: '2026-10-14' },
+        { op: 'report', from: '2026-10-01', to: '2026-10-14' },
+        { ...week, period: 'custom' },
       ],
-      ['project_budgets', {}, { op: 'budgets' }],
-      ['create_project', { name: 'Test' }, { op: 'create', name: 'Test' }],
-      ['start_timer', { projectId: 2 }, { op: 'start', id: 2 }],
-      ['stop_timer', { projectId: 2 }, { op: 'stop', id: 2 }],
-      ['stop_timer', { projectId: 2, note: 'Fixed login' }, { op: 'stop', id: 2, note: 'Fixed login' }],
+      ['project_budgets', {}, { op: 'budgets' }, budgets],
+      [
+        'list_entries',
+        { from: '2026-10-01', to: '2026-10-14', projectId: 1, limit: 5 },
+        { op: 'entries', from: '2026-10-01', to: '2026-10-14', id: 1, limit: 5 },
+        entries,
+      ],
+      [
+        'create_project',
+        { name: 'Test' },
+        { op: 'create', name: 'Test' },
+        { projectId: 3, created: true, running: false },
+      ],
+      [
+        'start_timer',
+        { projectId: 2, note: 'Plan' },
+        { op: 'start', id: 2, note: 'Plan' },
+        {
+          projectId: 2,
+          running: true,
+          switched: true,
+          entryId: 5,
+          start: end,
+          stopped: [{ entryId: 4, projectId: 1, project: 'Studio', ...times }],
+        },
+      ],
+      [
+        'stop_timer',
+        { projectId: 2, note: 'Fixed login' },
+        { op: 'stop', id: 2, note: 'Fixed login' },
+        { projectId: 2, running: false, switched: false, entryId: 5, ...times },
+      ],
       [
         'add_time',
         { projectId: 1, date: '2026-10-14', minutes: 20, requestId: 'example' },
         { op: 'add', id: 1, date: '2026-10-14', minutes: 20, requestId: 'example' },
+        { projectId: 1, entryId: 4, ...times, alreadyRecorded: true },
       ],
       [
-        'add_time',
-        { projectId: 1, date: '2026-10-14', minutes: 20, requestId: 'noted', note: 'Fixed login' },
-        { op: 'add', id: 1, date: '2026-10-14', minutes: 20, requestId: 'noted', note: 'Fixed login' },
+        'edit_time',
+        { entryId: 2, minutes: 15 },
+        { op: 'edit', entryId: 2, minutes: 15 },
+        { entryId: 2, projectId: 1, changed: true, ...times },
       ],
-      ['edit_time', { entryId: 2, minutes: 15 }, { op: 'edit', entryId: 2, minutes: 15 }],
-      ['delete_time', { entryId: 2 }, { op: 'delete', entryId: 2 }],
-      ['import_csv', {}, { op: 'import' }],
-      ['export_csv', {}, { op: 'export' }],
+      [
+        'delete_time',
+        { entryId: 2 },
+        { op: 'delete', entryId: 2 },
+        { entryId: 2, projectId: 1, changed: true, deleted: true },
+      ],
+      ['import_csv', {}, { op: 'import' }, { projects: 1, sessions: 2, skipped: 0 }],
+      ['export_csv', {}, { op: 'export' }, { canceled: true }],
     ] as const;
-    for (const [name, params, input] of tools) {
+    for (const [name, params, input, value] of tools) {
       phase = 'MCP ' + name;
-      reply = JSON.stringify({ result: { name } }) + '\n';
+      reply = JSON.stringify({ result: value }) + '\n';
       const result = await client.callTool({ name, arguments: params });
-      assert.deepEqual(result.content, [{ type: 'text', text: JSON.stringify({ name }) }]);
+      assert.deepEqual(result.content, [{ type: 'text', text: JSON.stringify(value) }]);
+      assert.deepEqual(result.structuredContent, value);
       assert.deepEqual(requests.pop(), { token, connection, source: 'Local MCP', input });
     }
     // Exercise a real multi-read JSON value, including escaped newlines and
@@ -179,13 +252,14 @@ test(
     // The delimiter counts towards the response size limit, even across socket reads.
     phase = 'the maximum response size';
     const limit = 4 * 1024 * 1024;
-    const frame = '{"result":true}\n';
+    const frame = '{"result":{"running":[]}}\n';
     reply = frame.padStart(limit);
     const boundary = await client.callTool({ name: 'running_timers', arguments: {} });
-    assert.deepEqual(boundary.content, [{ type: 'text', text: 'true' }]);
+    assert.deepEqual(boundary.content, [{ type: 'text', text: '{"running":[]}' }]);
     for (const [body, error] of [
       ['{"error":"Request denied"}\n', 'Request denied'],
       ['{invalid\n', 'Invalid response from Clockstitch.'],
+      ['{"result":{"running":"yes"}}\n', 'Invalid response from Clockstitch.'],
       ['unfinished', 'Clockstitch closed the connection.'],
       [frame.padStart(limit + 1), 'Clockstitch closed the connection.'],
     ]) {

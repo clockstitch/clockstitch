@@ -13,7 +13,7 @@ const DOCS_ONLY =
 
 // Files that affect packaging, updating or installing.
 const PACKAGING =
-  /^(?:package(?:-lock)?\.json$|scripts\/(?:installers\/|plist\/|package\.mjs$|runtime\.mjs$|build\.mjs$|bundle\.mjs$|stage-release\.mjs$|release-policy\.mjs$|publish-update\.mjs$|verify-release\.mjs$)|src\/(?:install-update|updates|update-key)\.|tests\/(?:windows-|mac-|mount-dmg\.sh$|performance\.mjs$)|\.github\/workflows\/(?:desktop|publish)\.yml$)/;
+  /^(?:package(?:-lock)?\.json$|scripts\/(?:installers\/|plist\/|package\.mjs$|runtime\.mjs$|build\.mjs$|bundle\.mjs$|stage-release\.mjs$|release-policy\.mjs$|publish-update\.mjs$|verify-release\.mjs$)|src\/(?:install-update|updates|update-key|main\/updater)\.|tests\/(?:windows-|mac-|mount-dmg\.sh$|performance\.mjs$)|\.github\/workflows\/(?:desktop|publish)\.yml$)/;
 
 export function scope({ event, changed, draft = false, fullCi = false, release = '' }) {
   if (event !== 'pull_request' && event !== 'push') return { desktop: true, installers: true };

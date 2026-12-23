@@ -1,0 +1,118 @@
+/* The note shares the row with the name. Its height is fixed, so starting a
+   timer or editing a note never moves a button away from the pointer. */
+#root .td {
+  .timer-identity {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-width: 0;
+  }
+  .timer-identity .name {
+    width: 100%;
+  }
+  .noted .name .stack,
+  .noted .name:not(:has(.stack)) .cut {
+    margin-bottom: 19px;
+  }
+  .timerow .noted .name .stack {
+    gap: 1px;
+    line-height: 1.25;
+  }
+  .timer-note {
+    position: absolute;
+    left: 53px;
+    bottom: 0;
+    max-width: calc(100% - 53px);
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 590;
+    border-radius: 5px;
+  }
+  button.timer-note {
+    height: 24px;
+    bottom: -4px;
+    justify-content: flex-start;
+    &.empty {
+      color: var(--dim);
+    }
+    &:hover:not(:disabled) {
+      background: none;
+      color: var(--brand);
+      text-decoration: underline;
+    }
+    &:focus-visible {
+      outline-offset: 1px;
+    }
+  }
+  .timer-note.editing {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: calc(100% - 53px);
+    textarea {
+      flex: 1;
+      min-width: 0;
+      height: 26px;
+      padding: 3px 7px;
+      resize: none;
+      overflow: hidden;
+      border: 1px solid var(--edge);
+      border-radius: 6px;
+      background: var(--paper);
+      color: var(--ink);
+      font-size: 12px;
+      line-height: 18px;
+      white-space: pre;
+      &:focus-visible {
+        outline-offset: -1px;
+      }
+    }
+    .tlink {
+      padding: 4px 2px;
+    }
+  }
+  .noting .name small {
+    display: none;
+  }
+  .noting .noted .name .cut {
+    margin-bottom: 28px;
+  }
+  .noting .noted .name .stack {
+    margin-bottom: 0;
+  }
+  .shortcut-hint {
+    position: absolute;
+    left: 28px;
+    bottom: calc(50% - 24px);
+    min-width: 16px;
+    padding: 0 4px;
+    font-size: 10px;
+    line-height: 14px;
+    text-align: center;
+    background: var(--paper);
+    pointer-events: none;
+  }
+}
+@container stage (max-width: 590px) {
+  #root .td.list .timerow.noting {
+    .timer-identity {
+      grid-column: 1 / -1;
+    }
+    .action {
+      grid-row: 2;
+    }
+  }
+}
+#root .tray {
+  .timer-note {
+    left: 36px;
+    max-width: calc(100% - 36px);
+  }
+  .timer-note.editing {
+    width: calc(100% - 36px);
+  }
+  /* Give the field the space of the clock while typing. */
+  .noting > .row {
+    display: none;
+  }
+}

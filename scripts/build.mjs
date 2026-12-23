@@ -2,6 +2,7 @@ import { build } from 'esbuild';
 import { mkdir, writeFile, readFile, copyFile, readdir, rm } from 'node:fs/promises';
 import { icons } from './icons.mjs';
 import { highlightDefines } from './highlights.mjs';
+import { shippedPackages } from './audit-gate.mjs';
 await mkdir('build', { recursive: true });
 const release = JSON.parse(await readFile('package.json', 'utf8'));
 const common = { bundle: true, metafile: true, minify: true, legalComments: 'inline' };
@@ -50,6 +51,13 @@ const packages = new Set([
   ),
   ...fonts.map((f) => 'node_modules/@fontsource-variable/' + f),
 ]);
+// Security checks read the lockfile to tell app code from build tools.
+const { folders } = shippedPackages(JSON.parse(await readFile('package-lock.json', 'utf8')));
+const unlisted = [...packages]
+  .map((folder) => folder.slice(folder.indexOf('node_modules/')))
+  .filter((folder) => !folders.has(folder));
+if (unlisted.length)
+  throw Error('The app bundles ' + unlisted.join(', ') + '. Move it from devDependencies to dependencies.');
 let notices = '';
 for (const folder of packages) {
   const license = (await readdir(folder)).find((f) => /^licen[cs]e(\.|$)/i.test(f));

@@ -12,9 +12,11 @@ import {
   captureFailure,
   clean,
   click,
+  discardChanges,
   getState,
   saveWindowCoverage,
   tempHome,
+  dialogsClosed,
 } from './desktop-fixture.mjs';
 
 const home = await tempHome();
@@ -55,50 +57,66 @@ try {
   const initial = await getState(page);
   initial.clients = [{ id: 1, name: 'Work', access: 'ask' }];
   const status = (await page.evaluate(() => window.clockstitch.backup({ kind: 'list' }))).status;
+  // Native time fields follow this computer. Switch to a 12-hour clock to check exact labels.
+  const device = { ...(await page.evaluate(() => window.clockstitch.setup())).device, clock: 'system' };
   const { projects, entries } = initial;
   entries.forEach((e) => (e.note = 'Session ' + e.id));
   await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'Win32' }));
-  await app.evaluate(({ ipcMain, BrowserWindow }, state) => {
-    const web = BrowserWindow.getAllWindows()[0].webContents;
-    globalThis.fixture = {
-      state,
-      web,
-      updates: [],
-      history: [],
-      reports: [],
-      bounds: [],
-      backups: [],
-      actions: [],
-      moves: 0,
-      copies: [],
-    };
-    const f = globalThis.fixture;
-    function defer(queue, value) {
-      const reply = Promise.withResolvers();
-      queue.push({ ...reply, value });
-      return reply.promise;
-    }
-    for (const channel of ['act', 'snapshot', 'backup', 'setup', 'updates']) ipcMain.removeHandler(channel);
-    ipcMain.handle('snapshot', () => f.state);
-    ipcMain.handle('updates', (_, op) => defer(f.updates, op));
-    ipcMain.handle('billing-report', (_, query, revision) => defer(f.reports, { query, revision }));
-    ipcMain.handle('history', (_, day, revision) => defer(f.history, { day, revision }));
-    ipcMain.handle('edit-bounds', (_, ...args) => defer(f.bounds, args));
-    ipcMain.handle('act', (_, revision, action) => defer(f.actions, { revision, action }));
-    ipcMain.handle('backup', (_, task) => defer(f.backups, task));
-    ipcMain.handle('setup', () => ({ path: 'Local storage', theme: 'system', moveToApplications: true }));
-    ipcMain.handle('move-to-applications', () => {
-      f.moves++;
-      return true;
-    });
-    ipcMain.handle('open-data-folder', () => {
-      throw Error('Folder unavailable');
-    });
-    ipcMain.handle('copy', (_, key, id) => {
-      f.copies.push({ key, id });
-      if (key === 'prompt') throw Error('Clipboard unavailable');
-    });
-  }, initial);
+  await app.evaluate(
+    ({ ipcMain, BrowserWindow }, { state, device }) => {
+      const web = BrowserWindow.getAllWindows()[0].webContents;
+      globalThis.fixture = {
+        state,
+        web,
+        updates: [],
+        history: [],
+        reports: [],
+        bounds: [],
+        backups: [],
+        actions: [],
+        moves: 0,
+        copies: [],
+      };
+      const f = globalThis.fixture;
+      function defer(queue, value) {
+        const reply = Promise.withResolvers();
+        queue.push({ ...reply, value });
+        return reply.promise;
+      }
+      for (const channel of ['act', 'snapshot', 'backup', 'setup', 'updates']) ipcMain.removeHandler(channel);
+      ipcMain.handle('snapshot', () => f.state);
+      ipcMain.handle('updates', (_, op) => defer(f.updates, op));
+      ipcMain.handle('billing-report', (_, query, revision) => defer(f.reports, { query, revision }));
+      ipcMain.handle('history', (_, day, revision) => defer(f.history, { day, revision }));
+      ipcMain.handle('edit-bounds', (_, ...args) => defer(f.bounds, args));
+      ipcMain.handle('act', (_, revision, action) => defer(f.actions, { revision, action }));
+      ipcMain.handle('backup', (_, task) => defer(f.backups, task));
+      ipcMain.handle('setup', () => ({
+        path: 'Local storage',
+        theme: 'system',
+        device,
+        moveToApplications: true,
+      }));
+      ipcMain.handle('move-to-applications', () => {
+        f.moves++;
+        return true;
+      });
+      ipcMain.handle('open-data-folder', () => {
+        throw Error('Folder unavailable');
+      });
+      f.pages = [];
+      f.plans = [];
+      f.installs = [];
+      ipcMain.handle('activity', (_, limit) => defer(f.pages, limit));
+      ipcMain.handle('preview-undo', (_, scope, revision) => defer(f.plans, { scope, revision }));
+      ipcMain.handle('install-assistant', (_, id) => defer(f.installs, id));
+      ipcMain.handle('copy', (_, key, id) => {
+        f.copies.push({ key, id });
+        if (key === 'prompt') throw Error('Clipboard unavailable');
+      });
+    },
+    { state: initial, device },
+  );
   const go = (name) => click(page, name);
   const dialog = page.getByRole('dialog');
   const see = (text) => page.getByText(text, { exact: true }).waitFor();
@@ -193,7 +211,7 @@ try {
     await reply('backups', {
       preview: { created: now, revision: state.revision, projects: 4, sessions: 5, running: [], token },
     });
-    await see('This replaces all 2 current running timers.');
+    await see('This replaces your 2 running timers.');
     await dialog.getByText(/All assistants will disconnect/).waitFor();
   };
   const restore = dialog.getByRole('button', { name: 'Restore backup' });
@@ -211,7 +229,7 @@ try {
   assert.equal(await restore.isDisabled(), true);
   assert.deepEqual(await pending('backups'), [{ kind: 'restore', token: 'selected', resume: false }]);
   await reply('backups', { restored: true });
-  await gone(dialog);
+  await dialogsClosed(page);
   await see('Backup restored. Choose the new “Before restore” copy to undo this change.');
   await go('Back to Settings');
   await push('backups', fresh);
@@ -262,7 +280,10 @@ try {
   await see('This overlaps another entry for the same project.');
   await go('Change day');
   const day = dialog.locator('[name=day]');
+  // Clearing the day keeps the field open for typing. Leaving it empty changes nothing.
   await day.fill('');
+  assert.equal(await day.inputValue(), '');
+  await day.blur();
   assert.equal(await day.inputValue(), '2026-07-15');
   await day.fill('2026-07-14');
   await start.fill('23:30');
@@ -276,7 +297,7 @@ try {
     end: Date.parse('2026-07-15T00:30'),
     note: '',
   });
-  await gone(dialog);
+  await dialogsClosed(page);
   await see('Time entry saved');
   await gone(page.locator('.toast'));
 
@@ -302,12 +323,12 @@ try {
   await see('Choose an active project.');
   assert.equal(await dialog.locator('select[name=project] option[value="1"]').count(), 0);
   assert.equal(await hours.inputValue(), '1');
-  await go('Cancel');
+  await discardChanges(page);
   await reply('history', []);
   await go('Stop all');
   await see('Finish and save the running timer.');
   await update({ projects, entries });
-  await gone(dialog);
+  await dialogsClosed(page);
   console.log('Window state and add-time races passed');
 
   // Duplicate requests are suppressed per revision. A later action can
@@ -319,7 +340,10 @@ try {
   const liveNote = dialog.locator('textarea');
   await liveNote.fill('Review changes');
   await update({ projects: projects.map((p) => (p.id === 2 ? { ...p, name: 'Field work' } : p)) });
-  assert.equal(await dialog.locator('select[name=project] option[value="2"]').textContent(), 'Field work');
+  assert.equal(
+    await dialog.locator('select[name=project] option[value="2"]').textContent(),
+    'Field work (already running)',
+  );
   assert.equal(await liveNote.inputValue(), 'Review changes');
   assert.equal(await start.inputValue(), original);
   await update({ projects });
@@ -333,9 +357,9 @@ try {
   assert.equal((await pending('actions')).length, 1);
   const stopped = entries.map((e) => (e.id === 1 ? { ...e, end: now } : e));
   await update({ entries: stopped });
-  await dialog.getByText('Edit time entry').waitFor();
+  await dialog.getByText('Edit running timer').waitFor();
   assert.equal((await reply('actions', {})).action.end, 'now');
-  await gone(dialog);
+  await dialogsClosed(page);
   await update({ entries });
   // Exercise both a full snapshot and a committed timer patch arriving
   // before the first click's acknowledgement.
@@ -361,8 +385,28 @@ try {
   await go('Stop all');
   await dialog.getByRole('button', { name: 'Stop all', exact: true }).click();
   await update({ entries: finished }, { changed: finished.filter((_, i) => entries[i].end === null) });
-  await gone(dialog);
+  await dialogsClosed(page);
   assert.equal(await timerTop(), runningTop);
+
+  // A stop that fails keeps the note being typed. Stopping again sends it again.
+  const failedStop = 'Could not stop these timers.';
+  await reply('actions', {});
+  await update({ entries });
+  await go('Session 1, edit note for Studio');
+  const typedNote = page.getByLabel('Note for Studio', { exact: true });
+  await typedNote.press('ControlOrMeta+a');
+  await typedNote.pressSequentially('Words to keep');
+  const notes = [{ id: 1, note: 'Words to keep' }];
+  await go('Stop Studio');
+  assert.deepEqual((await reply('actions', { error: failedStop })).action, { kind: 'stop', id: 1, notes });
+  await see(failedStop);
+  assert.equal(await typedNote.inputValue(), 'Words to keep');
+  await page.getByTitle('Dismiss').click();
+  await go('Stop all');
+  await dialog.getByRole('button', { name: 'Stop all', exact: true }).click();
+  const noted = finished.map((e) => (e.id === 1 ? { ...e, note: 'Words to keep' } : e));
+  await update({ entries: noted }, { changed: noted.filter((_, i) => entries[i].end === null) });
+  assert.deepEqual((await pending('actions')).at(-1).action, { kind: 'stopAll', notes });
 
   // An acknowledgement for an earlier dialog must not close its replacement.
   await go('New project');
@@ -371,8 +415,9 @@ try {
   assert.equal((await reply('actions', {})).action.kind, 'stopAll');
   assert.equal(await pendingName.count(), 1, 'Late Stop all acknowledgement dismissed the new project');
   assert.equal(await pendingName.inputValue(), 'New draft');
-  await page.keyboard.press('Escape');
-  await gone(dialog);
+  assert.equal(await typedNote.count(), 0, 'A saved note closes its field');
+  await discardChanges(page, () => page.keyboard.press('Escape'));
+  await dialogsClosed(page);
   await update({ entries });
   assert.equal(await timerTop(), runningTop);
 
@@ -385,20 +430,24 @@ try {
   assert.equal((await reply('actions', {})).action.id, 2);
   assert.equal(await liveNote.count(), 1, 'Late timer acknowledgement dismissed the editor');
   assert.equal(await liveNote.inputValue(), 'Draft after stopping Research');
-  await page.keyboard.press('Escape');
-  await gone(dialog);
+  await discardChanges(page, () => page.keyboard.press('Escape'));
+  await dialogsClosed(page);
   await update({ entries });
 
   await go('Reports');
   await go('Week');
   await page.getByTitle('Choose week').click();
   const month = page.getByLabel('Jump to month');
+  // A cleared field stays open for typing. Leaving it shows the current month again.
   await month.fill('');
+  assert.equal(await month.inputValue(), '');
+  await month.blur();
   assert.equal(await month.inputValue(), '2026-07');
   await page.keyboard.press('Escape');
   await go('Time entries');
   // Travel without replacing the entry or advancing the clock. Both the
   // list and its timeline must pick up the new clock format on focus.
+  await push('device', { ...device, clock: '12' });
   const session = await page.context().newCDPSession(page);
   const startUTC = Date.UTC(2026, 6, 15, 15);
   await page.clock.setFixedTime(startUTC + 3600000);
@@ -419,10 +468,13 @@ try {
     await session.detach();
     await page.clock.setFixedTime(now);
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await push('device', device);
     await update({ entries, since });
   }
   const date = page.getByLabel('Choose day');
   await date.fill('');
+  assert.equal(await date.inputValue(), '');
+  await date.blur();
   assert.equal(await date.inputValue(), '2026-07-15');
   for (const value of ['2026-05-04', '2026-05-11', '2026-05-18']) {
     await date.fill(value);
@@ -445,7 +497,7 @@ try {
   ];
   await reply('history', historicalRows);
   await conflict.getByRole('button', { name: 'Cancel' }).click();
-  await go('Cancel');
+  await discardChanges(page);
   const rows = page.locator('.project.entry');
   assert.equal(await rows.count(), 2);
   assert.match(await rows.first().innerText(), /Two/);
@@ -486,13 +538,33 @@ try {
   await reply('bounds', { earliest: past - 30 * minute, latest: past + 20 * minute });
   await dialog.getByRole('button', { name: 'Use 31 min (maximum)' }).waitFor();
   assert.equal(await draft.inputValue(), 'Unsubmitted note');
-  // Once the refreshed week confirms a conflicting edit, close the stale form.
+  // Once the refreshed week confirms a conflicting edit, explain it and keep the draft.
   await update({});
   await reply('history', [{ ...historicalRows[0], end: past + 120000, note: 'Changed elsewhere' }]);
-  await gone(dialog);
+  const changedAlert = dialog.getByRole('alert').filter({ hasText: 'changed while you were editing' });
+  await changedAlert.getByText('Changed elsewhere').waitFor();
+  await changedAlert.getByText('saving replaces the new time and note with yours').waitFor();
+  assert.equal(await saveEntry.isDisabled(), true);
+  assert.equal(await draft.inputValue(), 'Unsubmitted note');
   await reply('bounds', { earliest: 0, latest: now });
+  await go('Load new values');
+  await gone(changedAlert);
+  assert.equal(await draft.inputValue(), 'Changed elsewhere');
+  await go('Cancel');
+  await dialogsClosed(page);
   await see('Changed elsewhere');
   assert.deepEqual(await pending('actions'), []);
+
+  // Removing time away can end an old timer before the live window and start a
+  // new one in the same change. The old week must show the entry only once.
+  const ended = { ...historicalRows[0], end: past + 180000, note: 'Ended before leaving' };
+  const resumed = { id: 90, projectId: 3, start: now - 60000, end: null, note: '' };
+  await update({ entries: [resumed, ...state.entries] }, { changed: [resumed, ended] });
+  await reply('history', [ended]);
+  await see('Ended before leaving');
+  assert.equal(await rows.count(), 1);
+  await update({ entries: state.entries.slice(1) });
+  await reply('history', [ended]);
 
   await go('Today');
   console.log('Command ordering and stale history passed');
@@ -565,7 +637,7 @@ try {
   await see('Times cannot be in the future.');
   assert.match(await exactEnd.inputValue(), /^2026-07-15T15:00(:00)?$/);
   assert.deepEqual(await pending('actions'), []);
-  await go('Cancel');
+  await discardChanges(page);
   await page.getByText('Instant').click();
   await go('Adjust times');
   await go('Save');
@@ -573,6 +645,7 @@ try {
   assert.equal(action.start, instant.start);
   assert.equal(action.end, instant.start);
 
+  await push('device', { ...device, clock: '12' });
   // Editing the same stopped entry from Timeline and List uses one preview.
   const recent = { id: 22, projectId: 3, start: now - 15 * minute, end: now, note: 'Just stopped' };
   await update({ entries: [recent, entries[1]] });
@@ -617,9 +690,15 @@ try {
   assert.equal(maximum.end, now);
   await see('History changed. Review this entry.');
   assert.equal(await draft.inputValue(), 'Keep this draft');
-  // An external correction of just the start makes this draft stale.
+  // An external correction of just the start is explained and blocks Save. The draft stays.
   await update({ entries: [{ ...recent, start: recent.start + minute }, entries[1], previous] });
-  await gone(dialog);
+  await dialog.getByRole('alert').filter({ hasText: 'changed while you were editing' }).waitFor();
+  assert.ok(await saveEntry.isDisabled());
+  assert.equal(await draft.inputValue(), 'Keep this draft');
+  assert.deepEqual(await pending('actions'), []);
+  await discardChanges(page);
+  await dialogsClosed(page);
+  await push('device', device);
   console.log('Duration previews, exact time validation and stale edits passed');
 
   await go('Projects');
@@ -680,6 +759,27 @@ try {
   await see('Connect with Codex');
   await go('Copy install command');
   await see('Copy failed. Try again.');
+  for (const [assistant, app] of [
+    ['cursor', 'Cursor'],
+    ['vscode', 'VS Code'],
+    ['claudeDesktop', 'Claude Desktop'],
+  ]) {
+    await update({ clients: [grok, { ...cli, assistant }] });
+    await see('Connect with ' + app);
+    await page.getByText(/asks before (adding it|installing)\. Clockstitch does not change/).waitFor();
+    await go('Open in ' + app);
+    assert.equal(await reply('installs', 'opened'), 2);
+    await see('Finish the setup in ' + app + '.');
+    await go('Open in ' + app);
+    await reply('installs', 'failed');
+    await page.getByText('Could not open ' + app, { exact: false }).waitFor();
+  }
+  await go('Open in Claude Desktop');
+  await reply('installs', 'folder');
+  await page.getByText(/opened the folder with the extension file/).waitFor();
+  await go('Open in Claude Desktop');
+  await reply('installs', Error('This connection no longer exists.'));
+  await page.getByText(/Could not open Claude Desktop/).waitFor();
   await update({ clients: [grok, { id: 2, name: 'Work', access: 'ask' }], projects, entries });
   await see('Finish setup in your assistant');
 
@@ -728,7 +828,7 @@ try {
   await go('Undo Started timer for Studio');
   await go('Discard time');
   assert.equal((await reply('actions', {})).action.id, 1);
-  await gone(dialog);
+  await dialogsClosed(page);
   for (const [overlap, label] of [
     [undefined, 'Resume timer'],
     ['recorded', 'Count overlap and resume'],
@@ -740,8 +840,165 @@ try {
     const undo = await reply('actions', {});
     assert.equal(undo.action.kind, 'undoAutomatic');
     assert.equal(undo.action.overlap, overlap);
-    await gone(dialog);
+    await dialogsClosed(page);
   }
+  // The state carries 30 changes. Older ones load on demand and follow later revisions.
+  const row = (id, extra) => ({
+    ...started,
+    id,
+    op: 'add',
+    end: now,
+    clientId: 1,
+    source: 'Grok Bot',
+    project: 'Change ' + id,
+    ...extra,
+  });
+  const newest = Array.from({ length: 30 }, (_, i) => row(90 - i));
+  const earlier = Array.from({ length: 50 }, (_, i) => row(60 - i));
+  await update({ activity: newest, clients: [{ ...grok, access: 'routine' }] });
+  const shown = page.locator('.assistant-row');
+  assert.equal(await shown.count(), 30);
+  await go('Show more');
+  assert.equal(await reply('pages', Error('Unavailable')), 80);
+  await see('Could not load older changes. Try again.');
+  await go('Show more');
+  assert.equal(await reply('pages', { rows: [...newest, ...earlier, row(10)], more: false }), 130);
+  assert.equal(await shown.count(), 81);
+  assert.equal(await page.getByText('Could not load older changes', { exact: false }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Show more' }).count(), 0);
+  await go('Undo Added 0h 01m for Change 40');
+  assert.equal((await reply('actions', {})).action.id, 40);
+  await update({ activity: newest });
+  await reply('pages', {
+    rows: [
+      ...newest,
+      ...earlier.map((r) => (r.id === 40 ? { ...r, undone: true, canUndo: false } : r)),
+      row(10),
+    ],
+    more: false,
+  });
+  assert.equal(await shown.count(), 81);
+  await shown.filter({ hasText: 'Change 40' }).getByText('Undone').waitFor();
+
+  await go('Undo several');
+  await dialog.getByText('Checking changes…').waitFor();
+  const plan = { add: 0, timers: 0, running: 0, create: 0, stopped: 0, changed: 0 };
+  const undoButton = dialog.getByRole('button', { name: /^Undo / });
+  let undoRequest = await reply('plans', plan);
+  assert.deepEqual(undoRequest.scope, { source: 'Grok Bot', client: 1, since: now - 3600000 });
+  assert.equal(undoRequest.revision, state.revision);
+  await dialog.getByText('There is nothing to undo here.').waitFor();
+  assert.ok(await undoButton.isDisabled());
+  await dialog.getByLabel('Since').selectOption('custom');
+  await dialog.getByLabel('Date and time').fill('');
+  await dialog.getByText('Choose a date and time.').waitFor();
+  await app.evaluate(() => (globalThis.fixture.plans.length = 0));
+  await dialog.getByLabel('Since').selectOption('week');
+  // Never offer the counts from an earlier choice while the new ones load.
+  assert.ok(await undoButton.isDisabled());
+  undoRequest = await reply('plans', { add: 41, timers: 1, running: 1, create: 0, stopped: 2, changed: 1 });
+  assert.equal(undoRequest.scope.since, now - 7 * 86400000);
+  await dialog.getByText('41 added time entries').waitFor();
+  await dialog.getByText('1 running timer, including the time so far').waitFor();
+  await dialog.getByText('1 change will stay because the records have changed since.').waitFor();
+  await dialog.getByText(/2 stopped timers will stay stopped/).waitFor();
+  await update({ activity: newest });
+  await app.evaluate(() => (globalThis.fixture.pages.length = 0));
+  assert.ok(await undoButton.isDisabled());
+  await reply('plans', Error('Activity changed'));
+  await dialog.getByText(/Could not check these changes/).waitFor();
+  await dialog.getByLabel('Since').selectOption('today');
+  await reply('plans', { ...plan, create: 1 });
+  await go('Undo 1 change');
+  const undone = await reply('actions', {});
+  assert.deepEqual(undone.action, {
+    kind: 'undoSince',
+    source: 'Grok Bot',
+    client: 1,
+    since: new Date(2026, 6, 15).getTime(),
+  });
+  await dialogsClosed(page);
+  await see('Automatic changes undone');
+  console.log('Older activity and bulk undo passed');
+  // Assistant times follow the clock chosen in Settings too.
+  const asked = { id: 'clock', source: 'Work', expires: now + 60000, op: 'edit', projectId: projects[0].id };
+  for (const [clock, time, typed] of [
+    ['12', /2:3[12](:\d\d)?\sPM/, '1:05 PM'],
+    ['24', /14:3[12]/, '13:05'],
+  ]) {
+    await push('device', { ...device, clock });
+    await update({ activity: [started] });
+    const row = page.locator('.assistant-row');
+    await row.getByText(time).waitFor();
+    if (clock === '24') assert.doesNotMatch(await row.innerText(), /PM/);
+    await go('Undo several');
+    await dialog.getByLabel('Since').selectOption('custom');
+    const group = dialog.getByRole('group', { name: 'Date and time' });
+    if (await group.count()) {
+      await group.getByLabel('Date and time date').fill('2026-07-14');
+      await group.getByLabel('Date and time time').fill(typed);
+    } else await dialog.getByLabel('Date and time').fill('2026-07-14T13:05');
+    await nextFrame();
+    const last = await app.evaluate(() => globalThis.fixture.plans.splice(0).at(-1).value.scope.since);
+    assert.equal(last, new Date(2026, 6, 14, 13, 5).getTime());
+    await go('Cancel');
+    await dialogsClosed(page);
+    await update({
+      pending: { ...asked, entryId: 1, start: now - 60000, end: now - 30000, previousEnd: now },
+    });
+    const copy = dialog.locator('.dialogcopy').first();
+    await copy.getByText(time).waitFor();
+    if (clock === '24') assert.doesNotMatch(await copy.innerText(), /PM/);
+    await update({ pending: null });
+    await dialogsClosed(page);
+  }
+  await push('device', device);
+  for (const [extra, text] of [
+    [
+      { end: now, note: 'New text', replacesNote: true },
+      /The time stays unchanged\. The note below replaces/,
+    ],
+    [{ end: now, note: '', replacesNote: true }, /This removes the current note/],
+    [{ end: now, note: '', replacesNote: false }, /There is no note to remove/],
+    [
+      { end: now - 5000, note: 'New text', replacesNote: false, overlap: true },
+      /This overlaps another project/,
+    ],
+    [{ end: now, limited: true }, /reached its limit of 100 automatic changes an hour or 300 a day/],
+  ]) {
+    await update({
+      pending: {
+        id: 'note',
+        source: 'Work',
+        expires: now + 125000,
+        op: 'edit',
+        projectId: projects[0].id,
+        entryId: 1,
+        start: now - 60000,
+        previousEnd: now,
+        ...extra,
+      },
+    });
+    await dialog.getByText(text).waitFor();
+    await dialog.getByText('Expires in 2m 5s').waitFor();
+    assert.equal(await dialog.locator('.request-note').count(), extra.note ? 1 : 0);
+    await update({ pending: null });
+    await dialogsClosed(page);
+  }
+  await update({
+    pending: {
+      id: 'started',
+      source: 'Work',
+      expires: now + 30000,
+      op: 'start',
+      projectId: projects[2].id,
+      note: '<b>Plan</b>',
+    },
+  });
+  // Text from an assistant is shown exactly as text.
+  await dialog.locator('.request-note').getByText('<b>Plan</b>', { exact: true }).waitFor();
+  await update({ pending: null });
+  await dialogsClosed(page);
   for (const [op, warning] of [
     ['add', /This overlaps another project/],
     ['edit', /The note stays unchanged/],
@@ -761,11 +1018,17 @@ try {
         op === 'add' ? { ...request, overlap: true } : { ...request, entryId: 1, previousEnd: now - 10000 },
     });
     await dialog.getByText(warning).waitFor();
+    // A click meant for an earlier request must not approve this one.
+    const early = await page.evaluate(() => {
+      const [deny, allow] = [...document.querySelectorAll('dialog[open] .right button')].slice(-2);
+      return { deny: deny.disabled, allow: allow.disabled };
+    });
+    assert.deepEqual(early, { deny: false, allow: true });
     await go(op === 'delete' ? 'Delete entry' : 'Allow once');
     const answer = await reply('actions', {});
     assert.deepEqual(answer.action, { kind: 'answer', request: op, decision: 'allow' });
     await update({ pending: null });
-    await gone(dialog);
+    await dialogsClosed(page);
   }
   // An assistant can be disconnected before the reply reaches this window.
   // A denied request must never be announced as a successful timer change.
@@ -779,10 +1042,10 @@ try {
       note: 'Fixed login',
     },
   });
-  await dialog.getByText(/note: Fixed login$/i).waitFor();
+  await dialog.locator('.request-note', { hasText: 'Fixed login' }).waitFor();
   await go('Deny & disconnect');
   await update({ pending: null, clients: [] });
-  await gone(dialog);
+  await dialogsClosed(page);
   assert.deepEqual((await reply('actions', {})).action, {
     kind: 'answer',
     request: 'disconnect',
@@ -896,6 +1159,80 @@ try {
   await go('Month');
   await completeReport(tomorrow);
   console.log('Report retries, reuse, timer changes and date rollover passed');
+
+  // A budget alert is only sent once. Hold it until the window is visible and
+  // keep it after an ordinary message has gone.
+  const budget = {
+    period: 'month',
+    basis: 'tracked',
+    minutes: 60,
+    overage: 'warn',
+    thresholds: [],
+    desktop: true,
+  };
+  const terms = { billable: false, rate: null, currency: 'USD', rounding: null, budget };
+  const billing = {
+    defaults: [],
+    policies: [{ projectId: 1, effective: '2026-01-01', terms }],
+    reviews: [],
+    hideAmounts: false,
+  };
+  await update({ billing });
+  await completeReport(tomorrow);
+  const show = (hidden) =>
+    page.evaluate((hidden) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+  await show(true);
+  await push('budget-update', {
+    revision: state.revision,
+    day: new Date(tomorrow).setHours(0, 0, 0, 0),
+    meters: [],
+    alerts: [{ projectId: 1, key: 'over', message: '1h 05m of 1h tracked', desktop: true }],
+  });
+  const notice = page.locator('.budget-notice');
+  assert.equal(await notice.count(), 0);
+  await show(false);
+  await notice.filter({ hasText: state.projects[0].name + ' · 1h 05m of 1h tracked' }).waitFor();
+  await go('Settings');
+  await page.getByRole('switch', { name: 'Show seconds' }).click();
+  await reply('actions', { error: 'Try that again.' });
+  await see('Try that again.');
+  // Dismissing a message leaves the budget alert in place.
+  const messages = page.locator('.toast');
+  while (await messages.count()) {
+    const shown = await messages.count();
+    await messages.first().getByRole('button', { name: 'Dismiss' }).click();
+    await page.waitForFunction((n) => document.querySelectorAll('.toast').length < n, shown);
+  }
+  assert.equal(await notice.count(), 1);
+  await go('Dismiss budget alert');
+  await gone(notice);
+  console.log('Lasting budget alerts passed');
+
+  // Approving time in a billed period says what it will not change.
+  const began = tomorrow - 7200000;
+  const request = {
+    id: '6dbf5b8e-2f0e-4bb4-8f0a-2a4b3a5f2a10',
+    source: 'Work',
+    expires: tomorrow + 60000,
+    op: 'add',
+    projectId: 1,
+    start: began,
+    end: began + 3600000,
+    overlap: false,
+  };
+  const lock = { id: 1, projectId: 1, start: '2026-07-16', end: '2026-07-16', created: began, entries: '' };
+  const billed = (from, until) => ({ ...billing, locks: [{ ...lock, from, until }] });
+  await update({ billing: billed(began, tomorrow), pending: request });
+  await dialog.getByText(/You already marked this period as billed\./).waitFor();
+  await update({ billing: billed(began - 3600000, began) });
+  await dialog.getByText(/You already marked another part of this day as billed\./).waitFor();
+  await update({ billing });
+  await gone(dialog.getByText(/marked/));
+  await update({ pending: null });
+  await dialogsClosed(page);
 
   await page.evaluate(() => window.dispose());
   await gone(page.locator('.td'));

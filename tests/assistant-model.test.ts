@@ -40,12 +40,21 @@ function fixture(t: TestContext, access: ClientAccess) {
       service.dispatch(revision, action);
     },
     async expectDuplicate(credential = code) {
+      const before = state().entries;
+      const added = before.find((e) => e.projectId === 1 && e.end! - e.start === 30 * 60_000);
       const controller = new AbortController();
       const retry = service.tool('Desktop helper', add, controller.signal, credential);
       // A duplicate must fail before showing a new prompt. Cancel any unexpected
       // request immediately so a regression cannot stall on the approval timer.
       if (state().pending) controller.abort();
-      await assert.rejects(retry, /already added/);
+      // An identical retry recovers the original entry. Nothing brings back one
+      // that has since been removed.
+      if (added) {
+        const reply = (await retry) as { entryId: number; alreadyRecorded: boolean };
+        assert.equal(reply.entryId, added.id);
+        assert.equal(reply.alreadyRecorded, true);
+      } else await assert.rejects(retry, /already added time.*deleted or undone/);
+      assert.deepEqual(state().entries, before);
     },
     call(input: Tool, signal = new AbortController().signal, credential = code) {
       return service.tool('Local MCP', input, signal, credential);

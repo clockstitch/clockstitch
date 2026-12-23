@@ -8,6 +8,7 @@ import {
   getState,
   launchElectron,
   tempHome,
+  dialogsClosed,
 } from './desktop-fixture.mjs';
 import { signedOffers } from './update-fixture.mjs';
 
@@ -88,7 +89,7 @@ async function assistants(page, snap) {
   assert.equal((await getState(page)).clients[0].access, 'ask');
   await snap('permission-confirmation');
   await click(page, 'Allow routine changes');
-  await page.locator('dialog').waitFor({ state: 'detached' });
+  await dialogsClosed(page);
   assert.equal((await getState(page)).clients[0].access, 'routine');
   await page.getByTitle('Disconnect Studio helper').click();
   await click(page, 'Disconnect');
@@ -112,7 +113,13 @@ async function updates(page, snap, app, { manifest, pastManifest, bytes }) {
   assert.equal(await page.getByRole('button', { name: 'Restart to update' }).count(), 0);
   await snap('expired-offer');
   await respond(manifest);
+  // With automatic downloads off, a check only offers the new version.
+  await page.getByRole('switch', { name: 'Download updates automatically' }).uncheck();
+  await page.waitForFunction(async () => !(await window.clockstitch.setup()).device.autoDownload);
   await click(page, 'Check for updates');
+  await page.getByText('Clockstitch 99.9.9 is available.').waitFor();
+  await snap('available-offer');
+  await click(page, 'Download update');
   await page
     .getByRole('region', { name: 'Clockstitch update' })
     .getByText('Clockstitch 99.9.9 is ready.')

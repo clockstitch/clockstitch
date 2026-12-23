@@ -1,9 +1,12 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { hasBillableProject, monthStart, type Period } from '../billing';
+import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { dateKey, hasBillableProject, monthStart, type ReportPeriod } from '../billing';
+import { calendarFor } from '../billing-calendar';
+import type { BudgetUpdate } from '../budget';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { CircleArrowUp, RotateCw, TriangleAlert } from 'lucide-react';
 import {
+  addDays,
   dayStart,
   weekStart,
   type Entry,
@@ -16,11 +19,16 @@ import {
   receiveUpdate,
   type Project,
   type StartAction,
+  type Theme,
+  type UndoOffer,
 } from '../model';
+import { Toasts, changeMessage, undoneMessage, useToasts } from './Toasts';
+import { closeUnusedDrafts, pruneDrafts, settleDrafts, withDrafts } from './note-drafts';
 import {
   type Page,
   type UI,
   type Editor,
+  type Search,
   pages,
   destinations,
   Brand,
@@ -33,9 +41,12 @@ import {
   running,
   live,
 } from './shared';
+import { setClockPreference } from './clock';
+import { SearchEntries } from './Search';
 import { Timers } from './Timers';
-import { useBudgets, useReportLoader } from './Billing';
+import { BudgetNotice, useBudgets, useReportLoader } from './Billing';
 import { Day, History, Reports, Projects, Settings } from './Views';
+import { useReportScope } from './ReportOptions';
 import { Bot } from './Integrations';
 import { Highlights, useHighlights } from './Highlights';
 import { ConfirmStart, EditorDialog, RequestDialog } from './Dialogs';
@@ -130,11 +141,15 @@ function UpdateBanner({ update, busy }: { update: UpdateStatus; busy: boolean })
         ? 'Installing…'
         : stage === 'restarting'
           ? 'Restarting…'
-          : stage === 'ready'
-            ? 'Restart to update'
-            : latest
-              ? 'Retry update'
-              : 'Check for updates';
+          : stage === 'downloading'
+            ? 'Downloading…'
+            : stage === 'available'
+              ? 'Download update'
+              : stage === 'ready'
+                ? 'Restart to update'
+                : latest
+                  ? 'Retry update'
+                  : 'Check for updates';
   return (
     <section className="update-banner" aria-label="Clockstitch update">
       {failed ? <TriangleAlert /> : <CircleArrowUp />}
@@ -146,20 +161,46 @@ function UpdateBanner({ update, busy }: { update: UpdateStatus; busy: boolean })
               ? 'Checking for updates.'
               : busy
                 ? 'Updating Clockstitch to ' + latest + '.'
-                : 'Clockstitch ' + latest + ' is ready.'}
+                : stage === 'downloading'
+                  ? 'Downloading Clockstitch ' + latest + '.'
+                  : 'Clockstitch ' + latest + (stage === 'available' ? ' is available.' : ' is ready.')}
         </strong>{' '}
-        <span>{error ?? (latest ? 'Timers keep running while the app restarts.' : '')}</span>
+        <span>
+          {error ??
+            (stage === 'available' || stage === 'downloading'
+              ? 'You can keep working while it downloads.'
+              : latest
+                ? 'Timers keep running while the app restarts.'
+                : '')}
+        </span>
       </div>
       <button
         className="primary"
-        disabled={busy || stage === 'checking'}
-        onClick={() => void api.updates(stage === 'ready' ? 'install' : 'check')}
+        disabled={busy || stage === 'checking' || stage === 'downloading'}
+        onClick={() => void api.updates(stage === 'ready' ? 'install' : latest ? 'download' : 'check')}
       >
         {stage === 'ready' && <RotateCw />}
         {label}
       </button>
     </section>
   );
+}
+type SessionEditor = Extract<Editor, { kind: 'session' }>;
+// Compare an open editor with the current row. Its own save is handled by send().
+function refreshEditor(editor: SessionEditor, row: Entry | null): SessionEditor {
+  const { entry, latest } = editor;
+  if (!row) return latest === null ? editor : { ...editor, latest: null };
+  // The note is all that a stopped timer's dialog can still change.
+  if (editor.externallyStopped || (entry.end === null && row.end !== null))
+    return { ...editor, entry: row, latest: undefined, externallyStopped: row.end !== null };
+  const same =
+    row.end === entry.end &&
+    row.start === entry.start &&
+    row.projectId === entry.projectId &&
+    row.note === entry.note &&
+    row.billableMinutes === entry.billableMinutes;
+  if (same) return latest === undefined ? editor : { ...editor, latest: undefined };
+  return { ...editor, latest: row };
 }
 const screens = {
   timers: Timers,
@@ -174,19 +215,31 @@ const screens = {
 function App({ initial, setup }: { initial: State; setup: Setup }) {
   const [state, setState] = useState(initial);
   const [theme, setTheme] = useState(setup.theme);
+  const [device, setDevice] = useState(setup.device);
+  useEffect(() => api.onDevice(setDevice), []);
+  setClockPreference(device.clock);
   const [update, setUpdate] = useState<UpdateStatus>();
   // Keep the banner through a re-check after an expired offer or failed restart,
   // so the check's progress and any error stay where the user clicked.
   const [updateBannerVisible, setUpdateBannerVisible] = useState(false);
+  // An automatic download stays out of the way. One the user chose keeps its banner.
+  const chosenDownload = useRef(false);
   function receive(value: UpdateStatus) {
     setUpdate(value);
+    if (value.stage === 'available') chosenDownload.current = true;
+    else if (!['checking', 'downloading', 'error'].includes(value.stage)) chosenDownload.current = false;
+    const chosen = chosenDownload.current;
     setUpdateBannerVisible(
       (shown) =>
+        value.stage === 'available' ||
         value.stage === 'ready' ||
         value.stage === 'installing' ||
         value.stage === 'restarting' ||
-        !!value.manualDownload ||
-        (shown && (value.stage === 'checking' || value.stage === 'error')),
+        (!!value.manualDownload && value.stage !== 'withdrawn') ||
+        (shown &&
+          (value.stage === 'checking' ||
+            value.stage === 'error' ||
+            (chosen && value.stage === 'downloading'))),
     );
   }
   const updating = update?.stage === 'installing' || update?.stage === 'restarting';
@@ -208,30 +261,42 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   const [login, setLogin] = useState(!!setup.login);
   const [csv, setCsv] = useState({ busy: false, failed: false, message: '' });
   const [preferencesVisit, visitPreferences] = useState(0);
-  const [selectedPeriod, setPeriod] = useState<Period>();
+  const [selectedPeriod, setPeriod] = useState<ReportPeriod>();
   const period = selectedPeriod ?? (state.billing?.policies.length ? 'month' : 'day');
   const weekly = period === 'week';
-  const [past, setPast] = useState<number | null>(null);
+  const [picked, setPast] = useState<number | null>(null);
+  const [search, setSearch] = useState<Search>();
   const { sundayStart } = state.settings;
+  // Reports show billing dates, which can be a day ahead of or behind this computer.
+  const calendar = calendarFor(state.billing?.zone);
+  const dateOn = (t: number) =>
+    page === 'reports' && calendar.zoned ? calendar.toLocal(calendar.dayStart(t)) : dayStart(t);
+  const past = picked !== null && picked < dateOn(Date.now()) ? picked : null;
+  const reportScope = useReportScope(state.projects, dateOn(Date.now()));
+  const customDates = page === 'reports' && period === 'custom';
   const visibleClock =
     page !== 'settings' &&
     page !== 'highlights' &&
     page !== 'bot' &&
-    (!past ||
-      (page === 'reports' && weekly && weekStart(past, sundayStart) === weekStart(Date.now(), sundayStart)) ||
-      (page === 'reports' && period === 'month' && monthStart(past) === monthStart(Date.now())) ||
-      page === 'projects');
+    (customDates
+      ? reportScope.custom.to >= dateKey(dateOn(Date.now()))
+      : !past ||
+        (page === 'reports' &&
+          weekly &&
+          weekStart(past, sundayStart) === weekStart(dateOn(Date.now()), sundayStart)) ||
+        (page === 'reports' && period === 'month' && monthStart(past) === monthStart(dateOn(Date.now()))) ||
+        page === 'projects');
   const now = useClock(state, visibleClock, page === 'reports' && weekly),
-    today = dayStart(now);
-  const billingEnabled = useMemo(
-    () => hasBillableProject(state, today),
-    [state.projects, state.billing, today],
-  );
+    today = dateOn(now);
+  // Effective terms can only change with the billing date.
+  const billingDay = calendar.dayStart(now);
+  const billingEnabled = useMemo(() => hasBillableProject(state, billingDay), [state, billingDay]);
   const date = past ?? today;
   const week = weekStart(date, sundayStart);
   const since = state.since ?? -Infinity;
   const needsHistory =
-    week < since && (page === 'reports' ? period !== 'month' : page === 'day' || page === 'history');
+    (calendar.zoned && page === 'reports' ? addDays(week, -1) : week) < since &&
+    (page === 'reports' ? period === 'day' || weekly : page === 'day' || page === 'history');
   type HistoryWeek = { week: number; revision: number; entries: Entry[]; failed?: boolean };
   const [history, setHistory] = useState<HistoryWeek[]>([]);
   const revision = state.revision;
@@ -278,20 +343,30 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     null,
   );
   const [error, setError] = useState('');
-  const [message, notify] = useState('');
-  const budgets = useBudgets(state, now, notify, page);
-  const loadReport = useReportLoader(state, today);
-  const [undo, setUndo] = useState<{ entry: Entry; revision: number; count: number }>();
-  const stopping = useRef<number | null>(null);
+  const toasts = useToasts();
+  const { show: notify, clear: clearMessage, fail, warn } = toasts;
+  const [budgetAlerts, setBudgetAlerts] = useState<BudgetUpdate['alerts']>([]);
+  const budgets = useBudgets(state, now, (alerts) => setBudgetAlerts((old) => [...old, ...alerts]), page);
+  const loadReport = useReportLoader(state, dayStart(now));
+  const [deleted, setDeleted] = useState<{ id: number; count: number }>();
+  const undoable = state.undo;
+  // The open entry while its own editor saves. Its new values aren't news.
+  const saving = useRef<number | null>(null);
+  const [failures, setFailures] = useState(0);
   const submitting = useRef<{ revision: number; kind: Action['kind'] } | null>(null);
   useEffect(() => {
     let current = initial;
     const update = (message: StateUpdate) => {
+      // This stays beside the confirmation, which may offer to undo the change.
+      if (message.notice) {
+        warn(message.notice);
+      }
       const next = receiveUpdate(current, message);
       if (!next) {
         // A window that missed an event needs a fresh snapshot before applying more changes.
         void api.get().then(update);
       } else if (next !== current) {
+        pruneDrafts(current, next, !('changed' in message));
         current = next;
         // A full snapshot can replace the whole database, including the
         // meaning of existing project and entry IDs.
@@ -305,7 +380,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
           (pending.kind === 'start' ||
             pending.kind === 'stop' ||
             pending.kind === 'stopAll' ||
-            pending.kind === 'update')
+            pending.kind === 'update' ||
+            pending.kind === 'discard')
         ) {
           flushSync(() => setState(next));
         } else setState(next);
@@ -317,43 +393,62 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       if (next) update(next);
     });
     return off;
-  }, [initial]);
+  }, [initial, warn]);
   useEffect(() => {
     // A connector asking for permission must not discard an unsaved form.
     setEditor((current) => {
-      if (current?.kind === 'session') {
-        if (needsHistory && (!currentHistory || selected?.failed)) return current;
-        const fresh = displayed.entries.find((e) => e.id === current.entry.id);
-        if (!fresh) return null;
-        if (current.entry.end === null && fresh.end !== null) {
-          if (stopping.current === fresh.id) return current;
-          return { ...current, entry: fresh, externallyStopped: true };
-        }
-        if (
-          fresh.end !== current.entry.end ||
-          fresh.start !== current.entry.start ||
-          fresh.projectId !== current.entry.projectId ||
-          fresh.note !== current.entry.note ||
-          fresh.billableMinutes !== current.entry.billableMinutes
-        )
-          return null;
-      }
-      if (current?.kind === 'stopAll' || current?.kind === 'delete' || current?.kind === 'archive')
+      if (
+        current?.kind === 'stopAll' ||
+        current?.kind === 'delete' ||
+        current?.kind === 'archive' ||
+        current?.kind === 'deleteProject'
+      )
         return null;
       return current;
     });
     setConflict((old) => (old?.revision === state.revision ? old : null));
     setError('');
   }, [state.revision, selected]);
+  const openEntry = editor?.kind === 'session' ? editor.entry.id : undefined;
+  const findRow = useEffectEvent((id: number) => displayed.entries.find((e) => e.id === id));
+  const waiting = needsHistory && (!currentHistory || !!selected?.failed);
   useEffect(() => {
-    // The delete acknowledgement and its committed revision can arrive in either order.
-    if (undo && revision > undo.revision) setUndo(undefined);
-  }, [revision, undo]);
+    // Keep the editor open when its entry changes elsewhere, and say so there.
+    if (openEntry === undefined || saving.current === openEntry) return;
+    if (waiting) return;
+    let active = true;
+    const receive = (row: Entry | null) => {
+      if (active)
+        setEditor((current) =>
+          current?.kind === 'session' && current.entry.id === openEntry
+            ? refreshEditor(current, row)
+            : current,
+        );
+    };
+    const row = findRow(openEntry);
+    if (row) receive(row);
+    // It was deleted, or moved to a week that isn't loaded.
+    else void api.entry(openEntry).then((row) => receive(row ?? null), console.error);
+    return () => {
+      active = false;
+    };
+  }, [state.revision, selected, openEntry, failures, waiting]);
+  // The away question is answered in a native dialog, so no action here reports it.
+  const reported = useRef(initial.undo?.id);
+  const reportAway = useEffectEvent((offer: UndoOffer) => notify(changeMessage(offer, state), offer));
   useEffect(() => {
-    if (!message) return;
-    const t = setTimeout(() => notify(''), 3600);
-    return () => clearTimeout(t);
-  }, [message]);
+    if (!undoable || undoable.id === reported.current) return;
+    reported.current = undoable.id;
+    if (!compact && (undoable.kind === 'removeAway' || undoable.kind === 'stopAway')) reportAway(undoable);
+  }, [undoable]);
+  const open = useCallback(
+    (value: Editor) => {
+      setError('');
+      clearMessage();
+      setEditor(value);
+    },
+    [clearMessage],
+  );
   useEffect(() => {
     const off = api.onShow((view) => {
       if (updating || document.querySelector('dialog[open]')) return;
@@ -362,7 +457,23 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         if (project) open({ kind: 'project', project });
         return;
       }
-      if (view === 'new') {
+      if (view === 'shortcuts') {
+        open({ kind: 'shortcuts' });
+        return;
+      }
+      if (view === 'add' && state.projects.some((p) => !p.archived)) {
+        const entries = page === 'history' || page === 'day';
+        open({ kind: 'add', date: (entries && past) || dayStart(Date.now()) });
+        return;
+      }
+      if (view === 'search') {
+        setPage('history');
+        setSearch((previous) => ({ text: '', ...previous, focus: (previous?.focus ?? 0) + 1 }));
+        clearMessage();
+        return;
+      }
+      setSearch(undefined);
+      if (view === 'new' || view === 'add') {
         setPage('timers');
         setEditor({ kind: 'project' });
       } else if (Object.hasOwn(pages, view)) {
@@ -385,45 +496,51 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       off();
       window.removeEventListener('blur', hide);
     };
-  }, [state.projects, updating]);
-  useEffect(() => {
-    if (!compact && !document.querySelector('dialog[open]'))
+  }, [state.projects, updating, page, past, open, clearMessage]);
+  useEffect(() => closeUnusedDrafts, [page]);
+  const focusPage = useEffectEvent(() => {
+    // Search places the focus in its own field.
+    if (!compact && !search && !document.querySelector('dialog[open]'))
       document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true });
-  }, [page]);
+  });
+  // Only when the page changes. Closing a search leaves the focus alone.
+  useEffect(() => focusPage(), [page]);
   const go = useCallback(
     (p: Page) => {
-      notify('');
+      clearMessage();
       if (p === 'timers' || !['history', 'reports', 'day'].includes(page)) setPast(null);
       if (p === 'settings') visitPreferences((n) => n + 1);
       setPage(p);
+      setSearch(undefined);
       if (p === page) document.querySelector('.main')?.scrollTo(0, 0);
     },
-    [page],
+    [page, clearMessage],
   );
-  const open = useCallback((value: Editor) => {
-    setError('');
-    notify('');
-    setEditor(value);
-  }, []);
   function close() {
     setEditor(null);
     setError('');
   }
-  async function send(a: Action, revision = state.revision) {
+  async function send(action: Action, revision = state.revision) {
+    // Every way to stop a timer here also saves the note being typed for it.
+    const a = withDrafts(action, state);
     // The committed state can arrive before the previous IPC call returns.
     // Suppress duplicate clicks only while showing the same revision.
     if (submitting.current?.revision === revision) return false;
     submitting.current = { revision, kind: a.kind };
-    const stopId = a.kind === 'save' && a.end === 'now' ? a.id : undefined;
-    if (stopId) stopping.current = stopId;
+    const own = editor?.kind === 'session' && a.kind !== 'answer' ? editor.entry.id : null;
+    if (own !== null) saving.current = own;
+    let saved = false;
     setError('');
     try {
       const r = await api.dispatch(revision, a);
       if (r.error) {
         if (editor) setError(r.error);
-        else notify(r.error);
+        else fail(a.kind, r.error);
         return false;
       }
+      saved = true;
+      settleDrafts(a);
+      toasts.dismiss(a.kind);
       // The committed revision may already have let the user open a new editor.
       if (editor && a.kind !== 'answer') setEditor((current) => (current === editor ? null : current));
       if (a.kind === 'create') {
@@ -433,23 +550,34 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       if (a.kind === 'save') {
         if (page === 'day' || page === 'history')
           setPast(dayStart(a.start) === today ? null : dayStart(a.start));
-        notify('Time entry saved');
       }
       if (a.kind === 'archive')
         notify(a.archived ? 'Project archived. Time entries kept.' : 'Project restored');
+      if (a.kind === 'deleteProject') notify('Project deleted');
       if (a.kind === 'delete') {
-        const entry = displayed.entries.find((e) => e.id === a.id);
-        if (
-          entry &&
-          entry.end !== null &&
-          entry.end > entry.start &&
-          !displayed.projects.find((p) => p.id === entry.projectId)?.archived
-        ) {
-          const count = undo?.revision === revision ? undo.count + 1 : 1;
-          setUndo({ entry, revision: revision + 1, count });
-        } else notify('Time entry deleted');
+        // The list keeps its own notice until the next change to an entry.
+        if (r.undo && !search && (page === 'history' || page === 'day'))
+          setDeleted({
+            id: r.undo.id,
+            count: deleted && deleted.id === undoable?.id ? deleted.count + 1 : 1,
+          });
+        else notify('Time entry deleted', r.undo);
+      } else if (r.undo) notify(changeMessage(r.undo, state), r.undo);
+      else if (a.kind === 'save') notify('Time entry saved');
+      if (a.kind === 'undo' && undoable) {
+        toasts.dismiss('clock');
+        notify(undoneMessage(undoable));
+      }
+      if (a.kind === 'markBilled') notify('Marked as billed');
+      if (a.kind === 'unmarkBilled') notify('No longer marked as billed');
+      if (a.kind === 'create' || a.kind === 'update') {
+        const terms = a.billing?.terms;
+        // Offered when the next project sets up billing.
+        if (terms?.billable && terms.currency !== device.currency)
+          void api.setDevice({ currency: terms.currency }).then(setDevice, () => {});
       }
       if (a.kind === 'undoAutomatic') notify('Automatic change undone');
+      if (a.kind === 'undoSince') notify('Automatic changes undone');
       if (a.kind === 'answer' && state.pending) {
         const messages = {
           start: 'Timer started',
@@ -467,16 +595,23 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       }
       return true;
     } catch {
-      notify('Could not save. Please reopen Clockstitch.');
+      const text = 'Could not save. Please reopen Clockstitch.';
+      if (editor) setError(text);
+      else fail(a.kind, text);
       return false;
     } finally {
       if (submitting.current?.revision === revision) submitting.current = null;
-      if (stopId && stopping.current === stopId) stopping.current = null;
+      if (own !== null && saving.current === own) {
+        saving.current = null;
+        // Look again for a change that arrived while this save was failing.
+        if (!saved) setFailures((n) => n + 1);
+      }
     }
   }
   async function act(a: Action) {
-    notify('');
+    clearMessage();
     if ((a.kind === 'start' || (a.kind === 'create' && a.start)) && running(state).length) {
+      if (device.onStart !== 'ask') return send({ ...a, mode: device.onStart });
       setConflict({
         action: a,
         name: a.kind === 'create' ? a.name : state.projects.find((p) => p.id === a.id)!.name,
@@ -486,52 +621,54 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     } else return send(a);
   }
   const toggle = useRowAction((p: Project) => {
-    act({ kind: live(state, p) ? 'stop' : 'start', id: p.id });
+    void act({ kind: live(state, p) ? 'stop' : 'start', id: p.id });
   });
+  async function saveTheme(next: Theme) {
+    try {
+      await api.setTheme(next);
+      setTheme(next);
+      toasts.dismiss('theme');
+    } catch {
+      fail('theme', 'Could not save appearance on this computer.');
+    }
+  }
   const ui: UI = {
     billingEnabled,
     loadReport,
     budgets,
     theme,
-    setTheme: async (next) => {
+    setTheme: (next) => void saveTheme(next),
+    device,
+    setDevice: async (patch) => {
       try {
-        await api.setTheme(next);
-        setTheme(next);
+        setDevice(await api.setDevice(patch));
+        toasts.dismiss('device');
+        return true;
       } catch {
-        notify('Could not save appearance on this computer.');
+        fail('device', 'Could not save this setting on this computer.');
+        return false;
       }
     },
     update,
     updateBannerVisible,
     period,
     setPeriod,
+    reportScope,
     backupConfigured,
     highlights,
     state: displayed,
     undo:
-      undo?.revision === revision
+      deleted && deleted.id === undoable?.id
         ? {
-            count: undo.count,
-            restore: () => {
-              const { projectId, start, end, note, billableMinutes } = undo.entry;
-              void send(
-                {
-                  kind: 'save',
-                  projectId,
-                  start,
-                  end,
-                  note,
-                  ...(billableMinutes !== undefined && { billableMinutes }),
-                },
-                undo.revision,
-              );
-            },
-            dismiss: () => setUndo(undefined),
+            count: deleted.count,
+            restore: () => void send({ kind: 'undo', id: deleted.id }),
+            dismiss: () => setDeleted(undefined),
           }
         : undefined,
     historyStatus:
       !needsHistory || loaded ? undefined : selected?.failed ? 'error' : !selected ? 'loading' : 'refreshing',
     now,
+    today,
     setup,
     login,
     setLogin,
@@ -540,6 +677,11 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     page,
     date,
     setDate: (n) => setPast(n === today ? null : n),
+    search,
+    setSearch: (next) => {
+      if (next) setPage('history');
+      setSearch(next);
+    },
     go,
     open,
     toggle,
@@ -580,7 +722,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     }
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [state, page, date, today, editor, conflict, updating]);
+  }, [state, page, date, today, editor, conflict, updating, toggle]);
   const Screen = screens[page];
   return (
     <div data-revision={state.revision} className={'td ' + (compact ? 'tray' : 'list')}>
@@ -597,12 +739,18 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
             backupWarning={backupWarning}
           />
           {update && updateBannerVisible && <UpdateBanner update={update} busy={updating} />}
+          <BudgetNotice
+            alerts={budgetAlerts}
+            projects={state.projects}
+            go={go}
+            dismiss={() => setBudgetAlerts([])}
+          />
           <main
             className="main"
             inert={updating}
             key={page === 'settings' || page === 'highlights' ? page + preferencesVisit : page}
           >
-            <Screen ui={ui} />
+            {page === 'history' && search ? <SearchEntries ui={ui} search={search} /> : <Screen ui={ui} />}
           </main>
         </div>
       )}
@@ -612,24 +760,28 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
           ui={ui}
           name={conflict.name}
           cancel={() => setConflict(null)}
-          choose={(mode) => {
+          choose={(mode, remember) => {
             setConflict(null);
+            if (remember) void ui.setDevice({ onStart: mode });
             void send({ ...conflict.action, mode }, conflict.revision);
           }}
         />
       )}
       {!compact && state.pending && <RequestDialog ui={ui} key={state.pending.id} />}
-      <div role="status" aria-live="polite">
-        {message && (
-          <div className="toast">
-            <span>{message}</span>
-          </div>
-        )}
-      </div>
+      <Toasts
+        toasts={toasts}
+        current={undoable}
+        undo={(offer) => void send({ kind: 'undo', id: offer.id })}
+      />
     </div>
   );
 }
 export const root = createRoot(document.getElementById('root')!);
-Promise.all([api.get(), compact ? { theme: 'system' as const, path: '' } : api.setup()])
+// The mini timer only needs the device settings.
+async function loadSetup(): Promise<Setup> {
+  const setup = await api.setup();
+  return compact ? { theme: 'system', device: setup.device, path: '' } : setup;
+}
+Promise.all([api.get(), loadSetup()])
   .then(([initial, setup]) => root.render(<App initial={initial} setup={setup} />))
   .catch((e) => root.render(<p role="alert">Clockstitch could not open your timers. {e.message}</p>));

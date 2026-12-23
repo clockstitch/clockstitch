@@ -81,7 +81,25 @@ type ImportSource = {
   // Indexed reads yield sessions in ascending start order.
   entries: Entry[] | ((project: number, from: number, until: number) => Iterable<Entry>);
 };
-type Interval = { start: number; end: number; note: string; imported: boolean; running: boolean };
+type Interval = {
+  start: number;
+  end: number;
+  note: string;
+  imported: boolean;
+  running: boolean;
+  // Position in the CSV, counted like the errors for invalid records.
+  record?: number;
+  // A timer snapshot of an entry that is already here.
+  known?: boolean;
+};
+const when = (time: number) =>
+  new Date(time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+function describe({ start, end, record }: Interval) {
+  return (
+    (record === undefined ? 'an existing time entry' : 'CSV record ' + record) +
+    ` (${when(start)} to ${end === Infinity ? 'now, still running' : when(end)})`
+  );
+}
 // Group nearby CSV records into a single read. A pair of dates years apart
 // should not load everything between them. The one-day gap groups reads
 // while preserving the exact overlap and duplicate checks below.
@@ -139,9 +157,12 @@ function collectExisting(
             continue;
           }
           include(e);
+          // An export taken while this timer ran has an earlier end. Its row is
+          // this entry, so later entries inside that interval are no conflict.
+          if (range.running && range.start === e.start && range.note === e.note) range.known = true;
           // A start strictly inside an imported interval proves an overlap.
           // The normal merge below will report it in CSV project order.
-          if (range.start < e.start && e.start < range.end) break;
+          if (!range.known && range.start < e.start && e.start < range.end) break;
         }
         break;
       }
@@ -238,7 +259,7 @@ export function planImport(text: string | Buffer, data: ImportSource, now: numbe
     if (!/^[01]?$/.test(flag) || !(start >= 0 && start <= end && end <= now) || (start === end && !flag))
       return bad();
     const list = intervals.get(k) ?? [];
-    list.push({ start, end, note, imported: true, running: flag === '1' });
+    list.push({ start, end, note, imported: true, running: flag === '1', record });
     intervals.set(k, list);
   }
 
@@ -253,6 +274,12 @@ export function planImport(text: string | Buffer, data: ImportSource, now: numbe
   const active = collectExisting(data.entries, byId, intervals, plan);
   for (const [name, list] of intervals) {
     const live = active.get(name);
+    // Compare the start and note only. The entry can have ended or changed its
+    // end since the export, and two exports can hold the same running timer.
+    const stored = new Map<number, Set<string>>();
+    if (list.some((item) => item.imported && item.running))
+      for (const { imported, start, note } of list)
+        if (!imported) stored.set(start, (stored.get(start) ?? new Set()).add(note));
     list.sort((a, b) => a.start - b.start || a.end - b.end || Number(a.imported) - Number(b.imported));
     let prev: Interval | undefined;
     // Several instant stops can share a timestamp. The date index and the
@@ -260,7 +287,11 @@ export function planImport(text: string | Buffer, data: ImportSource, now: numbe
     // at that instant. A positive-duration entry cannot have such a tie.
     const instantNotes = new Set<string>();
     for (const item of list) {
-      if (item.running && live?.start === item.start && live.note === item.note) {
+      if (
+        item.imported &&
+        item.running &&
+        ((live?.start === item.start && live.note === item.note) || stored.get(item.start)?.has(item.note))
+      ) {
         plan.skipped++;
         continue;
       }
@@ -277,7 +308,7 @@ export function planImport(text: string | Buffer, data: ImportSource, now: numbe
       }
       if (prev && item.start < prev.end)
         throw Error(
-          'Overlapping time entries in ' + names.get(name) + '. Check running timers and CSV dates.',
+          `Overlapping time entries in ${names.get(name)}. ${describe(item.record ? item : prev)} overlaps ${describe(item.record ? prev : item)}. Check running timers and CSV dates.`,
         );
       if (instant) instantNotes.add(item.note);
       if (item.imported)

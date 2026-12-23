@@ -4,12 +4,7 @@ import { join, basename } from 'node:path';
 import { restoreBackup, type Snapshot } from './backups';
 import { Tracker } from './store';
 
-// Only attempt startup recovery for SQLITE_CORRUPT or SQLITE_NOTADB. A busy
-// database, permissions problem or full disk must never trigger replacement.
-export function isDamagedDatabase(error: unknown) {
-  if (!(error instanceof Error) || !('errcode' in error) || typeof error.errcode !== 'number') return false;
-  return [11, 26].includes(error.errcode & 255);
-}
+export { isDamagedDatabase } from './failures';
 
 export function recoverDatabase(
   dir: string,

@@ -2,6 +2,7 @@ import { createServer, type Server, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, writeFileSync, rmSync, renameSync } from 'node:fs';
+import { bridgeWaitMs } from './approval';
 import { bridgeAddress } from './commands';
 import { type Service } from './service';
 
@@ -90,22 +91,22 @@ export class LocalBridge {
       }
       if (!buffer.includes('\n')) return;
       const line = buffer.slice(0, buffer.indexOf('\n'));
-      socket.removeListener('data', receive);
+      socket.removeListener('data', listen);
       try {
         if (buffer !== line + '\n') throw Error('Unexpected trailing data.');
         const msg = JSON.parse(line);
         if (!validToken(msg.token, token) || !['Local MCP', 'Desktop helper'].includes(msg.source))
           throw Error('Unauthorized.');
         clearTimeout(preAuth);
-        // After the 45-second request, the user may still be choosing a file in a native dialog.
-        socket.setTimeout(msg.input?.op === 'import' || msg.input?.op === 'export' ? 181000 : 50000);
+        socket.setTimeout(bridgeWaitMs(msg.input?.op));
         const result = await this.service.tool(msg.source, msg.input, controller.signal, msg.connection);
         finish({ result });
       } catch (e) {
         finish({ error: e instanceof Error ? e.message : 'Invalid request' });
       }
     };
-    socket.on('data', receive);
+    const listen = (chunk: string) => void receive(chunk);
+    socket.on('data', listen);
   }
   stop() {
     if (!this.server) return;

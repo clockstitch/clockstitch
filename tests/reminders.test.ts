@@ -241,7 +241,8 @@ test('a finished request still succeeds when its reminder cannot be recorded', a
   t.mock.method(f.store, 'claimBudgetAlerts', () => {
     throw Error('database is locked');
   });
-  assert.deepEqual(await call({ op: 'stop', id: 1 }), { projectId: 1, running: false, switched: false });
+  const result = (await call({ op: 'stop', id: 1 })) as Record<string, unknown>;
+  assert.deepEqual([result.projectId, result.running, 'reminder' in result], [1, false, false]);
 });
 
 test('a hook waits, then wakes only the session used last', async (t) => {

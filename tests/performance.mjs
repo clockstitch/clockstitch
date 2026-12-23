@@ -1,4 +1,4 @@
-import { tempHome, openDesktop, click, clean, captureFailure } from './desktop-fixture.mjs';
+import { tempHome, openDesktop, click, clean, captureFailure, dialogsClosed } from './desktop-fixture.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { createRequire } from 'node:module';
 import { appendFile } from 'node:fs/promises';
@@ -206,7 +206,7 @@ try {
   await page.keyboard.press('Enter');
   assert.equal(await page.getByLabel('Note (optional)').inputValue(), lastNote);
   await page.keyboard.press('Escape');
-  await page.locator('dialog').waitFor({ state: 'detached' });
+  await dialogsClosed(page);
   assert.ok(await lastRow.evaluate((button) => document.activeElement === button));
 } catch (err) {
   await captureFailure('performance', app, err);

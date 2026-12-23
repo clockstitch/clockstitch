@@ -316,6 +316,20 @@ try {
     assert.equal(await page.locator('link[rel=sitemap]').evaluate((el) => el.href), home + 'sitemap.xml');
     assert.ok(app.screenshot.includes(screenshot));
     assert.deepEqual(app.downloadUrl, [mac, windows]);
+    assert.equal(
+      app.description,
+      await page.locator('meta[name="description"]').getAttribute('content'),
+      'Structured data and meta description differ',
+    );
+    for (const feature of [/billing/i, /hour budgets/i, /month reports/i])
+      assert.ok(
+        app.featureList.some((item) => feature.test(item)),
+        'featureList lacks ' + feature,
+      );
+    const billing = await page.locator('#billing').innerText();
+    for (const topic of [/hourly rate/i, /currency/i, /CSV/, /budget/i, /six-month trend/i])
+      assert.match(billing, topic);
+    assert.doesNotMatch(await page.content(), /by day or week\b|invoic/i);
 
     const organization = node('Organization');
     assert.equal(app.publisher['@id'], organization['@id']);
@@ -352,7 +366,8 @@ try {
       });
     }
 
-    await page.locator(desktop ? '#download .more' : '.screen a:visible').focus();
+    // Phones have no download section, so the billing guide link precedes the questions.
+    await page.locator(desktop ? '#download .more' : '#billing .more').focus();
     await page.keyboard.press('Tab');
     assert.ok(await page.locator('summary:focus-visible').isVisible());
     await page.keyboard.press('Enter');
@@ -421,6 +436,11 @@ try {
           const license = readFileSync(new URL('../LICENSE', site), 'utf8');
           const terms = await page.locator('main h2, main p').allTextContents();
           assert.equal(terms.join(' ').replace(/\s+/g, ' ').trim(), license.replace(/\s+/g, ' ').trim());
+        }
+        if (file === 'privacy.html') {
+          const privacy = (await page.locator('main').innerText()).replace(/\s+/g, ' ');
+          assert.match(privacy, /about every six hours/);
+          assert.match(privacy, /downloads the installer in the background/);
         }
         await scan(page, label);
         await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));

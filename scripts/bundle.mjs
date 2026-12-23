@@ -74,6 +74,7 @@ export async function bundleApp(platform, arch, out) {
       '-fobjc-arc',
       '-framework',
       'Foundation',
+      '-lsqlite3',
       'scripts/installers/mac-update.m',
       '-o',
       resolve(helpers, 'ClockstitchUpdate'),

@@ -92,18 +92,25 @@ jobs:
         run: bash scripts/security-scan.sh osv
       - run: npm ci --ignore-scripts --include=dev
       - name: Verify npm signatures
-        run: npm audit signatures --include=dev
+        run: node scripts/verify-signatures.mjs
       - run: npm run lint
       - run: npm run format:check
       - run: npm run check
       - name: Test direct upgrades
         run: npm run test:upgrades
-      - run: npm audit --include=dev --audit-level=high
+      - name: Check npm advisories
+        run: node scripts/audit-gate.mjs npm
       - name: Check UTC, midnight DST and half-hour clock changes
         run: |
           for zone in UTC America/Santiago America/Havana Atlantic/Azores Australia/Lord_Howe; do
             TZ="$zone" npm test
           done
+      # Publishing tests a version-bumped tree. Catch tests that only pass on the source tree.
+      - name: Run unit tests on the next release tree
+        if: inputs.release_tree == ''
+        run: |
+          RELEASE_BUMP=patch GITHUB_OUTPUT=/dev/null GITHUB_STEP_SUMMARY=/dev/null node scripts/stage-release.mjs --plan
+          npm test
 
   visual:
     name: ${{ matrix.check }}
@@ -137,7 +144,11 @@ jobs:
       - run: npm ci --ignore-scripts --include=dev
       - name: Verify npm signatures
         # Keep the reason for a rejected attestation in the visual job log.
-        run: npm audit signatures --include=dev --json
+        run: node scripts/verify-signatures.mjs --json
+      # Quality runs these on Linux only.
+      - name: Run unit tests
+        timeout-minutes: 4
+        run: npm test
       - name: Resolve Electron version
         id: electron
         shell: bash
@@ -155,13 +166,24 @@ jobs:
       - name: Exercise desktop recovery and failure paths
         if: runner.os == 'macOS'
         run: node tests/desktop-edges.mjs
+      - name: Correct, discard and undo timers
+        if: runner.os == 'macOS'
+        run: node tests/timer-corrections.mjs
       - name: Exercise delayed renderer replies
         if: runner.os == 'macOS'
         run: node tests/renderer-cases.mjs
       - name: Check billing, overage reviews and private exports
         run: node tests/billing-desktop.mjs
+      - name: Check billed periods, the billing time zone and saved currencies
+        run: node tests/billing-periods.mjs
+      - name: Check custom report dates, chosen projects and exported notes
+        run: node tests/report-options.mjs
       - name: Check time-only reports and switching billing on and off
         run: node tests/tracking-only.mjs
+      - name: Check search, notes, clock formats and project deletion
+        run: node tests/finding-desktop.mjs
+      - name: Check typed times and dates, note drafts and unsaved changes
+        run: node tests/unsaved-desktop.mjs
       - name: Check long timer reminders and the Claude Code hook
         run: node tests/reminders-desktop.mjs
       # Pull requests usually skip the installed-app jobs, so run these suites against the build.
@@ -219,7 +241,7 @@ jobs:
         run: node scripts/stage-release.mjs
       - run: npm ci --ignore-scripts --include=dev
       - name: Verify npm signatures
-        run: npm audit signatures --include=dev
+        run: node scripts/verify-signatures.mjs
       - name: Resolve Electron version
         id: electron
         run: |
@@ -305,7 +327,7 @@ jobs:
           path: release
       - run: npm ci --ignore-scripts --include=dev
       - name: Verify npm signatures
-        run: npm audit signatures --include=dev
+        run: node scripts/verify-signatures.mjs
       # Quality covers Linux and the Intel Mac job covers macOS. Windows path handling needs one run.
       - name: Run unit tests on Windows x64
         if: matrix.os == 'windows-2025'
@@ -383,7 +405,7 @@ jobs:
           path: release
       - run: npm ci --ignore-scripts --include=dev
       - name: Verify npm signatures
-        run: npm audit signatures --include=dev
+        run: node scripts/verify-signatures.mjs
       - name: Run unit tests on Intel Mac
         if: matrix.os != 'macos-15'
         run: npm run test:coverage
