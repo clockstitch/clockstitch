@@ -91,7 +91,6 @@ test('reminders stay off until the user picks a limit, and only accept a whole d
 
 test('each timer reminds once per limit, across edits, restarts and a new limit', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'clockstitch-reminders-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, 'clockstitch.sqlite');
   const f = fixture(t, path);
   f.project('Studio');
@@ -110,6 +109,8 @@ test('each timer reminds once per limit, across edits, restarts and a new limit'
   f.close();
 
   const g = fixture(t, path);
+  // Windows can only remove the folder once both databases are closed.
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   g.clock.now = f.clock.now + 600 * minute;
   const second = monitor(g);
   t.after(() => second.watch.close());

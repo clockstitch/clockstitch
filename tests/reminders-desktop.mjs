@@ -183,23 +183,26 @@ try {
   assert.equal(state.entries[0].end, null);
   assert.equal((await notices()).length, 1);
 
-  // Each assistant hears once. A hook that already spoke waits for the next timer.
-  const next = startHook(hook);
-  let ended = false;
-  void next.done.then(() => (ended = true));
-  const status = async () => {
-    const command = hook.command.replace(/ remind( \| Write-Output; exit \$LASTEXITCODE)?$/, ' status$1');
-    const { code, stdout } = await startHook({ ...hook, command }).done;
+  // Each connection hears once per limit, in a reply or from its hook.
+  const status = async ({ command, ...rest }) => {
+    const args = command.replace(/ remind( \| Write-Output; exit \$LASTEXITCODE)?$/, ' status$1');
+    const { code, stdout } = await startHook({ ...rest, command: args }).done;
     assert.equal(code, 0);
     return JSON.parse(stdout);
   };
-  assert.equal((await status()).reminder, undefined);
-  assert.equal(ended, false);
+  assert.equal((await status(hook)).reminder, undefined);
+  await act({ kind: 'connect', name: 'Codex', assistant: 'codex', access: 'read' });
+  await page.evaluate(() => window.clockstitch.copy('hook', 2));
+  const [codex] = JSON.parse(await app.evaluate(() => globalThis.copied)).hooks.Stop[0].hooks;
+  assert.notEqual(codex.command, hook.command);
   await act({ kind: 'reminder', minutes: 60 });
-  const reply = await status();
+  const reply = await status(codex);
   assert.equal(reply.running.length, 1);
   assert.match(reply.reminder, /limit of 1 hour/);
-  assert.equal((await status()).reminder, undefined);
+  assert.equal((await status(codex)).reminder, undefined);
+  const again = await startHook(hook).done;
+  assert.equal(again.code, 2);
+  assert.match(again.stderr, /limit of 1 hour/);
   // Disconnecting removes the profile, so an old hook says so instead of waiting.
   await act({ kind: 'disconnect', id: 1 });
   const revoked = await startHook(hook).done;

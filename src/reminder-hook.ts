@@ -10,7 +10,8 @@ const lifetime = (hookHours * 60 - 5) * 60_000;
 const retry = 30_000;
 
 export async function commandLine(pid: number, platform = process.platform) {
-  const options = { windowsHide: true, timeout: 10_000 };
+  // PowerShell can take many seconds to start on a busy computer.
+  const options = { windowsHide: true, timeout: 30_000 };
   if (platform !== 'win32')
     return (await promisify(execFile)('/bin/ps', ['-o', 'args=', '-p', String(pid)], options)).stdout;
   const shell = join(
