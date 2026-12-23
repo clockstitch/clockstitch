@@ -19,11 +19,21 @@ function keyId(pem) {
   return key.export({ format: 'der', type: 'spki' }).toString('base64');
 }
 
-// Shipped updaters accept one signature. Every supported client must already
-// trust the same signer, even if it missed the release that introduced a new key.
-export function sharedUpdateKeys(current, tags, readKeys) {
+// Releases below the reviewed minimum in update-policy.json may lose automatic
+// updates. Their databases must still upgrade directly, so supportedTags keeps them.
+export function updatableTags(tags, minimum) {
+  const supported = supportedTags(tags);
+  const oldest = 'v' + minimum;
+  if (!supported.includes(oldest))
+    throw Error('The minimum updatable version must be a published release: ' + minimum);
+  return supported.filter((tag) => latestVersion([tag, oldest]) === tag.slice(1));
+}
+
+// Shipped updaters accept one signature. Every client from the minimum version on
+// must already trust the same signer, even if it missed the release that introduced a new key.
+export function sharedUpdateKeys(current, tags, readKeys, minimum = '0.5.0') {
   let keys = current.map(keyId);
-  for (const tag of supportedTags(tags)) {
+  for (const tag of updatableTags(tags, minimum)) {
     const trusted = readKeys(tag).map(keyId);
     keys = keys.filter((key) => trusted.includes(key));
     if (!keys.length) throw Error('No common update signer for all supported releases including ' + tag);

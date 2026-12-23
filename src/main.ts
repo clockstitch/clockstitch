@@ -17,7 +17,7 @@ import { loadPreferences, registerPreferenceIpc } from './main/preferences';
 import { registerReportIpc } from './main/reports';
 import { broadcast, registerStateIpc } from './main/state';
 import { createMenu, createTray } from './main/tray';
-import { enableUpdates } from './main/updater';
+import { enableUpdates, pruneInterruptedUpdates } from './main/updater';
 import { openMainWindow, registerWindowIpc, showMain } from './main/windows';
 import { databasePath, profileDir } from './profile';
 
@@ -81,6 +81,7 @@ function boot() {
   // Keep the first full-history verification and stale temp cleanup off the launch path.
   setTimeout(() => {
     pruneStaleUpdates();
+    pruneInterruptedUpdates();
     if (!ctx.quitting) void checkBackups(ctx);
   }, 3000).unref();
   scheduleBackups(ctx);

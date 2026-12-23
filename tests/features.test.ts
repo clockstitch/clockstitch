@@ -769,7 +769,9 @@ test('a signed offer can advance, renew or expire without being downgraded by a 
   now += 500;
   // Once 1.1.0 has been verified, an older 1.0.1 offer cannot roll it back even after expiry.
   const rolledBack = await updates.run('check');
-  assert.equal(rolledBack.stage, 'error');
+  assert.equal(rolledBack.stage, 'withdrawn');
+  assert.equal(rolledBack.latest, undefined);
+  assert.match(rolledBack.notice!, /1\.1\.0 is no longer the latest release.*To use 1\.0\.1/);
   assert.equal(rolledBack.manualDownload, true);
   // A fresh manifest at or above the persisted verified version still succeeds.
   assert.equal((await check('1.1.0')).latest, '1.1.0');
@@ -793,7 +795,8 @@ test('a signed offer can advance, renew or expire without being downgraded by a 
     ...validity(stalePayload, privateKey, now, now + 1000),
   });
   const blocked = await restarted.run('check');
-  assert.equal(blocked.stage, 'error');
+  assert.equal(blocked.stage, 'withdrawn');
+  assert.equal(blocked.error, undefined);
   assert.equal(blocked.manualDownload, true);
   now += 1500;
   manifest = 'offline';

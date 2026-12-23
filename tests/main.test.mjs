@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { existsSync, linkSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs';
-import { join, win32 } from 'node:path';
+import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, win32 } from 'node:path';
 import { setImmediate as flush } from 'node:timers/promises';
 import test from 'node:test';
 import { desktop } from './main-fixture.mjs';
@@ -499,3 +499,39 @@ test('assistant setup and older activity are only available to the main window',
   assert.equal(invoke('preview-undo', scope, revision).add, 0);
   assert.throws(() => invoke('preview-undo', { ...scope, extra: 1 }, revision), /unrecognized_keys/);
 });
+
+test('updates follow the device setting and start only for a known operation', async (t) => {
+  const { calls, invoke } = await desktop(t);
+  assert.equal(calls.updater.autoDownload(), true);
+  invoke('set-device', { autoDownload: false });
+  assert.equal(calls.updater.autoDownload(), false);
+  await invoke('updates', 'download');
+  assert.deepEqual(calls.updates, ['download']);
+  await assert.rejects(invoke('updates', 'remove'), /Unknown update/);
+  assert.equal(calls.updater.restored, false);
+});
+
+if (process.platform !== 'win32') {
+  for (const event of ['window loaded', 'early quit', 'neither']) {
+    test('a new Mac version reports its start to the update helper: ' + event, async (t) => {
+      const { app, calls, process, windows, time } = await desktop(t, {
+        platform: 'darwin',
+        installed: true,
+      });
+      const home = dirname(process.execPath);
+      const bin = join(home, 'Clockstitch.app', 'Contents', 'MacOS');
+      const stage = join(home, '.clockstitch-update-aB3dE6');
+      mkdirSync(join(stage, 'Clockstitch.app'), { recursive: true });
+      chmodSync(stage, 0o700);
+      process.execPath = join(bin, 'Clockstitch');
+      process.argv = [process.execPath, '--updated-from=' + basename(stage)];
+      if (event === 'window loaded') windows[0].webContents.emit('did-finish-load');
+      if (event === 'early quit') app.emit('before-quit', { preventDefault() {} });
+      assert.equal(existsSync(join(stage, 'started')), event !== 'neither');
+      // Cleanup after launch leaves an update from the last day alone.
+      time.take(3000)();
+      assert.ok(existsSync(join(stage, 'Clockstitch.app')));
+      assert.equal(calls.exitCode, undefined);
+    });
+  }
+}
