@@ -171,6 +171,8 @@ jobs:
         run: node tests/renderer-cases.mjs
       - name: Check billing, overage reviews and private exports
         run: node tests/billing-desktop.mjs
+      - name: Check billed periods, the billing time zone and saved currencies
+        run: node tests/billing-periods.mjs
       - name: Check time-only reports and switching billing on and off
         run: node tests/tracking-only.mjs
       # Pull requests usually skip the installed-app jobs, so run these suites against the build.

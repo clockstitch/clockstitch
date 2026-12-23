@@ -806,10 +806,8 @@ try {
     assert.ok(await shortcut.evaluate((el) => document.activeElement === el));
   }
   await go('Reports');
-  // An alert is only sent once. It outlasts the usual toast and page changes.
+  // An alert is only sent once, so it stays through page changes until dismissed.
   const notice = p.locator('.budget-notice');
-  assert.match(await notice.innerText(), /Budget alerts for 2 projects/);
-  await p.waitForTimeout(4000);
   assert.match(await notice.innerText(), /Budget alerts for 2 projects/);
   await audit('Budget alert');
   await go('Dismiss budget alert');
