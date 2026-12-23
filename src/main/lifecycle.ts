@@ -1,6 +1,7 @@
 import { app, ipcMain, powerMonitor } from 'electron';
 import { stopBudgets } from './alerts';
 import type { Context } from './context';
+import { stopShortcut } from './shortcut';
 import { showMain, trusted } from './windows';
 
 export async function prepareToQuit(ctx: Context) {
@@ -25,6 +26,7 @@ export async function prepareToQuit(ctx: Context) {
 
 export function closeResources(ctx: Context) {
   stopBudgets(ctx);
+  stopShortcut();
   ctx.bridge?.stop();
   ctx.service?.close();
   ctx.tray?.destroy();

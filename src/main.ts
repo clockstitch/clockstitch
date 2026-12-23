@@ -14,6 +14,7 @@ import { registerLifecycleEvents, registerQuit } from './main/lifecycle';
 import { watchPower } from './main/power';
 import { loadPreferences, registerPreferenceIpc } from './main/preferences';
 import { registerReportIpc } from './main/reports';
+import { registerShortcut } from './main/shortcut';
 import { broadcast, registerStateIpc } from './main/state';
 import { createMenu, createTray } from './main/tray';
 import { enableUpdates } from './main/updater';
@@ -75,6 +76,7 @@ function boot() {
   enableUpdates(ctx);
   createTray(ctx);
   createMenu(ctx);
+  registerShortcut(ctx);
   broadcast(ctx, ctx.service.snapshot());
   // Keep the first full-history verification and stale temp cleanup off the launch path.
   setTimeout(() => {

@@ -2,6 +2,7 @@ import { ipcMain } from 'electron';
 import { pruneProfiles } from '../helper-profiles';
 import type { DataPatch, State, StateUpdate } from '../model';
 import type { Context } from './context';
+import { updateIdle } from './idle';
 import { updateTray } from './tray';
 import { showMain, trusted } from './windows';
 
@@ -22,12 +23,19 @@ export function broadcast(ctx: Context, state: State, patch?: DataPatch) {
     }
   }
   const update: StateUpdate = patch
-    ? { revision: state.revision, pending: state.pending, activity: state.activity, ...patch }
+    ? {
+        revision: state.revision,
+        pending: state.pending,
+        activity: state.activity,
+        undo: state.undo,
+        ...patch,
+      }
     : state;
   for (const w of [ctx.main, ctx.mini]) if (w && !w.isDestroyed()) w.webContents.send('state', update);
   ctx.bridge.sync(ids.length > 0);
   if (!ctx.quitting) void ctx.budgets.tick();
   updateTray(ctx, state.entries.filter((e) => e.end === null).length);
+  updateIdle(ctx);
   if (state.pending) showMain(ctx);
 }
 
@@ -51,12 +59,16 @@ export function registerStateIpc(ctx: Context) {
     trusted(ctx, e);
     return ctx.service.editBounds(projectId, entryId, start, end, revision);
   });
+  ipcMain.handle('entry', (e, id) => {
+    trusted(ctx, e);
+    return ctx.service.entry(id);
+  });
   ipcMain.handle('act', (e, rev, action) => {
     trusted(ctx, e);
     if (ctx.quitting) return { error: 'Clockstitch is closing.' };
     try {
-      ctx.service.dispatch(rev, action);
-      return {};
+      const undo = ctx.service.dispatch(rev, action);
+      return undo ? { undo } : {};
     } catch (error) {
       return { error: error instanceof Error ? error.message : 'Could not save changes.' };
     }

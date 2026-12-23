@@ -1,7 +1,7 @@
 // Run the actual main entry point with deterministic platform callbacks. The
 // native Electron suites exercise the real window, worker and IPC boundaries.
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -18,6 +18,8 @@ import * as recovery from '../src/recovery.ts';
 import { Service } from '../src/service.ts';
 import { Tracker } from '../src/store.ts';
 import { awayHandler } from '../src/away.ts';
+import * as shortcuts from '../src/shortcut.ts';
+import * as timeFormat from '../src/time-format.ts';
 import * as model from '../src/model.ts';
 import * as billing from '../src/billing.ts';
 import * as billingModel from '../src/billing-model.ts';
@@ -235,7 +237,9 @@ export async function desktop(t, options = {}) {
     writeShortcutLink: (...args) => calls.shortcuts.push(args),
   };
   const nativeTheme = new EventEmitter();
-  const powerMonitor = new EventEmitter();
+  const powerMonitor = Object.assign(new EventEmitter(), { getSystemIdleTime: () => calls.idle ?? 0 });
+  const taken = new Set(options.taken);
+  const hotkeys = new Map();
   const ipcMain = Object.assign(new EventEmitter(), { handle: (name, fn) => handlers.set(name, fn) });
   const electron = {
     app,
@@ -262,6 +266,14 @@ export async function desktop(t, options = {}) {
     ipcMain,
     nativeTheme,
     powerMonitor,
+    globalShortcut: {
+      register(keys, press) {
+        if (taken.has(keys) || hotkeys.has(keys)) return false;
+        hotkeys.set(keys, press);
+        return true;
+      },
+      unregister: (keys) => hotkeys.delete(keys),
+    },
     shell,
     Tray,
     protocol: { registerSchemesAsPrivileged() {}, handle() {} },
@@ -355,7 +367,11 @@ export async function desktop(t, options = {}) {
         }
       },
     },
-    './away': { awayHandler: (review) => awayHandler(review, () => clock.now) },
+    './shortcut': shortcuts,
+    './time-format': timeFormat,
+    './away': {
+      awayHandler: (review, _, threshold) => awayHandler(review, () => clock.now, threshold),
+    },
     'node:module': {
       createRequire: () => () => (reply) => reply(options.macPermission ?? 'allowed'),
     },
@@ -376,6 +392,11 @@ export async function desktop(t, options = {}) {
       recoverDatabase: (_, __, confirm) =>
         confirm({ created: clock.now, data: { projects: [] }, sessions: 0, running: new Set() }) !== 'cancel',
     };
+  }
+  if (options.profile) {
+    const dir = join(platform === 'win32' ? process.env.LOCALAPPDATA : home, 'Clockstitch Time Tracker');
+    mkdirSync(dir, { recursive: true });
+    options.profile(dir);
   }
   start(
     (id) => modules[id] ?? load(id),
@@ -421,6 +442,8 @@ export async function desktop(t, options = {}) {
     sleep,
     nativeTheme,
     powerMonitor,
+    hotkeys,
+    clock,
     hasBounds: () => existsSync(join(paths.userData, 'window-state.json')),
   };
 }
