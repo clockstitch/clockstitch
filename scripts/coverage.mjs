@@ -91,6 +91,7 @@ try {
   run('tests/report-options.mjs');
   run('tests/tracking-only.mjs');
   run('tests/finding-desktop.mjs');
+  run('tests/unsaved-desktop.mjs');
 
   for (const file of await readdir(raw)) map.merge(JSON.parse(await readFile(join(raw, file), 'utf8')));
   const context = report.createContext({ dir: output, coverageMap: map });
