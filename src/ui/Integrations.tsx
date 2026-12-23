@@ -40,7 +40,7 @@ function CopyButton({
   primary = k === 'prompt',
 }: {
   primary?: boolean;
-  k: 'helper' | 'prompt' | 'mcp' | 'skill';
+  k: 'helper' | 'prompt' | 'mcp' | 'skill' | 'hook';
   client: number;
   children: ReactNode;
 }) {
@@ -200,7 +200,38 @@ function InstallApp({ client, assistant }: { client: Client; assistant: keyof ty
   );
 }
 
-function Instructions({ client, project }: { client: Client; project?: string }) {
+function WakeClaude({ ui, client }: { ui: UI; client: Client }) {
+  return (
+    <details>
+      <summary>Wake Claude about long timers</summary>
+      <p>
+        When a timer passes your limit, Claude checks whether the work is still going on. It carries on, or
+        stops the timer with a note using the permissions you chose. Each reminder is a short turn that counts
+        toward your Claude usage.
+      </p>
+      {!ui.state.reminder && (
+        <p>
+          Long timer reminders are off.{' '}
+          <button className="tlink" onClick={() => ui.go('settings')}>
+            Turn them on in Settings
+          </button>
+        </p>
+      )}
+      <p>
+        Copy the hook and add it to <code>~/.claude/settings.json</code>, keeping any hooks you already have.
+        Then start a new Claude Code session. The hook waits in the background while a session is open, and
+        one session gets each reminder.
+      </p>
+      <div className="row">
+        <CopyButton k="hook" client={client.id}>
+          Copy Claude Code hook
+        </CopyButton>
+      </div>
+    </details>
+  );
+}
+
+function Instructions({ ui, client, project }: { ui: UI; client: Client; project?: string }) {
   const assistant = client.assistant ?? 'other';
   if (assistant === 'grok') return <GrokSetup client={client} project={project} />;
   const app = canInstall(assistant);
@@ -242,6 +273,7 @@ function Instructions({ client, project }: { client: Client; project?: string })
             ? 'Restart your assistant and ask “Which Clockstitch timers are running?” Look for “Connected this session” above.'
             : 'Your assistant will check which timers are running. Look for “Connected” above to confirm it worked.'}
       </p>
+      {assistant === 'claude' && <WakeClaude ui={ui} client={client} />}
       <details>
         <summary>Can’t connect?</summary>
         <p>
@@ -806,7 +838,11 @@ export function Bot({ ui, back }: { ui: UI; back?: { label: string; go: () => vo
                   </button>
                 </div>
                 {active === client && (
-                  <Instructions client={client} project={ui.state.projects.find((p) => !p.archived)?.name} />
+                  <Instructions
+                    ui={ui}
+                    client={client}
+                    project={ui.state.projects.find((p) => !p.archived)?.name}
+                  />
                 )}
               </div>
             ))}

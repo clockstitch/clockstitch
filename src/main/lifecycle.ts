@@ -24,6 +24,7 @@ export async function prepareToQuit(ctx: Context) {
 
 export function closeResources(ctx: Context) {
   stopBudgets(ctx);
+  ctx.reminders?.close();
   stopShortcut();
   ctx.approvals?.close();
   ctx.bridge?.stop();

@@ -103,6 +103,8 @@ export const schema = z.discriminatedUnion('kind', [
     key: z.enum(['seconds', 'sundayStart', 'shortcuts']),
     value: z.boolean(),
   }),
+  // Zero turns reminders off.
+  z.strictObject({ kind: z.literal('reminder'), minutes: z.number().int().min(0).max(1440) }),
   z.strictObject({
     kind: z.literal('answer'),
     request: z.string(),
@@ -138,6 +140,7 @@ export const toolSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('status') }),
   z.strictObject({ op: z.literal('check') }),
   z.strictObject({ op: z.literal('ping') }),
+  z.strictObject({ op: z.literal('remind'), session: id, armed: instant }),
   z.strictObject({ op: z.literal('report'), ...reportFields }),
   z.strictObject({ op: z.literal('budgets') }),
   z.strictObject({

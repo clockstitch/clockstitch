@@ -76,7 +76,7 @@ async function testAlert(ctx: Context): Promise<AlertDelivery> {
   const permission = await checkAlertPermission();
   if (permission === 'disabled' || permission === 'quiet') return permission;
   if (ctx.quitting) return 'unavailable';
-  const result = await desktopBudgetAlert(
+  const result = await desktopAlert(
     ctx,
     'Clockstitch · Test alert',
     'This test leaves your projects and timers unchanged.',
@@ -89,7 +89,12 @@ async function testAlert(ctx: Context): Promise<AlertDelivery> {
   return current === 'allowed' ? 'sent' : 'unconfirmed';
 }
 
-function desktopBudgetAlert(ctx: Context, title: string, body: string, test = false): Promise<AlertDelivery> {
+export function desktopAlert(
+  ctx: Context,
+  title: string,
+  body: string,
+  test = false,
+): Promise<AlertDelivery> {
   return new Promise((resolve) => {
     // OS permission prompts can outlive the editor. Never block a save or a timer.
     const timeout = setTimeout(() => resolve('unconfirmed'), 30000);
@@ -97,7 +102,7 @@ function desktopBudgetAlert(ctx: Context, title: string, body: string, test = fa
     function finish(result: 'sent' | 'unavailable') {
       clearTimeout(timeout);
       resolve(result);
-      if (result === 'unavailable') console.error('Desktop budget notification unavailable.');
+      if (result === 'unavailable') console.error('Desktop notification unavailable.');
       if (ctx.quitting || desktopUnavailable === (result === 'unavailable')) return;
       desktopUnavailable = result === 'unavailable';
       if (ctx.budgets.current && !ctx.main.isDestroyed())
@@ -172,7 +177,7 @@ export function startBudgets(ctx: Context) {
         if (!alert.desktop) continue;
         const project = ctx.service.snapshot().projects.find((p) => p.id === alert.projectId);
         if (project)
-          void desktopBudgetAlert(
+          void desktopAlert(
             ctx,
             (sanitizeLabel(project.name) || 'Project') + ' · Hour budget',
             alert.message,

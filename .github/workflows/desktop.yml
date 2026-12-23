@@ -184,6 +184,8 @@ jobs:
         run: node tests/finding-desktop.mjs
       - name: Check typed times and dates, note drafts and unsaved changes
         run: node tests/unsaved-desktop.mjs
+      - name: Check long timer reminders and the Claude Code hook
+        run: node tests/reminders-desktop.mjs
       # Pull requests usually skip the installed-app jobs, so run these suites against the build.
       - name: Exercise timers, backups, restore and MCP
         if: runner.os == 'macOS' && needs.quality.outputs.installers != 'true'

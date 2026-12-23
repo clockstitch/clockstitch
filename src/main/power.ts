@@ -1,8 +1,10 @@
 import { dialog, powerMonitor } from 'electron';
 import { awayHandler } from '../away';
+import { ReminderMonitor } from '../reminders';
 import { dayStart, sanitizeLabel } from '../model';
 import { span } from '../time-format';
 import { timeZoneWatcher } from '../time-zone';
+import { desktopAlert } from './alerts';
 import { timeFormat } from './clock';
 import type { Context } from './context';
 import { recordFailure } from './diagnostics';
@@ -37,10 +39,14 @@ async function explain(ctx: Context, message: string, detail: string) {
 }
 
 async function review(ctx: Context, from: number, until: number) {
-  if (!(await whenReady(ctx))) return;
-  const { entries, projects } = ctx.service.snapshot();
   // A timer started after the user left, such as by an assistant, stays as it is.
-  const timers = entries.filter((e) => e.end === null && e.start <= from);
+  const running = () => ctx.service.snapshot().entries.filter((e) => e.end === null && e.start <= from);
+  // This question covers the same timers, so don't also send a notification.
+  // Claim them before the first wait, ahead of the check that follows a return.
+  if (running().length) ctx.reminders?.tick(true);
+  if (!(await whenReady(ctx))) return;
+  const { projects } = ctx.service.snapshot();
+  const timers = running();
   if (!timers.length) return;
   showMain(ctx);
   const dated = dayStart(from) !== dayStart(Date.now());
@@ -101,8 +107,20 @@ export function watchPower(ctx: Context) {
     // Someone who asks to hear about ten idle minutes also means ten locked ones.
     () => Math.min(30, ctx.device.idleMinutes || 30) * 60000,
   );
-  const track = (event: Parameters<typeof away>[0], at?: number) =>
+  ctx.reminders = new ReminderMonitor(
+    {
+      clock: Date.now,
+      snapshot: () => ctx.service.snapshot(),
+      claim: (keys) => ctx.service.claimBudgetAlerts(keys),
+      notify: ({ title, body }) => void desktopAlert(ctx, title, body),
+    },
+    away.away,
+  );
+  ctx.reminders.tick();
+  const track = (event: Parameters<typeof away>[0], at?: number) => {
     void away(event, at).catch(() => recordFailure(ctx, 'Unable to show the time review prompt'));
+    if (!ctx.quitting) ctx.reminders?.tick();
+  };
   // Reports, budgets and dates sent to assistants use local days.
   const checkTimeZone = timeZoneWatcher(() => {
     ctx.backups.refreshTimeZone();

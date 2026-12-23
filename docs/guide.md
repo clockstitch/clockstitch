@@ -232,6 +232,27 @@ If an assistant retries an add-time request with the same ID on the same connect
 
 **Upgrading an older setup?** Existing named assistants keep their permissions. If your old command has no profile, connect the app by name and replace the old instructions or MCP configuration. You can’t use an unnamed connection to read or change data.
 
+## Get reminders about long timers
+
+Turn on **Settings → Time tracking → Long timer reminders** to hear about a timer you may have forgotten. The limit starts at 2 hours and goes from 30 minutes to 12 hours. Reminders are off until you turn them on.
+
+- **On your computer.** A notification asks “Still working on Studio?” when a timer passes the limit. Select it to open Clockstitch. Use **Test alert** to check delivery. Notifications wait while the computer is locked or asleep. After 30 minutes or more away, or the shorter time you chose for **Ask about idle time**, Clockstitch asks about the time you were away instead.
+- **In your assistant.** Every connected assistant gets the reminder with its next successful reply. An idle Codex or Gemini CLI session can’t be woken.
+- **In Claude Code.** An optional hook wakes Claude at the limit, even when the session is idle.
+
+You get one reminder per timer and limit, and so does each connected assistant. Restarting Clockstitch doesn’t repeat it. Clockstitch never stops a timer by itself. The limit belongs to this computer, so backups leave it out and restoring one keeps your current limit.
+
+### Wake Claude Code
+
+1. [Connect Claude Code](#connect-a-local-mcp-client) and turn on **Long timer reminders**.
+2. In **Settings → Integrations**, choose **Set up** beside Claude Code, open **Wake Claude about long timers** and choose **Copy Claude Code hook**.
+3. Add it to `~/.claude/settings.json`. If the file already has `hooks`, add the `SessionStart` and `Stop` entries to it and keep your own.
+4. Start a new Claude Code session.
+
+At the limit, Claude checks whether the work is still going on. It carries on, stops the timer with a note, or asks you. Your permissions for that connection still apply. Each reminder is a short Claude turn that counts toward your usage. If several sessions are open, the one used last gets the reminder.
+
+The hook runs a small background helper of about 50 MB in each open session and only works while that session is open. It stops within about 30 seconds of the session ending, and after 24 hours without a new turn. Runs of `claude -p` and the Agent SDK skip it, because they would wait for the helper before finishing. If you turned reminders on after starting a session, they reach Claude after its next turn. If you disconnect Claude Code or move the app, remove the hook or copy a fresh one.
+
 ## Connect a local MCP client
 
 For [Codex](https://learn.chatgpt.com/docs/extend/mcp), [Claude Code](https://code.claude.com/docs/en/mcp) and [Gemini CLI](https://geminicli.com/docs/tools/mcp-server/), choose the corresponding assistant and **Copy install command**. Run it in PowerShell on Windows or Terminal on Mac with the matching CLI installed. It registers a separate local server in the user's configuration. Keep the command private. Restart the client and ask it to check your Clockstitch timers.
@@ -244,6 +265,7 @@ For other local clients, choose **Other assistant**, then **Set up → Advanced 
 | --- | --- | --- |
 | Helper only | `ping` | Confirms the named profile works without reading data or marking the assistant connected. |
 | `get_context` | `check` | Current access, today, yesterday, local time zone and first day of the week. Excludes project and timer data. |
+| Helper only | `remind` | Used by the [Claude Code hook](#wake-claude-code). Waits until a timer passes your limit, prints the reminder to stderr and exits with code 2. |
 | `list_projects` | `projects` | Active project names, IDs and timer status |
 | `running_timers` | `status` | Running projects and UTC start times |
 | `time_report` with `period` set to `today`, `week` or `month`, or with `from` and `to` dates | `report today`, `report week`, `report month` or `report FROM TO` | Start and end instants, elapsed milliseconds, project milliseconds and per-project totals. Local dates include both ends and cover up to 366 days. Weeks start on Monday unless **Start weeks on Sunday** is enabled in Settings. |
@@ -258,7 +280,9 @@ For other local clients, choose **Other assistant**, then **Set up → Advanced 
 | `start_timer` with numeric `projectId` | `start ID` | The new entry and any timer stopped by a switch, or an unchanged status. Accepts a note. |
 | `stop_timer` with numeric `projectId` | `stop ID` | The completed entry or an unchanged status. Accepts a note, which goes below any existing one. |
 
-Add `--note "TEXT"` to the end of `add`, `edit` or `start` to include a note of up to 500 characters.
+Add `--note "TEXT"` to the end of `add`, `edit`, `start` or `stop` to include a note of up to 500 characters.
+
+While long timer reminders are on, a successful result can also include `reminder`, a short text with the project names, IDs and running time.
 
 **Copy test command** gives a shell command for macOS or PowerShell on Windows. Replace the final `status` with the appropriate helper arguments. The MCP server and the command use the same local service. No client can choose the overlap policy on your behalf. Approval is single-use and expires after three minutes. Requests are canceled on disconnect, rejection, revocation or a local change that affects them.
 

@@ -464,6 +464,45 @@ test('a stuck backup blocks edits during shutdown and is terminated at the deadl
   assert.equal(calls.quits, 1);
 });
 
+test('a long timer notifies once, opens the app and waits while the computer is locked', async (t) => {
+  const { calls, act, main, powerMonitor, sleep, invoke, dialog } = await desktop(t);
+  act({ kind: 'create', name: 'Studio', color: 0, icon: 0, start: true });
+  const longer = (hours) => {
+    const { id, projectId } = invoke('snapshot').entries.find((e) => e.end === null);
+    act({ kind: 'save', id, projectId, start: Date.now() - hours * 3600000, end: null, note: 'Private' });
+  };
+  longer(3);
+  assert.equal(calls.notifications, undefined, 'reminders start off');
+  act({ kind: 'reminder', minutes: 120 });
+  assert.equal(calls.notifications.length, 1);
+  const { title, body } = calls.notifications[0].options;
+  assert.equal(title, 'Still working on Studio?');
+  assert.match(body, /running for 3h 00m\. It keeps running until you stop it/);
+  main.hide();
+  calls.notifications[0].emit('click');
+  assert.equal(main.isVisible(), true);
+  assert.equal(invoke('snapshot').entries[0].end, null);
+  powerMonitor.emit('lock-screen');
+  longer(4);
+  assert.equal(calls.notifications.length, 1);
+  powerMonitor.emit('unlock-screen');
+  assert.equal(calls.notifications.length, 2);
+  // The question about time away covers a timer that passed the limit during sleep.
+  powerMonitor.emit('lock-screen');
+  longer(5);
+  powerMonitor.emit('unlock-screen');
+  assert.equal(calls.notifications.length, 3);
+  longer(1.75);
+  assert.equal(calls.notifications.length, 3);
+  dialog.showMessageBox = async (_, options) => {
+    calls.prompt = options;
+    return { response: 0 };
+  };
+  await sleep();
+  assert.match(calls.prompt.message, /Keep the time while you were away/);
+  assert.equal(calls.notifications.length, 3);
+});
+
 test('failed time review and failed shutdown flush are surfaced without blocking quit', async (t) => {
   const { act, calls, app, paths, dialog, sleep } = await desktop(t);
   act({ kind: 'create', name: 'Review', icon: 1, color: 0, pinned: false, start: true });

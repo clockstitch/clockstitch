@@ -30,6 +30,7 @@ import * as billing from '../src/billing.ts';
 import * as billingModel from '../src/billing-model.ts';
 import * as validation from '../src/validation.ts';
 import * as budgetMonitor from '../src/budget-monitor.ts';
+import * as reminders from '../src/reminders.ts';
 
 const entry = resolve('src/main.ts');
 const load = createRequire(entry);
@@ -95,7 +96,7 @@ export async function desktop(t, options = {}) {
   const windows = [];
   const time = scheduler();
   const handlers = new Map();
-  const clock = { now: Date.now() };
+  const clock = { now: Date.now(), ahead: 0 };
   const process = Object.assign(new EventEmitter(), {
     platform,
     argv: [],
@@ -379,6 +380,15 @@ export async function desktop(t, options = {}) {
     './billing-model': billingModel,
     './validation': validation,
     './budget-monitor': budgetMonitor,
+    './reminders': {
+      ...reminders,
+      // Time asleep passes for reminders too.
+      ReminderMonitor: class extends reminders.ReminderMonitor {
+        constructor(source, away) {
+          super({ ...source, clock: () => Date.now() + clock.ahead }, away);
+        }
+      },
+    },
     './helper-profiles': profiles,
     './assistant-setup': assistantSetup,
     './assistant-install': assistantInstall,
@@ -456,6 +466,7 @@ export async function desktop(t, options = {}) {
     clock.now = Date.now();
     powerMonitor.emit('suspend');
     clock.now += 31 * 60000;
+    clock.ahead += 31 * 60000;
     powerMonitor.emit('resume');
     await flush();
   }

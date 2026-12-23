@@ -37,6 +37,8 @@ export type Data = {
   projects: Project[];
   entries: Entry[];
   settings: Settings;
+  // Minutes a timer can run before Clockstitch asks about it. Absent while reminders are off.
+  reminder?: number;
   since?: number;
   billing?: BillingData;
 };
@@ -325,7 +327,7 @@ export type Bridge = {
   subscribe: (listener: (update: StateUpdate) => void) => () => void;
   show: (view: string) => void;
   onShow: (listener: (view: string) => void) => () => void;
-  copy: (key: 'mcp' | 'helper' | 'prompt' | 'skill', client: number) => Promise<void>;
+  copy: (key: 'mcp' | 'helper' | 'prompt' | 'skill' | 'hook', client: number) => Promise<void>;
   hide: () => void;
   quit: () => void;
 };

@@ -33,7 +33,10 @@ export function broadcast(ctx: Context, state: State, patch?: DataPatch) {
     : state;
   for (const w of [ctx.main, ctx.mini]) if (w && !w.isDestroyed()) w.webContents.send('state', update);
   ctx.bridge.sync(ids.length > 0);
-  if (!ctx.quitting) void ctx.budgets.tick();
+  if (!ctx.quitting) {
+    void ctx.budgets.tick();
+    ctx.reminders?.tick();
+  }
   updateTray(ctx, state.entries.filter((e) => e.end === null).length);
   updateIdle(ctx);
   ctx.approvals.update(state);

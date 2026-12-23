@@ -107,7 +107,7 @@ test('local check returns calendar context and access without project data', asy
   const code = svc.connectionCode(1);
   const check = await parseCommand(['check']);
   assert.notEqual(check, 'mcp');
-  if (check === 'mcp') throw Error();
+  if (typeof check === 'string') throw Error();
   await assert.rejects(parseCommand(['check', 'extra']));
   const result = {
     connected: true,

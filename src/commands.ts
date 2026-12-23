@@ -8,7 +8,7 @@ export function validAddress(address: unknown): address is string {
     /^(\/tmp\/clockstitch-[a-f0-9]{36}\.sock|\\\\\.\\pipe\\Clockstitch-[a-f0-9]{36})$/.test(address)
   );
 }
-export async function parseCommand(args: string[]): Promise<Tool | 'mcp'> {
+export async function parseCommand(args: string[]): Promise<Tool | 'mcp' | 'remind'> {
   // A flag keeps a second ID or a stray word from being saved as a note.
   const flag = args.indexOf('--note');
   const noted = flag >= 0;
@@ -17,7 +17,7 @@ export async function parseCommand(args: string[]): Promise<Tool | 'mcp'> {
   const note = noted ? { note: args[flag + 1] } : {};
   if (noted) args = args.slice(0, flag);
   const [op, arg, ...extra] = args;
-  if (op === 'mcp' && args.length === 1) return 'mcp';
+  if ((op === 'mcp' || op === 'remind') && args.length === 1) return op;
   const dates = op === 'report' && args.length === 3;
   // One-shot commands like status and start do not use the schema library.
   if (['create', 'add', 'edit', 'delete', 'entries'].includes(op) || dates || noted) {
@@ -74,7 +74,7 @@ export async function parseCommand(args: string[]): Promise<Tool | 'mcp'> {
     input = { op, id: Number(arg) };
   else
     throw Error(
-      'Usage: clockstitch --profile PROFILE check | ping | projects | status | report today | report week | report month | report FROM TO | budgets | entries FROM TO [PROJECT_ID] | create "Name" | start ID [--note "TEXT"] | stop ID [--note "TEXT"] | add ID YYYY-MM-DD MINUTES REQUEST_ID [--note "TEXT"] | edit ENTRY_ID [MINUTES] [--note "TEXT"] | delete ENTRY_ID | import | export | mcp',
+      'Usage: clockstitch --profile PROFILE check | ping | projects | status | report today | report week | report month | report FROM TO | budgets | entries FROM TO [PROJECT_ID] | create "Name" | start ID [--note "TEXT"] | stop ID [--note "TEXT"] | add ID YYYY-MM-DD MINUTES REQUEST_ID [--note "TEXT"] | edit ENTRY_ID [MINUTES] [--note "TEXT"] | delete ENTRY_ID | import | export | remind | mcp',
     );
   if (extra.length) throw Error('Unexpected arguments.');
   return input;

@@ -5,6 +5,7 @@ import type { LocalBridge } from '../bridge';
 import type { BudgetMonitor } from '../budget-monitor';
 import type { DeviceSettings } from '../device-settings';
 import type { Diagnostics } from '../diagnostics';
+import type { ReminderMonitor } from '../reminders';
 import type { Service } from '../service';
 
 export const mac = process.platform === 'darwin';
@@ -23,6 +24,8 @@ export class Context {
   approvals!: ApprovalAlert;
   main!: BrowserWindow;
   tray!: Tray;
+  // Started after the windows, once sleep and lock events are watched.
+  reminders?: ReminderMonitor;
   // Created on first use and again after it closes.
   mini?: BrowserWindow;
   // Set once startup finishes. Quitting waits for backups only after that.

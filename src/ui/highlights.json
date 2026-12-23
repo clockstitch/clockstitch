@@ -31,6 +31,12 @@
     "icon": "Timer"
   },
   {
+    "id": "long-timer-reminders",
+    "title": "Catch a forgotten timer",
+    "description": "Choose a limit in Settings → Time tracking and get asked if you’re still working. Assistants see it in their next reply, and Claude Code can wake up to check. Timers keep running until you stop them.",
+    "icon": "Timer"
+  },
+  {
     "id": "assistant-entries",
     "title": "Do more with your assistant",
     "description": "Ask your assistant to list past entries, total any dates, add notes or say how much of an hour budget is left. Undo several of its changes at once in Recent activity.",

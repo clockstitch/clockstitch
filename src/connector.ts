@@ -3,12 +3,23 @@ import { connectorRoot, profileDir } from './profile';
 import { request } from './connector-client';
 import { homedir } from 'node:os';
 import { parseCommand } from './commands';
+import { claudeCode, commandLine, waitForReminder } from './reminder-hook';
 
 const dataDir = profileDir(
   connectorRoot(process.platform, process.env, homedir()),
   process.env.CLOCKSTITCH_DATA_DIR,
 );
 const args = process.argv.slice(2);
+// Exit code 2 asks Claude Code to wake up and read the message.
+async function remind(connection: () => string) {
+  // Claude Code sends the hook details on stdin. Discard them.
+  if (!process.stdin.isTTY) process.stdin.resume().on('error', () => {});
+  const session = await claudeCode(process.env, process.ppid, commandLine);
+  const message =
+    session && (await waitForReminder((input) => request(dataDir, input, undefined, connection()), session));
+  if (!message) process.exit(0);
+  process.stderr.write(message + '\n', () => process.exit(2));
+}
 async function main() {
   const profile = args[0] === '--profile' ? (args.splice(0, 2)[1] ?? '') : process.env.CLOCKSTITCH_PROFILE;
   // An obsolete configuration must never fall through to unnamed app access.
@@ -49,6 +60,7 @@ async function main() {
   const code = connection();
   const input = await parseCommand(args);
   if (input === 'mcp') return;
+  if (input === 'remind') return remind(connection);
   console.log(
     JSON.stringify(await request(dataDir, input, undefined, code)).replace(
       /[^\x20-\x7e]/g,

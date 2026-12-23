@@ -16,7 +16,7 @@ export function awayHandler(
   let since: number | undefined;
   let returned = -Infinity;
   // Polling notices an idle user after they left, so it passes the earlier time.
-  return async (event: AwayEvent, at = clock()) => {
+  const handle = async (event: AwayEvent, at = clock()) => {
     if (event === 'lock-screen' || event === 'unlock-screen') locked = event === 'lock-screen';
     else if (event === 'suspend' || event === 'resume') suspended = event === 'suspend';
     // Unlocking or waking counts as a return, even before the next poll.
@@ -39,4 +39,5 @@ export function awayHandler(
       reviewing = false;
     }
   };
+  return Object.assign(handle, { away: () => locked || suspended || idle });
 }

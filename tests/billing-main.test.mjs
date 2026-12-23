@@ -173,8 +173,7 @@ test('desktop budget delivery is opt-in, masks rates and cannot stop a replaceme
     assert.match(update.alerts[0].message, /over budget/);
     assert.doesNotMatch(update.alerts[0].message, /123|USD/);
     assert.equal(calls.notifications?.length ?? 0, notifications === true ? 1 : 0);
-    if (notifications === 'denied')
-      assert.ok(calls.errors.includes('Desktop budget notification unavailable.'));
+    if (notifications === 'denied') assert.ok(calls.errors.includes('Desktop notification unavailable.'));
     assert.equal(update.desktopUnavailable, notifications === 'denied' || notifications === false);
     calls.notifications?.[0].emit('click');
     time.take(5000)();
@@ -263,7 +262,7 @@ test('a test alert reports native delivery, never changes usage and cannot repla
   testAlert.emit('failed', {}, 'private OS details');
   assert.equal(await failed, 'unavailable');
   assert.equal(await repeat, 'unavailable');
-  assert.deepEqual(calls.errors, ['Desktop budget notification unavailable.']);
+  assert.deepEqual(calls.errors, ['Desktop notification unavailable.']);
   const recovered = invoke('test-budget-alert');
   await flush();
   calls.notifications.at(-1).emit('show');

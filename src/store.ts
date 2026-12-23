@@ -195,7 +195,7 @@ export class Tracker {
     // Rebuild rows under our own schema. Never install schema, triggers or access grants from a backup.
     write(this.db, () => {
       this.db.exec(
-        'DELETE FROM sessions; DELETE FROM projects; DELETE FROM preferences; DELETE FROM clients; DELETE FROM activity; DELETE FROM time_requests;',
+        "DELETE FROM sessions; DELETE FROM projects; DELETE FROM preferences WHERE key<>'reminder'; DELETE FROM clients; DELETE FROM activity; DELETE FROM time_requests;",
       );
       const project = this.db.prepare(
         'INSERT INTO projects(id,name,color,icon,pinned,archived,position) VALUES(?,?,?,?,?,?,?)',
@@ -657,6 +657,10 @@ export class Tracker {
         case 'settings':
           if (a.key === 'sundayStart') weeksChanged = changeWeekStart(this.db, a.value, t);
           run('INSERT OR REPLACE INTO preferences(key,value) VALUES(?,?)', a.key, +a.value);
+          break;
+        case 'reminder':
+          if (a.minutes) run("INSERT OR REPLACE INTO preferences(key,value) VALUES('reminder',?)", a.minutes);
+          else run("DELETE FROM preferences WHERE key='reminder'");
           break;
         case 'rounding':
           saveDefault(this.db, a);

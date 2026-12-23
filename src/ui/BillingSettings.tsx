@@ -1,8 +1,8 @@
-import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight, History } from 'lucide-react';
 import { billingDate, defaultAt, rounded, termsAt } from '../billing';
 import { calendarFor, systemZone, zoneName } from '../billing-calendar';
-import type { AlertDelivery, AlertPermission } from '../budget';
+import type { AlertDelivery as Delivery, AlertPermission } from '../budget';
 import { defaultThresholds, ThresholdPicker } from './ThresholdPicker';
 import {
   billingChangeSchema,
@@ -542,27 +542,18 @@ const alertMessages = {
   sending: 'Sending…',
   allowed: '',
   'first-use': 'Click Test alert so Windows can register Clockstitch and check notification settings.',
-  disabled:
-    'Notifications are off for Clockstitch. Turn them on in system settings, then click Test alert. In-app alerts still work.',
+  disabled: 'Notifications are off for Clockstitch. Turn them on in system settings, then click Test alert.',
   quiet: 'Notification banners are off. Turn on banners for Clockstitch, then click Test alert.',
   unknown: 'Couldn’t check notification permission. Try a test alert or check system settings.',
   sent: 'Test alert sent. If it didn’t appear, check notification settings and Focus or Do Not Disturb.',
-  unavailable:
-    'Desktop alert unavailable. Check your system notification settings. In-app alerts still work.',
+  unavailable: 'Desktop alert unavailable. Check your system notification settings.',
   unconfirmed: 'Delivery unconfirmed. Check your notifications and system settings.',
   manual: 'Open Notifications in system settings and allow notifications for Clockstitch.',
 };
 
-function DesktopAlerts({
-  enabled,
-  fresh,
-  change,
-}: {
-  enabled: boolean;
-  fresh: boolean;
-  change: (enabled: boolean) => void;
-}) {
-  const [result, setResult] = useState<AlertPermission | AlertDelivery | 'checking' | 'sending' | 'manual'>();
+// Ask the system once when `check` is set, then let the user test delivery.
+export function AlertDelivery({ check, inApp = false }: { check: boolean; inApp?: boolean }) {
+  const [result, setResult] = useState<AlertPermission | Delivery | 'checking' | 'sending' | 'manual'>();
   const request = useRef(0);
   async function run(test: boolean) {
     const id = ++request.current;
@@ -574,17 +565,48 @@ function DesktopAlerts({
       if (request.current === id) setResult(test ? 'unavailable' : 'unknown');
     }
   }
-  // A new budget starts with alerts on, so say right away if they can't appear.
-  const checkNew = useEffectEvent(() => {
-    if (enabled && fresh) void run(false);
-  });
-  useEffect(() => checkNew(), []);
   async function settings() {
     const id = ++request.current;
     const opened = await api.openNotificationSettings().catch(() => false);
     if (!opened && request.current === id) setResult('manual');
   }
+  useEffect(() => {
+    const requests = request;
+    if (check) void run(false);
+    return () => {
+      requests.current++;
+    };
+  }, [check]);
   const busy = result === 'checking' || result === 'sending';
+  const message = result && alertMessages[result];
+  const fallback = inApp && (result === 'disabled' || result === 'unavailable');
+  return (
+    <>
+      <button type="button" className="tlink" onClick={() => void run(true)} disabled={busy}>
+        Test alert
+      </button>
+      {message && <small role="status">{message + (fallback ? ' In-app alerts still work.' : '')}</small>}
+      {result && !busy && result !== 'allowed' && (
+        <button type="button" className="tlink" onClick={() => void settings()}>
+          Open notification settings
+        </button>
+      )}
+    </>
+  );
+}
+
+function DesktopAlerts({
+  enabled,
+  fresh,
+  change,
+}: {
+  enabled: boolean;
+  fresh: boolean;
+  change: (enabled: boolean) => void;
+}) {
+  // Opening a saved budget stays quiet. Turning alerts on checks the permission.
+  // A new budget starts with alerts on, so it says right away if they can't appear.
+  const [turnedOn, setTurnedOn] = useState(fresh);
   return (
     <div className="desktop-alerts">
       <label className="check">
@@ -592,28 +614,13 @@ function DesktopAlerts({
           type="checkbox"
           checked={enabled}
           onChange={(e) => {
-            const checked = e.target.checked;
-            change(checked);
-            if (checked) void run(false);
-            else {
-              request.current++;
-              setResult(undefined);
-            }
+            setTurnedOn(e.target.checked);
+            change(e.target.checked);
           }}
         />
         Send desktop alerts
       </label>
-      {enabled && (
-        <button type="button" className="tlink" onClick={() => void run(true)} disabled={busy}>
-          Test alert
-        </button>
-      )}
-      {enabled && result && alertMessages[result] && <small role="status">{alertMessages[result]}</small>}
-      {enabled && result && !busy && result !== 'allowed' && (
-        <button type="button" className="tlink" onClick={() => void settings()}>
-          Open notification settings
-        </button>
-      )}
+      {enabled && <AlertDelivery check={turnedOn} inApp />}
     </div>
   );
 }
