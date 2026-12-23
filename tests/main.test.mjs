@@ -393,3 +393,30 @@ test('profile cleanup retries on the next change if the profile was inaccessible
   act({ kind: 'permission', id: 1, access: 'read' });
   assert.equal(existsSync(stale), false);
 });
+
+test('device settings load at startup and changes reach both windows', async (t) => {
+  const { calls, invoke, main, menu, paths, windows } = await desktop(t);
+  const file = join(paths.userData, 'device-settings.json');
+  const { device } = invoke('setup');
+  assert.equal(device.clock, 'system');
+  assert.equal(existsSync(file), false);
+  menu('Mini timer');
+  calls.messages.length = 0;
+  const next = { ...device, clock: '24', idleMinutes: 10 };
+  assert.deepEqual(invoke('set-device', { clock: '24', idleMinutes: 10 }), next);
+  assert.deepEqual(calls.messages, [
+    ['device', next],
+    ['device', next],
+  ]);
+  assert.deepEqual(invoke('setup').device, next);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), next);
+  invoke('set-device', { clock: '24' });
+  assert.throws(() => invoke('set-device', { clock: '25' }), /Invalid device setting/);
+  main.webContents.mainFrame.url = 'https://example.com/';
+  assert.throws(() => invoke('set-device', { clock: '12' }), /Invalid sender/);
+  main.webContents.mainFrame.url = 'app://clockstitch/index.html#main';
+  assert.equal(calls.messages.length, 2);
+  windows[1].destroyed = true;
+  invoke('set-device', { clock: '12' });
+  assert.equal(calls.messages.length, 3);
+});

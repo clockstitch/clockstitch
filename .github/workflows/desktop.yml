@@ -92,18 +92,25 @@ jobs:
         run: bash scripts/security-scan.sh osv
       - run: npm ci --ignore-scripts --include=dev
       - name: Verify npm signatures
-        run: npm audit signatures --include=dev
+        run: node scripts/verify-signatures.mjs
       - run: npm run lint
       - run: npm run format:check
       - run: npm run check
       - name: Test direct upgrades
         run: npm run test:upgrades
-      - run: npm audit --include=dev --audit-level=high
+      - name: Check npm advisories
+        run: node scripts/audit-gate.mjs npm
       - name: Check UTC, midnight DST and half-hour clock changes
         run: |
           for zone in UTC America/Santiago America/Havana Atlantic/Azores Australia/Lord_Howe; do
             TZ="$zone" npm test
           done
+      # Publishing tests a version-bumped tree. Catch tests that only pass on the source tree.
+      - name: Run unit tests on the next release tree
+        if: inputs.release_tree == ''
+        run: |
+          RELEASE_BUMP=patch GITHUB_OUTPUT=/dev/null GITHUB_STEP_SUMMARY=/dev/null node scripts/stage-release.mjs --plan
+          npm test
 
   visual:
     name: ${{ matrix.check }}
@@ -137,7 +144,11 @@ jobs:
       - run: npm ci --ignore-scripts --include=dev
       - name: Verify npm signatures
         # Keep the reason for a rejected attestation in the visual job log.
-        run: npm audit signatures --include=dev --json
+        run: node scripts/verify-signatures.mjs --json
+      # Quality runs these on Linux only.
+      - name: Run unit tests
+        timeout-minutes: 4
+        run: npm test
       - name: Resolve Electron version
         id: electron
         shell: bash
@@ -217,7 +228,7 @@ jobs:
         run: node scripts/stage-release.mjs
       - run: npm ci --ignore-scripts --include=dev
       - name: Verify npm signatures
-        run: npm audit signatures --include=dev
+        run: node scripts/verify-signatures.mjs
       - name: Resolve Electron version
         id: electron
         run: |
@@ -303,7 +314,7 @@ jobs:
           path: release
       - run: npm ci --ignore-scripts --include=dev
       - name: Verify npm signatures
-        run: npm audit signatures --include=dev
+        run: node scripts/verify-signatures.mjs
       # Quality covers Linux and the Intel Mac job covers macOS. Windows path handling needs one run.
       - name: Run unit tests on Windows x64
         if: matrix.os == 'windows-2025'
@@ -381,7 +392,7 @@ jobs:
           path: release
       - run: npm ci --ignore-scripts --include=dev
       - name: Verify npm signatures
-        run: npm audit signatures --include=dev
+        run: node scripts/verify-signatures.mjs
       - name: Run unit tests on Intel Mac
         if: matrix.os != 'macos-15'
         run: npm run test:coverage

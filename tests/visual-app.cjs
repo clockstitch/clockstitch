@@ -182,10 +182,23 @@ ipcMain.handle('act', async (event, revision, action) => {
   else acknowledge();
   return {};
 });
+let device = {
+  clock: 'system',
+  onStart: 'ask',
+  idleMinutes: 0,
+  miniShortcut: null,
+  autoDownload: true,
+  currency: null,
+};
+ipcMain.handle('set-device', (event, patch) => {
+  device = { ...device, ...patch };
+  event.sender.send('device', device);
+  return device;
+});
 ipcMain.handle('setup', () =>
   gallery
-    ? { path: 'Local storage', theme: 'dark', installed: true, login: false }
-    : { path: 'Local storage', theme: 'system' },
+    ? { path: 'Local storage', theme: 'dark', device, installed: true, login: false }
+    : { path: 'Local storage', theme: 'system', device },
 );
 ipcMain.handle('backup', (_, task) =>
   task.kind === 'preview'
