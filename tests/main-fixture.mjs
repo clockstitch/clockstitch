@@ -279,7 +279,8 @@ export async function desktop(t, options = {}) {
       }
     },
     clipboard: {
-      writeText(text) {
+      async writeText(text) {
+        if (calls.clipboardFailure) throw Error(calls.clipboardFailure);
         calls.copied = text;
       },
     },
