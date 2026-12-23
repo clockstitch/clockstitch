@@ -16,6 +16,7 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { Connections, requestDigest, type Change } from './connections';
 import { restoreBilling, saveDefault, savePolicy, updatePolicy, saveReview } from './billing-store';
 import type { ImportPlan } from './transfers';
+import { unchanged, type RowChange, type UserChange } from './history-undo';
 import { type Action, type Choice, type Data, type DataPatch, type Entry, addDays, weekStart } from './model';
 
 // A project cannot overlap itself. Check its last start before the cutoff
@@ -316,7 +317,8 @@ export class Tracker {
        ) WHERE end IS NULL OR end>:from`,
     ).get({ project, from, until, id });
   }
-  commit(input: Action, change?: Change): DataPatch | undefined {
+  // Collects each changed time entry in rows when the caller wants to undo it.
+  commit(input: Action, change?: Change, rows: RowChange[] = []): DataPatch | undefined {
     let projectId: number | undefined, entry: Entry | undefined;
     const a = schema.parse(input),
       t = this.clock();
@@ -338,8 +340,11 @@ export class Tracker {
         'UPDATE sessions SET end=MAX(:t,start) WHERE end IS NULL' +
         (id === undefined ? '' : ' AND projectId=:id') +
         ` RETURNING ${sessionFields}`;
-      const rows = readEntries(this.stmt(sql), id === undefined ? { t } : { t, id });
-      for (const row of rows) changed.push(row);
+      const stopped = readEntries(this.stmt(sql), id === undefined ? { t } : { t, id });
+      for (const row of stopped) {
+        changed.push(row);
+        rows.push({ before: { ...row, end: null }, after: row });
+      }
     };
     const start = (id: number, mode?: Choice) => {
       if (project(id).archived) throw Error('Restore this project before starting a timer.');
@@ -350,12 +355,12 @@ export class Tracker {
       }
       if (get('SELECT id FROM sessions WHERE projectId=? AND end>?', id, t))
         throw Error('Check the system clock before starting this timer.');
-      changed.push(
-        readEntries(
-          this.stmt(`INSERT INTO sessions(projectId,start) VALUES(:id,:t) RETURNING ${sessionFields}`),
-          { id, t },
-        )[0],
+      const [started] = readEntries(
+        this.stmt(`INSERT INTO sessions(projectId,start) VALUES(:id,:t) RETURNING ${sessionFields}`),
+        { id, t },
       );
+      changed.push(started);
+      rows.push({ before: null, after: started });
     };
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -431,11 +436,23 @@ export class Tracker {
           end();
           break;
         case 'delete': {
-          if (change) entry = this.entry(a.id);
+          entry = this.entry(a.id);
           if (!run('DELETE FROM sessions WHERE id=? AND end IS NOT NULL', a.id).changes)
             throw Error('Stop the timer before deleting this time entry.');
+          rows.push({ before: entry!, after: null });
           break;
         }
+        case 'discard': {
+          const before = this.entry(a.id);
+          if (!run('DELETE FROM sessions WHERE id=? AND end IS NULL', a.id).changes)
+            throw Error('This timer is no longer running.');
+          rows.push({ before: before!, after: null });
+          break;
+        }
+        case 'away':
+          this.away(a, t, rows);
+          for (const { after } of rows) changed.push(after!);
+          break;
         case 'save': {
           const old = a.id ? this.entry(a.id) : undefined;
           if (a.id && !old) throw Error('Time entry no longer exists.');
@@ -455,8 +472,13 @@ export class Tracker {
               (finish === a.start && !(old && old.start === a.start && old.end === finish)))
           )
             throw Error('The end must be after the start.');
-          if (finish === null && (old?.end !== null || old.projectId !== a.projectId))
-            throw Error('Use Start to open a timer.');
+          if (finish === null) {
+            if (old?.end !== null) throw Error('Use Start to open a timer.');
+            if (
+              get('SELECT 1 FROM sessions WHERE projectId=? AND end IS NULL AND id<>?', a.projectId, old.id)
+            )
+              throw Error('That project already has a running timer.');
+          }
           if (this.overlaps(a.projectId, a.start, finish ?? Number.MAX_SAFE_INTEGER, a.id))
             throw Error('This project already has a time entry during that time.');
           let id = a.id;
@@ -493,6 +515,7 @@ export class Tracker {
           // effective value, including zero or a value retained on a note edit.
           entry = this.entry(id)!;
           changed.push(entry);
+          rows.push({ before: old ?? null, after: entry });
           break;
         }
         case 'connect':
@@ -522,6 +545,8 @@ export class Tracker {
             run('DELETE FROM billing_reviews WHERE projectId=? AND key=?', a.projectId, a.key);
           else saveReview(this.db, { ...a, decision: a.decision });
           break;
+        case 'undo':
+          throw Error('This change can no longer be undone.');
         case 'answer':
           throw Error('There is no active request.');
       }
@@ -535,8 +560,14 @@ export class Tracker {
       )
         patch = { changed, projects: readProjectList(this.db) };
       else if (a.kind === 'settings') patch = { changed, setting: a };
-      else if (a.kind === 'delete') patch = { changed, removed: a.id };
-      else if (a.kind === 'start' || a.kind === 'stop' || a.kind === 'stopAll' || a.kind === 'save')
+      else if (a.kind === 'delete' || a.kind === 'discard') patch = { changed, removed: a.id };
+      else if (
+        a.kind === 'start' ||
+        a.kind === 'stop' ||
+        a.kind === 'stopAll' ||
+        a.kind === 'save' ||
+        a.kind === 'away'
+      )
         patch = { changed };
       if (change) {
         entry ??= changed.at(-1);
@@ -549,5 +580,94 @@ export class Tracker {
       throw e;
     }
     return patch;
+  }
+  // The time away ends at the user's return, so later work still counts even if
+  // the question was answered later. Runs inside the commit transaction.
+  private away(a: Extract<Action, { kind: 'away' }>, now: number, rows: RowChange[]) {
+    if (a.from > a.until || a.until > now) throw Error('Check the system clock before changing this time.');
+    for (const { id, projectId, start } of a.timers) {
+      const before = this.entry(id);
+      if (before?.end !== null || before.projectId !== projectId || before.start !== start || start > a.from)
+        continue;
+      if (a.choice === 'remove' && start === a.from) {
+        // Nothing was tracked before the user left. Move the start instead of
+        // leaving an empty entry behind.
+        this.stmt('UPDATE sessions SET start=? WHERE id=?').run(a.until, id);
+        rows.push({ before, after: this.entry(id)! });
+        continue;
+      }
+      this.stmt('UPDATE sessions SET end=? WHERE id=?').run(a.from, id);
+      rows.push({ before, after: this.entry(id)! });
+      if (a.choice === 'remove') {
+        const next = this.stmt('INSERT INTO sessions(projectId,start,note) VALUES(?,?,?)').run(
+          projectId,
+          a.until,
+          before.note,
+        );
+        rows.push({ before: null, after: this.entry(Number(next.lastInsertRowid))! });
+      }
+    }
+    if (!rows.length) throw Error('These timers stopped or changed in the meantime.');
+  }
+  // True while every row is as the change at that time left it and the earlier
+  // rows still fit.
+  canRevert({ rows, at }: UserChange) {
+    const ids = JSON.stringify(rows.map(({ before, after }) => (after ?? before)!.id));
+    for (const row of rows) {
+      const { before, after } = row;
+      if (!unchanged(row, this.entry((after ?? before)!.id))) return false;
+      if (!before) continue;
+      const project = this.stmt('SELECT archived FROM projects WHERE id=?').get(before.projectId);
+      if (!project) return false;
+      const { projectId, start, end } = before;
+      if (end === null) {
+        if (project.archived) return false;
+        // Do not resume beside a timer an assistant started since the change.
+        // The user never chose to run those together.
+        if (
+          after?.end !== null &&
+          this.stmt(
+            `SELECT 1 FROM sessions WHERE end IS NULL AND start>? AND id NOT IN
+               (SELECT value FROM json_each(?)) LIMIT 1`,
+          ).get(at, ids)
+        )
+          return false;
+      }
+      const near = this.stmt(
+        `SELECT end FROM sessions WHERE projectId=:projectId AND start<:until AND id NOT IN
+           (SELECT value FROM json_each(:ids))
+         ORDER BY start DESC, end DESC NULLS FIRST LIMIT 1`,
+      ).get({ projectId, until: end ?? Number.MAX_SAFE_INTEGER, ids });
+      if (near && (near.end === null || Number(near.end) > start)) return false;
+    }
+    return true;
+  }
+  revert(change: UserChange) {
+    const { rows } = change;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      if (!this.canRevert(change)) throw Error('This change can no longer be undone.');
+      // Remove every changed row first. A project can only have one running timer.
+      for (const { after } of rows) if (after) this.stmt('DELETE FROM sessions WHERE id=?').run(after.id);
+      for (const { before } of rows) {
+        if (!before) continue;
+        this.stmt('INSERT INTO sessions(id,projectId,start,end,note) VALUES(?,?,?,?,?)').run(
+          before.id,
+          before.projectId,
+          before.start,
+          before.end,
+          before.note,
+        );
+        if (before.billableMinutes !== undefined)
+          this.stmt('INSERT INTO billing_overrides(entryId,minutes) VALUES(?,?)').run(
+            before.id,
+            before.billableMinutes,
+          );
+      }
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 }
