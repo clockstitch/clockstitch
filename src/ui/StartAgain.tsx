@@ -1,6 +1,5 @@
-import { RotateCcw } from 'lucide-react';
 import type { Entry, Project } from '../model';
-import type { UI } from './shared';
+import { icons, type UI } from './shared';
 
 // Blocked while the project already has a running timer. Archived projects
 // cannot start one, so they have no button.
@@ -18,12 +17,14 @@ export function StartAgain({
   if (e.end === null || p.archived) return null;
   return (
     <button
-      className="iconbutton"
+      className="iconbutton start-again"
       disabled={blocked}
-      title={blocked ? p.name + ' is already running' : 'Start ' + p.name + ' again'}
+      aria-label={'Start again, ' + p.name}
+      title={blocked ? 'Start again when ' + p.name + ' stops' : 'Start again with the same project and note'}
       onClick={() => void start({ kind: 'start', id: p.id, note: e.note })}
     >
-      <RotateCcw />
+      {icons.start}
+      <span>Start again</span>
     </button>
   );
 }

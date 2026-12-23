@@ -225,7 +225,7 @@ try {
   // Archived projects can be searched, but not started.
   await p.locator('.search-filters select').selectOption({ label: 'Planning' });
   await p.getByText('65 entries', { exact: true }).waitFor();
-  assert.equal(await p.getByRole('button', { name: /^Start .* again$/ }).count(), 0);
+  assert.equal(await p.getByRole('button', { name: /^Start again/ }).count(), 0);
   const [from, to] = await p.evaluate(
     (days) =>
       days.map((t) => {
@@ -253,7 +253,7 @@ try {
   await act({ kind: 'start', id: 1 });
   await menu('Search time entries');
   await search.fill('interviews');
-  await go('Start Research again');
+  await go('Start again, Research');
   await dialog.waitFor();
   await dialog.getByRole('button', { name: /^Switch/ }).click();
   await closed();
@@ -264,7 +264,7 @@ try {
     live.map((e) => [e.projectId, e.note]),
     [[2, 'Interviews']],
   );
-  assert.ok(await p.getByTitle('Research is already running').first().isDisabled());
+  assert.ok(await p.getByTitle('Start again when Research stops').first().isDisabled());
   // It is an ordinary start, so it can be undone and follows the start setting.
   await toast.getByRole('button', { name: 'Undo' }).click();
   await p.waitForFunction(async () => {
@@ -272,7 +272,7 @@ try {
     return entries.filter((e) => e.end === null).every((e) => e.projectId === 1);
   });
   await p.evaluate(() => window.clockstitch.setDevice({ onStart: 'parallel' }));
-  await go('Start Research again');
+  await go('Start again, Research');
   await toast.getByText('Timer started').waitFor();
   assert.deepEqual(
     (await getState(p)).entries

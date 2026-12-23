@@ -9,6 +9,31 @@
     width: 16px;
     height: 16px;
   }
+  .start-again span {
+    display: none;
+  }
+  @container stage (width >= 700px) {
+    .entry:not(.ledger-row) .start-again {
+      width: auto;
+      gap: 6px;
+      padding-inline: 10px;
+      font-size: 12px;
+      span {
+        display: inline;
+      }
+    }
+  }
+  @container stage (width >= 900px) {
+    .entry.ledger-row .start-again {
+      width: auto;
+      gap: 6px;
+      padding-inline: 10px;
+      font-size: 12px;
+      span {
+        display: inline;
+      }
+    }
+  }
   .search-field {
     position: relative;
     display: flex;
