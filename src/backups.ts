@@ -85,7 +85,7 @@ const safeChecks = new RegExp(
   ]
     .map((check) =>
       check
-        .replace(/[()]/g, '\\$&')
+        .replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
         .replace(/ /g, '\\s+')
         .replace(/(>=|=|>|,)/g, '\\s*$1\\s*'),
     )
