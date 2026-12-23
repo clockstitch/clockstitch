@@ -6,7 +6,7 @@ export function awayHandler(review: (since: number) => Promise<void>, clock = Da
   let suspended = false;
   let reviewing = false;
   let since: number | undefined;
-  return async (event: PowerEvent) => {
+  const handle = async (event: PowerEvent) => {
     if (event === 'lock-screen' || event === 'unlock-screen') locked = event === 'lock-screen';
     else suspended = event === 'suspend';
 
@@ -24,4 +24,5 @@ export function awayHandler(review: (since: number) => Promise<void>, clock = Da
       reviewing = false;
     }
   };
+  return Object.assign(handle, { away: () => locked || suspended });
 }

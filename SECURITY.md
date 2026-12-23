@@ -18,6 +18,10 @@ Clients need a valid named connection even to read project names, running timers
 
 New connections default to asking for approval for each change. Read-only connections cannot request changes. Only a connection explicitly granted routine access can start or stop timers, add time or create a stopped project automatically. Older unnamed setups have no access. Upgrading removes the old global settings and preserves named grants. Timer conflicts, overlaps, edits, deletions and CSV transfers always require approval. A pending approval expires after 45 seconds and disconnects, revocation or intervening edits cancel it. CSV transfers require local file selection. Exports include notes. Imports and restores use a preview and safety backup. A client cannot choose a file path or restore a backup.
 
+Long timer reminders start off. When the user turns them on, a connected assistant can receive the names, IDs and running time of timers past the limit, in a tool reply or through the optional Claude Code hook. Project names are quoted, stripped of control characters and markup, and labeled as data. A hostile name could still try to influence an assistant, so approvals and permissions apply as usual. Notes, rates and earnings are left out. A reminder never changes a timer.
+
+The user adds the Claude Code hook. Clockstitch never edits Claude Code settings. The hook uses the same profile reference as other setup instructions. Its helper polls over the local connection about every 30 seconds and sends only the Claude Code process ID and a start time. It discards the session details that Claude Code passes to it. To skip `claude -p`, it reads the command line of that one process and keeps nothing.
+
 Treat other programs running as your OS user as trusted. They can potentially read local files directly. A connected bot may transmit returned information to its service. Review local commands before allowing them.
 
 ## Runtime and updates

@@ -48,6 +48,7 @@ import { Service } from './service';
 import { LocalBridge } from './bridge';
 import { BackupClient } from './backup-client';
 import { BudgetMonitor } from './budget-monitor';
+import { ReminderMonitor } from './reminders';
 import type { AlertDelivery, AlertPermission } from './budget';
 import { billingQuerySchema, reportExportSchema } from './billing-model';
 import { dateKey, hasBillableProject } from './billing';
@@ -100,6 +101,7 @@ let main: BrowserWindow, mini: BrowserWindow | undefined, tray: Tray;
 let service: Service, bridge: LocalBridge;
 let backups: BackupClient;
 let budgets: BudgetMonitor;
+let reminders: ReminderMonitor | undefined;
 let desktopUnavailable = false;
 let testingAlert: Promise<AlertDelivery> | undefined;
 let budgetTimer: ReturnType<typeof setTimeout> | undefined;
@@ -452,6 +454,7 @@ function broadcast(state: State, patch?: DataPatch) {
   for (const w of [main, mini]) if (w && !w.isDestroyed()) w.webContents.send('state', update);
   bridge.sync(ids.length > 0);
   if (!quitting) void budgets.tick();
+  if (!quitting) reminders?.tick();
   updateTray(state.entries.filter((e) => e.end === null).length);
   if (state.pending) showMain();
 }
@@ -1162,7 +1165,7 @@ function boot() {
     const code = service.connectionCode(client);
     const assistant = service.snapshot().clients?.find((c) => c.id === client)?.assistant;
     if (key === 'skill') clipboard.writeText(assistant === 'grok' ? skillRequest(skill) : skill);
-    else if (key === 'mcp' || key === 'prompt' || key === 'helper') {
+    else if (key === 'mcp' || key === 'prompt' || key === 'helper' || key === 'hook') {
       saveProfile(dir, code);
       const base = app.isPackaged ? process.resourcesPath : __dirname;
       const instructions = assistantSetup(
@@ -1320,6 +1323,8 @@ function boot() {
     if (quitting || main.isDestroyed() || service.snapshot().pending) return;
     const active = service.snapshot().entries.filter((e) => e.end === null && e.start <= from);
     if (!active.length) return;
+    // This question covers the same timers, so don’t also send a notification.
+    reminders?.tick(true);
     showMain();
     const result = await dialog.showMessageBox(main, {
       type: 'question',
@@ -1334,9 +1339,20 @@ function boot() {
     });
     if (!quitting && result.response === 1) showMain('history');
   });
+  reminders = new ReminderMonitor(
+    {
+      clock: Date.now,
+      snapshot: () => service.snapshot(),
+      claim: (keys) => service.claimBudgetAlerts(keys),
+      notify: ({ title, body }) => void desktopBudgetAlert(title, body),
+    },
+    power.away,
+  );
+  reminders.tick();
   const trackPower = (event: Parameters<typeof power>[0]) => () => {
     if (!quitting && (event === 'resume' || event === 'unlock-screen')) void budgets.tick();
     void power(event).catch(() => recordFailure('Unable to show the time review prompt'));
+    if (!quitting) reminders?.tick();
   };
   powerMonitor.on('suspend', trackPower('suspend'));
   powerMonitor.on('resume', trackPower('resume'));
@@ -1367,6 +1383,7 @@ async function prepareToQuit() {
 function closeResources() {
   clearTimeout(budgetTimer);
   budgets?.close();
+  reminders?.close();
   bridge?.stop();
   service?.close();
   tray?.destroy();

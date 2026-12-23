@@ -92,16 +92,21 @@ export function readProfile(db: DatabaseSync) {
   const hasBilling = hasBillingTables(db);
   const settings = { ...initial };
   let hideAmounts = false;
+  let reminder = 0;
   for (const row of db.prepare('SELECT key, value FROM preferences').all()) {
     if (row.key === 'hideAmounts') {
       if (!hasBilling || (row.value !== 0 && row.value !== 1)) throw Error('Invalid billing preference.');
       hideAmounts = !!row.value;
     }
+    if (row.key === 'reminder') reminder = Number(row.value);
     if (typeof row.key === 'string' && Object.hasOwn(initial, row.key))
       settings[row.key as keyof Settings] = !!row.value;
   }
   const billing = hasBilling && readBilling(db, hideAmounts);
-  return { data: { projects, settings, ...(billing && { billing }) }, hasBilling };
+  return {
+    data: { projects, settings, ...(reminder > 0 && { reminder }), ...(billing && { billing }) },
+    hasBilling,
+  };
 }
 export function snapshotRows(db: DatabaseSync, order: 'history' | 'id' = 'history') {
   const { data, hasBilling } = readProfile(db);

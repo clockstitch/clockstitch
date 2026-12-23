@@ -160,7 +160,7 @@ export class Tracker {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       this.db.exec(
-        'DELETE FROM sessions; DELETE FROM projects; DELETE FROM preferences; DELETE FROM clients; DELETE FROM activity; DELETE FROM time_requests;',
+        "DELETE FROM sessions; DELETE FROM projects; DELETE FROM preferences WHERE key<>'reminder'; DELETE FROM clients; DELETE FROM activity; DELETE FROM time_requests;",
       );
       const project = this.db.prepare(
         'INSERT INTO projects(id,name,color,icon,pinned,archived,position) VALUES(?,?,?,?,?,?,?)',
@@ -525,6 +525,10 @@ export class Tracker {
           break;
         case 'settings':
           run('INSERT OR REPLACE INTO preferences(key,value) VALUES(?,?)', a.key, +a.value);
+          break;
+        case 'reminder':
+          if (a.minutes) run("INSERT OR REPLACE INTO preferences(key,value) VALUES('reminder',?)", a.minutes);
+          else run("DELETE FROM preferences WHERE key='reminder'");
           break;
         case 'rounding':
           saveDefault(this.db, a);

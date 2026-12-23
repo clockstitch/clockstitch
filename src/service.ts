@@ -5,6 +5,7 @@ import { minute, suggestRange } from './duration';
 import { budgetPeriod, dateKey, monthStart, policyAt } from './billing';
 import { type LiveMeter, loadMeters, usage } from './budget';
 import type { Change } from './connections';
+import { longestWait, longTimers, reminderKey, reminderText, Waiters } from './reminders';
 import { Tracker } from './store';
 import {
   type State,
@@ -44,6 +45,8 @@ export class Service {
   private activity: Activity[] = [];
   private routineHits = new Map<number, number[]>();
   private denied = new Map<number, { count: number; until: number }>();
+  private waiters = new Waiters();
+  private reminded = new Set<string>();
   private data: Data;
   constructor(
     private store: Tracker,
@@ -346,7 +349,52 @@ export class Service {
         }),
     };
   }
+  // Each connection hears about a timer once per limit, from its hook or in a reply.
+  private assistantReminder(client: Client, now = this.clock()) {
+    const { reminder, projects } = this.data;
+    if (!reminder) return;
+    const due = new Map(
+      longTimers(this.data, now)
+        .due.map((e) => [reminderKey('assistant ' + client.id, e, reminder), e] as const)
+        .filter(([key]) => !this.reminded.has(key)),
+    );
+    if (!due.size) return;
+    const fresh = this.claimBudgetAlerts([...due.keys()]);
+    for (const key of due.keys()) this.reminded.add(key);
+    if (!fresh.length) return;
+    const names = new Map(projects.map((p) => [p.id, p.name]));
+    const timers = fresh.map((key) => {
+      const { projectId, start } = due.get(key)!;
+      return { id: projectId, name: names.get(projectId)!, ms: now - start };
+    });
+    return reminderText(timers, reminder, client.access);
+  }
+  // A background hook asks again after each wait. Nothing here marks the assistant as connected.
+  private remind(client: Client, { session, armed }: Extract<Tool, { op: 'remind' }>) {
+    if (!this.data.reminder) return { done: true };
+    const now = this.clock();
+    const waiter = this.waiters.check(client.id, session, armed, now);
+    if (!waiter) return { done: true };
+    const message = waiter.latest && this.assistantReminder(client, now);
+    if (message) {
+      this.waiters.leave(client.id, session);
+      return { message };
+    }
+    return { wait: Math.min(longestWait, longTimers(this.data, now).next) };
+  }
   async tool(source: Source, input: Tool, signal: AbortSignal, connection?: unknown) {
+    const result = await this.answer(source, input, signal, connection);
+    if (['ping', 'check', 'remind', 'import', 'export'].includes(input.op) || signal.aborted) return result;
+    // No documented way wakes an idle Codex or Gemini CLI session, so tell them on their next request.
+    try {
+      const reminder = this.assistantReminder(this.store.connections.identify(connection));
+      return reminder ? { ...(result as object), reminder } : result;
+    } catch {
+      // The request already succeeded. Never report it as failed over a reminder.
+      return result;
+    }
+  }
+  private async answer(source: Source, input: Tool, signal: AbortSignal, connection?: unknown) {
     if (this.restoring) throw Error('Restore in progress. Try again shortly.');
     const { entries, projects } = this.data;
     if (connection === undefined)
@@ -359,6 +407,7 @@ export class Service {
     if (signal.aborted) throw Error('Client disconnected.');
     // A local self-test proves the helper can reach this profile, not that its assistant has used it.
     if (a.op === 'ping') return { ok: true };
+    if (a.op === 'remind') return this.remind(client, a);
     if (
       !this.connected.has(client.id) &&
       (a.op === 'check' ||
