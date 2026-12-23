@@ -96,6 +96,39 @@ test('published edits include committed overrides and reload changed billing pol
   assert.equal(view.billing?.hideAmounts, true);
 });
 
+test('removing weeks away keeps the entry that ended before the live window out of it', (t) => {
+  let at = now;
+  const db = new Tracker(':memory:', () => at);
+  let view: State;
+  const service = new Service(
+    db,
+    (state, patch) => {
+      const { revision, pending, undo } = state;
+      view = receiveUpdate(view, patch ? { ...patch, revision, pending, undo } : state)!;
+      assert.deepEqual(view, { ...db.current(), revision, pending: null, ...(undo && { undo }) });
+      assert.deepEqual(view, state);
+    },
+    undefined,
+    undefined,
+    () => at,
+  );
+  t.after(() => service.close());
+  view = service.snapshot();
+  service.dispatch(view.revision, { ...project, start: true });
+  const [{ id, projectId, start }] = view.entries;
+  const from = addDays(now, 1);
+  const until = addDays(now, 19);
+  at = until + 60000;
+  service.refresh();
+  const timers = [{ id, projectId, start }];
+  service.dispatch(view.revision, { kind: 'away', choice: 'remove', from, until, timers });
+  assert.deepEqual(
+    view.entries.map((e) => [e.start, e.end]),
+    [[until, null]],
+  );
+  assert.equal(service.history(from, view.revision).length, 1);
+});
+
 test('indexed time queries agree with all rows at ties, gaps and week boundaries', (t) => {
   const db = new Tracker(':memory:', () => now);
   t.after(() => db.close());

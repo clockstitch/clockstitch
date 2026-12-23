@@ -723,9 +723,10 @@ test('random timers, edits, undo, clock changes and billing count all time exact
           end: Math.min(clock.now, closed[0].end! + between(1, 600) * minute),
         });
       else if (kind === 'manual') {
-        // Start inside the time that was just billed, or right after it.
-        const end = clock.now - between(0, 60) * minute;
-        const start = end - between(1, 600) * minute;
+        // Start inside billed time and end after it.
+        const { until } = pick(store.snapshot().billing!.locks!);
+        const start = until - between(1, 300) * minute;
+        const end = Math.min(clock.now, until + between(1, 300) * minute);
         act({ kind: 'save', projectId: 1, start, end, note: '', billableMinutes: between(0, 300) });
       } else if (kind === 'delete' && closed.length) act({ kind: 'delete', id: pick(closed).id });
       else if (kind === 'mark') {

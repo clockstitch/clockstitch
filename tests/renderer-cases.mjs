@@ -554,6 +554,17 @@ try {
   await see('Changed elsewhere');
   assert.deepEqual(await pending('actions'), []);
 
+  // Removing time away can end an old timer before the live window and start a
+  // new one in the same change. The old week must show the entry only once.
+  const ended = { ...historicalRows[0], end: past + 180000, note: 'Ended before leaving' };
+  const resumed = { id: 90, projectId: 3, start: now - 60000, end: null, note: '' };
+  await update({ entries: [resumed, ...state.entries] }, { changed: [resumed, ended] });
+  await reply('history', [ended]);
+  await see('Ended before leaving');
+  assert.equal(await rows.count(), 1);
+  await update({ entries: state.entries.slice(1) });
+  await reply('history', [ended]);
+
   await go('Today');
   console.log('Command ordering and stale history passed');
 
