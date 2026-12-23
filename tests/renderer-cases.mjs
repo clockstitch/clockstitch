@@ -1150,7 +1150,14 @@ try {
   await page.getByRole('switch', { name: 'Show seconds' }).click();
   await reply('actions', { error: 'Try that again.' });
   await see('Try that again.');
-  await gone(page.locator('.toast'));
+  // Dismissing a message leaves the budget alert in place.
+  const messages = page.locator('.toast');
+  while (await messages.count()) {
+    const shown = await messages.count();
+    await messages.first().getByRole('button', { name: 'Dismiss' }).click();
+    await page.waitForFunction((n) => document.querySelectorAll('.toast').length < n, shown);
+  }
+  assert.equal(await notice.count(), 1);
   await go('Dismiss budget alert');
   await gone(notice);
   console.log('Lasting budget alerts passed');
