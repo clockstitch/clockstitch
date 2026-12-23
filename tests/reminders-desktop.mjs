@@ -216,13 +216,14 @@ try {
   for (const [i, shell] of shells.entries()) {
     const minutes = 30 * (i + 1);
     await act({ kind: 'reminder', minutes });
-    await runningFor(minutes * 60000 - 12000);
-    const both = await Promise.all([startHook(hook).done, startHook(plugin(shell), options).done]);
-    assert.deepEqual(both.map((r) => r.code).sort(), [0, 2], JSON.stringify(both));
-    const [quiet, spoke] = both[0].code ? both.reverse() : both;
-    assert.deepEqual([quiet.stdout, quiet.stderr], ['', '']);
+    await runningFor(60000);
+    const both = [startHook(hook).done, startHook(plugin(shell), options).done];
+    const quiet = await Promise.race(both);
+    assert.deepEqual([quiet.code, quiet.stdout, quiet.stderr], [0, '', ''], 'the spare helper leaves');
+    await runningFor(minutes * 60000 - 1000);
+    const [spoke, ...others] = (await Promise.all(both)).filter((r) => r !== quiet);
+    assert.deepEqual([spoke.code, others], [2, []], JSON.stringify(spoke));
     assert.match(spoke.stderr, /^Clockstitch reminder: these timers passed/);
-    assert.ok(quiet.ms < spoke.ms, 'the spare helper leaves before the reminder');
     // The plugin also works by itself.
     await runningFor(minutes * 60000 - 5000);
     const alone = await startHook(plugin(shell), options).done;
