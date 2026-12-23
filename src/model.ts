@@ -154,11 +154,11 @@ function mergeEntries({ entries, since }: Data, { changed, removed }: DataPatch)
     const at = rest.findIndex((e) => e.start < row.start || (e.start === row.start && e.id < row.id));
     return rest.toSpliced(at < 0 ? rest.length : at, 0, row);
   }
-  // A switch or Stop all can close several timers in one transaction.
+  // A switch or Stop all can close several timers in one transaction. Removing
+  // time away can end one of them before the live window.
   const ids = new Set(changed.map((e) => e.id));
-  return [...changed, ...entries.filter((e) => !ids.has(e.id))].sort(
-    (a, b) => b.start - a.start || b.id - a.id,
-  );
+  const live = changed.filter((e) => e.end === null || since === undefined || e.end >= since);
+  return [...live, ...entries.filter((e) => !ids.has(e.id))].sort((a, b) => b.start - a.start || b.id - a.id);
 }
 // Reuse unchanged project objects so memoized rows skip rendering.
 function keepUnchanged(old: Project[], next: Project[]) {

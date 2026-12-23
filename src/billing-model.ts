@@ -86,7 +86,7 @@ const zoneSchema = z.string().regex(/^[A-Za-z][A-Za-z0-9_+/-]{0,63}$/);
 const weekSchema = z.strictObject({ effective: date, sunday: z.boolean() });
 const instant = z.number().int().nonnegative().max(8640000000000000);
 export const maxLocks = 100_000;
-const near = (day: string, t: number) => Math.abs(t - Date.parse(day) - 43_200_000) <= 27 * 3_600_000;
+export const near = (day: string, t: number) => Math.abs(t - Date.parse(day) - 43_200_000) <= 27 * 3_600_000;
 // One project's billed work between two instants. `start` and `end` are the
 // first and last calendar dates in the time zone it was billed in.
 export const lockSchema = z

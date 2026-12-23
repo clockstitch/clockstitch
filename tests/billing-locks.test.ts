@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { Backups, readBackup } from '../src/backups';
 import { dateKey, hasBillableProject, hasBillingIn, hour, openToRoutine, type Period } from '../src/billing';
-import { calendarFor, systemZone } from '../src/billing-calendar';
+import { calendarFor, savedZone, systemZone } from '../src/billing-calendar';
 import { reportCsv } from '../src/billing-csv';
 import { initialTerms, type BillingTerms, type Budget } from '../src/billing-model';
 import { loadPeriod, report } from '../src/billing-report';
@@ -381,7 +381,10 @@ test('an overnight entry is billed once across the edge of billed work, even aft
       p.mark(from, to);
       p.store.commit({ ...update, billing: p.billing({ budget: null, rounding: second }) });
       const billable = ['2026-05-31', '2026-06-01'].map((day) => p.view(day, 'day').totals.billable / hour);
-      const expected = first === perEntry ? [4, 0] : [2, 2];
+      // The whole entry is billed with its first date. Marking only its last
+      // date leaves it unbilled, under the current rules.
+      const whole = first === perEntry && (from === '2026-05-01' || second === perEntry);
+      const expected = whole ? [4, 0] : [2, 2];
       assert.deepEqual(billable, expected, JSON.stringify([first.scope, second.scope, from]));
       p.mark('2026-05-01', '2026-06-02');
       assert.deepEqual(
@@ -771,7 +774,8 @@ test('an upgrade that runs out of disk space says so, changes nothing and works 
 
 test('a clock that was set back can move a start into billed time without changing what was billed', (t) => {
   setZone(t, 'America/New_York');
-  let wall = Date.parse('2026-06-10T12:00:00-04:00');
+  // Just after midnight. Yesterday is billed to its end.
+  let wall = Date.parse('2026-06-11T00:05:00-04:00');
   let steady = 0;
   const store = new Tracker(
     ':memory:',
@@ -800,9 +804,216 @@ test('a clock that was set back can move a start into billed time without changi
   assert.ok(entry.start < locks![0].until && entry.end! > locks![0].until);
   assert.deepEqual(store.snapshot().billing!.locks, locks);
   assert.deepEqual(store.billedCharges([1]), charges);
-  const query = { day: wall, period: 'day' } as const;
+  const query = { day: wall, period: 'week' } as const;
   const { projects, totals } = report(loadPeriod(store, query, 'report', wall), query, wall);
   const inside = locks![0].until - entry.start;
   assert.equal(projects[0].billed!.periods[0].change!.tracked, inside);
   assert.equal(totals.tracked, 30 * minute + 25 * minute - inside);
+});
+
+const unbilled = ({ projects }: ReturnType<Profile['view']>) => {
+  const { count, billable, earnings } = projects[0].billed!.open;
+  return { count, billable: billable / hour, earned: (earnings.USD ?? 0) / 100 };
+};
+const changesOf = ({ projects }: ReturnType<Profile['view']>) =>
+  projects[0].billed!.periods.map(({ change }) => change);
+
+test('work marked after the clock was set back is billed once, to its end', (t) => {
+  for (const back of [3000, hour, 9 * hour, 16 * hour]) {
+    const p = profile(t, { budget: null }, '2026-06-10T16:00:00-04:00');
+    p.save('2026-06-10T14:00', '2026-06-10T16:00');
+    p.clock.now -= back;
+    p.mark('2026-06-10', '2026-06-10');
+    assert.equal(p.locks()[0].until, Date.parse('2026-06-10T16:00:00-04:00'));
+    assert.deepEqual(unbilled(p.view('2026-06-10', 'day')), { count: 0, billable: 0, earned: 0 });
+    assert.throws(() => p.mark('2026-06-10', '2026-06-10'), /no unbilled charges/);
+    const backups = new Backups(p.dir, p.store, () => p.clock.now);
+    const { file } = backups.create('manual');
+    assert.deepEqual(readBackup(join(backups.folder, file)).data, p.store.snapshot());
+    // Later work on the same date stays unbilled.
+    p.clock.now = Date.parse('2026-06-10T18:00:00-04:00');
+    p.save('2026-06-10T16:00', '2026-06-10T17:00');
+    const view = p.view('2026-06-10', 'day');
+    assert.deepEqual(unbilled(view), { count: 1, billable: 1, earned: 100 });
+    assert.deepEqual(changesOf(view), [undefined]);
+  }
+});
+
+test('a billed period that ends before its charge can be backed up and restored, and is repaired', (t) => {
+  const p = profile(t, { budget: null }, '2026-06-10T16:00:00-04:00');
+  p.save('2026-06-10T14:00', '2026-06-10T16:00');
+  p.mark('2026-06-10', '2026-06-10');
+  const [saved] = p.locks();
+  const shorten = (hours: number) => {
+    const db = new DatabaseSync(p.path);
+    db.prepare('UPDATE billing_locks SET closes=? WHERE id=1').run(saved.until - hours * hour);
+    db.close();
+  };
+  shorten(1);
+  assert.equal(p.locks()[0].until, saved.until - hour);
+  const backups = new Backups(p.dir, p.store, () => p.clock.now++);
+  const { file } = backups.create('manual');
+  assert.equal(readBackup(join(backups.folder, file)).data.billing!.locks![0].until, saved.until - hour);
+  const state = { revision: 1, pending: null };
+  backups.restore(backups.select(file, state).token, true, state);
+  assert.deepEqual(p.locks(), [saved]);
+  shorten(1);
+  new Tracker(p.path, () => p.clock.now).close();
+  assert.deepEqual(p.locks(), [saved]);
+  // The hour after the short period may already be billed again. Keep both.
+  p.store.commit({ kind: 'unmarkBilled', ids: [1] });
+  p.mark('2026-06-10', '2026-06-10');
+  const db = new DatabaseSync(p.path);
+  db.exec(`UPDATE billing_locks SET closes=closes-${hour};
+    INSERT INTO billing_locks SELECT 9,projectId,start,end,closes,closes+${hour},created,entries FROM billing_locks;
+    INSERT INTO billing_charges SELECT 9,n,date,entryId,groupSize,method,start+${hour},end,tracked-${hour},
+      billable,eligible,over,currency,digits,rate,amount,basis,status,spans FROM billing_charges`);
+  db.close();
+  const locks = p.locks();
+  assert.equal(locks.length, 2);
+  new Tracker(p.path, () => p.clock.now).close();
+  assert.deepEqual(p.locks(), locks);
+  assert.deepEqual(readBackup(join(backups.folder, backups.create('manual').file)).data, p.store.snapshot());
+});
+
+test('time added to a billed entry is unbilled once, after an edit or an undone stop', (t) => {
+  for (const rounding of [null, perEntry, daily])
+    for (const [start, stop, end, billed, open] of [
+      ['2026-06-01T22:00', '2026-06-02T01:00', '2026-06-02T05:00', 3, 4],
+      ['2026-06-02T09:00', '2026-06-02T10:00', '2026-06-02T12:00', 1, 2],
+    ] as const)
+      for (const undo of [false, true]) {
+        const at = (date: string) => Date.parse(date + ':00-04:00');
+        const p = profile(t, { budget: null, rounding }, start + ':00-04:00');
+        const service = new Service(
+          p.store,
+          () => {},
+          undefined,
+          undefined,
+          () => p.clock.now,
+        );
+        const act = (action: Parameters<Service['dispatch']>[1]) =>
+          service.dispatch(service.snapshot().revision, action);
+        const label = JSON.stringify({ rounding, start, undo });
+        act({ kind: 'start', id: 1 });
+        p.clock.now = at(stop);
+        act({ kind: 'stop', id: 1 });
+        p.clock.now += 1000;
+        act({ kind: 'markBilled', projectIds: [1], from: '2026-06-01', to: '2026-06-02' });
+        const charges = chargesOf(p.store);
+        // Marking work as billed leaves the earlier Stop available to undo.
+        if (undo) act({ kind: 'undo', id: service.snapshot().undo!.id });
+        p.clock.now = at(end);
+        if (undo) act({ kind: 'stop', id: 1 });
+        else act({ ...p.store.snapshot().entries[0], kind: 'save', end: at(end) });
+        const view = p.view('2026-06-02', 'week');
+        assert.deepEqual(chargesOf(p.store), charges, label);
+        assert.deepEqual(unbilled(view), { count: 1, billable: open, earned: open * 100 }, label);
+        assert.deepEqual(changesOf(view), [undefined], label);
+        assert.equal(view.totals.tracked, (billed + open) * hour, label);
+        assert.equal(view.totals.billable, (billed + open) * hour, label);
+        act({ kind: 'markBilled', projectIds: [1], from: '2026-06-01', to: '2026-06-02' });
+        assert.equal(p.view('2026-06-02', 'week').totals.billable, (billed + open) * hour, label);
+        assert.throws(() => p.mark('2026-06-01', '2026-06-02'), /no unbilled charges/, label);
+      }
+});
+
+test('manual minutes count once when an entry starts inside a period billed without it', (t) => {
+  const p = profile(t, { budget: null, rounding: null });
+  p.save('2026-06-05T09:00', '2026-06-05T10:00');
+  p.mark('2026-06-05', '2026-06-05');
+  const manual = (start: string, end: string) =>
+    p.store.commit({
+      kind: 'save',
+      projectId: 1,
+      start: Date.parse(start + '-04:00'),
+      end: Date.parse(end + '-04:00'),
+      note: '',
+      billableMinutes: 30,
+    });
+  manual('2026-06-05T23:30', '2026-06-06T00:30');
+  const view = p.view('2026-06-05', 'week');
+  assert.deepEqual(unbilled(view), { count: 1, billable: 0.5, earned: 50 });
+  // The half hour before midnight is only in the change line, without a charge.
+  assert.deepEqual(changesOf(view), [{ tracked: 30 * minute, billable: 0, earnings: {} }]);
+  assert.equal(view.totals.tracked, 1.5 * hour);
+  p.mark('2026-06-05', '2026-06-06');
+  assert.equal(p.view('2026-06-05', 'week').totals.billable, 1.5 * hour);
+  // An entry entirely inside billed time has nowhere else to show its minutes.
+  manual('2026-06-05T12:00', '2026-06-05T13:00');
+  const inside = p.view('2026-06-05', 'week');
+  assert.deepEqual(unbilled(inside), { count: 0, billable: 0, earned: 0 });
+  assert.deepEqual(changesOf(inside)[0], {
+    tracked: 1.5 * hour,
+    billable: 30 * minute,
+    earnings: { USD: 5000 },
+  });
+});
+
+test('a budget keeps a timer’s time from before billed work', (t) => {
+  const lifetime = { ...budget, period: 'lifetime', overage: 'warn' } as const;
+  const p = profile(t, { budget: lifetime, rounding: null }, '2026-06-10T10:00:00-04:00');
+  p.save('2026-06-10T09:00', '2026-06-10T10:00');
+  p.mark('2026-06-10', '2026-06-10');
+  p.store.commit({ kind: 'delete', id: 1 });
+  p.clock.now = Date.parse('2026-06-09T23:00:00-04:00');
+  p.store.commit({ kind: 'start', id: 1 });
+  p.clock.now = Date.parse('2026-06-10T12:00:00-04:00');
+  const used = () => usage(loadMeters(p.store, p.clock.now)[0], p.clock.now).used;
+  assert.equal(used(), 4 * hour);
+  p.store.commit({ kind: 'stop', id: 1 });
+  assert.equal(used(), 4 * hour);
+});
+
+test('a system time zone without a usable name is saved as one that opens again', (t) => {
+  for (const [tz, zone] of [
+    ['GMT+3', 'Etc/GMT+3'],
+    ['GMT-3', 'Etc/GMT-3'],
+    ['EST5', 'Etc/GMT+5'],
+    ['JST-9', 'Etc/GMT-9'],
+    ['', 'UTC'],
+  ]) {
+    const p = profile(t);
+    process.env.TZ = tz;
+    const store = new Tracker(':memory:', () => p.clock.now);
+    try {
+      store.commit({ ...create, billing: p.billing({ budget: null }) });
+      assert.equal(store.snapshot().billing!.zone, zone, tz);
+      const midnight = new Date(2026, 5, 10).getTime();
+      assert.equal(calendarFor(zone).dayStart(midnight), midnight, tz);
+      assert.equal(calendarFor(zone).zoned, false, tz);
+    } finally {
+      store.close();
+    }
+  }
+  // An offset with minutes needs a place that keeps it all year.
+  for (const month of ['01', '07'])
+    assert.equal(
+      calendarFor(savedZone('-05:30')).dayStart(Date.parse(`2026-${month}-10T12:00:00Z`)),
+      Date.parse(`2026-${month}-10T00:00:00+05:30`),
+    );
+  assert.equal(savedZone('America/New_York'), 'America/New_York');
+});
+
+test('a profile that saved an offset as its time zone opens with the real offset', (t) => {
+  const p = profile(t);
+  work(p);
+  const db = new DatabaseSync(p.path);
+  // Under TZ=GMT+3, three hours behind UTC, Intl reports +03:00.
+  db.exec("UPDATE billing_zone SET zone='+03:00'");
+  db.close();
+  const store = new Tracker(p.path, () => p.clock.now);
+  try {
+    assert.equal(store.snapshot().billing!.zone, 'Etc/GMT+3');
+    const backups = new Backups(p.dir, store, () => p.clock.now++);
+    const { file } = backups.create('manual');
+    assert.deepEqual(readBackup(join(backups.folder, file)).data, store.snapshot());
+    const state = { revision: 1, pending: null };
+    backups.restore(backups.select(file, state).token, true, state);
+    assert.equal(store.snapshot().billing!.zone, 'Etc/GMT+3');
+    store.commit({ kind: 'billingZone', zone: 'America/New_York' });
+    assert.equal(store.snapshot().billing!.zone, 'America/New_York');
+  } finally {
+    store.close();
+  }
 });

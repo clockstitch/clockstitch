@@ -1,14 +1,17 @@
 import { createHash } from 'node:crypto';
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
+import * as z from 'zod';
 import {
   billingSchema,
+  currencySchema,
+  near,
   supportedCurrency,
   type BillingChange,
   type BillingData,
   type BillingLock,
 } from './billing-model';
 import { currencyDigits, budgetPeriod } from './billing';
-import { calendarFor, systemZone, weekTurns } from './billing-calendar';
+import { calendarFor, savedZone, systemZone, weekTurns } from './billing-calendar';
 import type { NewLock } from './billing-locks';
 import { allowanceStart, budgetAlertPrefix } from './budget';
 import { requestDigest } from './connections';
@@ -100,10 +103,20 @@ export function readBilling(db: DatabaseSync, hideAmounts: boolean): BillingData
     policies: policies.map((row) => ({ ...row, terms: JSON.parse(String(row.terms)) })),
     reviews,
     hideAmounts,
-    ...(zones.length && { zone: zones[0].zone }),
+    ...(zones.length && { zone: savedZone(String(zones[0].zone)) }),
     ...(weeks.length && { weeks: weeks.map((row) => ({ ...row, sunday: !!row.sunday })) }),
     ...(locks.length && { locks }),
   });
+}
+
+// Everything the app saves must also load again. Check before committing, since
+// an unreadable row would keep the whole profile from opening.
+export function checkBilling(db: DatabaseSync) {
+  try {
+    readBilling(db, false);
+  } catch (cause) {
+    throw Error('This change could not be saved. Nothing was changed.', { cause });
+  }
 }
 
 // Stored rows, in the order that identifies them in a backup.
@@ -184,6 +197,68 @@ export function readCharges(prepare: (sql: string) => StatementSync, ids: number
   });
 }
 
+export const isId = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
+export const isInstant = (n: unknown) =>
+  typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= 8640000000000000;
+const amount = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+const text = (value: unknown, options: readonly string[]) =>
+  typeof value === 'string' && options.includes(value);
+
+// A saved charge holds values that the app could have calculated. It is never
+// recalculated later. One earlier version could end a lock before its charge
+// after the clock was set back. Such a row can still be backed up and restored,
+// and `repairLocks` corrects it.
+export function validCharge(c: ChargeRow, lock: BillingLock) {
+  const priced = text(c.method, ['daily', 'entry', 'override']);
+  const daily = c.method === 'daily';
+  return (
+    (priced || text(c.method, ['continued', 'nonbillable'])) &&
+    typeof c.date === 'string' &&
+    z.iso.date().safeParse(c.date).success &&
+    c.date >= lock.start &&
+    c.date <= lock.end &&
+    isInstant(c.start) &&
+    isInstant(c.end) &&
+    c.start >= lock.from &&
+    c.start < lock.until &&
+    near(c.date, c.end - 1) &&
+    (daily ? c.entryId === null && isId(c.groupSize) : isId(c.entryId) && c.groupSize === null) &&
+    isId(c.tracked) &&
+    (daily ? c.tracked <= c.end - c.start : c.tracked === c.end - c.start) &&
+    amount(c.billable) &&
+    amount(c.eligible) &&
+    amount(c.over) &&
+    c.eligible <= c.billable &&
+    (priced || (c.billable === 0 && c.rate === null)) &&
+    currencySchema.safeParse(c.currency).success &&
+    amount(c.digits) &&
+    c.digits <= 6 &&
+    (c.rate === null || (typeof c.rate === 'number' && c.rate >= 0 && c.rate <= 1_000_000)) &&
+    (c.amount === null) === (c.rate === null) &&
+    (c.amount === null || amount(c.amount)) &&
+    (c.basis === null || text(c.basis, ['tracked', 'billable'])) &&
+    (c.status === null || text(c.status, ['warn', 'capped', 'bill', 'exclude', 'reviewed'])) &&
+    (c.status !== null) === c.over > 0 &&
+    (c.over === 0 || c.basis !== null) &&
+    (c.spans === 0 || (c.spans === 1 && priced && !daily))
+  );
+}
+// Extend each lock that ends before its last charge, up to the next lock.
+export function repairLocks(db: DatabaseSync) {
+  const short = db
+    .prepare(
+      `SELECT id, MIN(reach, next) AS closes FROM (
+         SELECT l.id, l.closes, MAX(c.end) AS reach, COALESCE((SELECT MIN(o.opens) FROM billing_locks o
+           WHERE o.projectId=l.projectId AND o.opens>=l.closes), MAX(c.end)) AS next
+         FROM billing_locks l JOIN billing_charges c ON c.lockId=l.id GROUP BY l.id
+       ) WHERE MIN(reach, next)>closes`,
+    )
+    .all();
+  if (!short.length) return;
+  const extend = db.prepare('UPDATE billing_locks SET closes=? WHERE id=?');
+  for (const { id, closes } of short) extend.run(closes, id);
+}
+
 export function saveLock(db: DatabaseSync, lock: Omit<BillingLock, 'id'> & { id?: number }) {
   const { id = null, projectId, start, end, from, until, created, entries } = lock;
   if (
@@ -207,11 +282,14 @@ export function saveCharges(db: DatabaseSync, rows: Iterable<ChargeRow>) {
   for (const row of rows) insert.run(...chargeColumns.map((name) => row[name]));
 }
 // Identify the work behind a lock by its times and manual minutes. Notes don't
-// matter, and undoing a deletion restores the same work under a new ID.
-export function workDigest(entries: Entry[]) {
+// matter, and undoing a deletion restores the same work under a new ID. Time
+// outside the lock isn't part of it. It is charged on its own.
+export function workDigest(entries: Entry[], from: number, until: number) {
   const lines = entries
     .filter(({ start, end }) => end !== start)
-    .map(({ start, end, billableMinutes }) => [start, end, billableMinutes].join());
+    .map(({ start, end, billableMinutes }) =>
+      [Math.max(start, from), Math.min(end ?? until, until), billableMinutes].join(),
+    );
   return createHash('sha256').update(lines.sort().join('\n')).digest('hex');
 }
 export function saveLocks(
@@ -221,21 +299,23 @@ export function saveLocks(
   digest: (lock: NewLock) => string,
 ) {
   for (const { charges, ...lock } of locks) {
-    const lockId = saveLock(db, { ...lock, created, entries: digest({ ...lock, charges }) });
-    saveCharges(
-      db,
-      charges.map((charge, i) => ({
-        ...charge,
-        lockId,
-        n: i + 1,
-        digits: currencyDigits(charge.currency),
-        entryId: charge.entryId ?? null,
-        groupSize: charge.groupSize ?? null,
-        basis: charge.basis ?? null,
-        status: charge.status ?? null,
-        spans: Number(charge.spans),
-      })),
-    );
+    const saved = { ...lock, created, entries: digest({ ...lock, charges }) };
+    const lockId = saveLock(db, saved);
+    const rows = charges.map((charge, i) => ({
+      ...charge,
+      lockId,
+      n: i + 1,
+      digits: currencyDigits(charge.currency),
+      entryId: charge.entryId ?? null,
+      groupSize: charge.groupSize ?? null,
+      basis: charge.basis ?? null,
+      status: charge.status ?? null,
+      spans: Number(charge.spans),
+    }));
+    // Never save billed work that a backup of it would refuse.
+    if (!rows.every((row) => row.end <= lock.until && validCharge(row, { ...saved, id: lockId })))
+      throw Error('This time could not be marked as billed. Nothing was changed.');
+    saveCharges(db, rows);
   }
 }
 export function removeLocks(db: DatabaseSync, ids: number[]) {
@@ -254,7 +334,7 @@ function recordZone(db: DatabaseSync) {
 }
 function readZone(db: DatabaseSync) {
   const zone = db.prepare('SELECT zone FROM billing_zone').get()?.zone;
-  return zone === undefined ? undefined : String(zone);
+  return zone === undefined ? undefined : savedZone(String(zone));
 }
 const readSunday = (db: DatabaseSync) =>
   !!db.prepare("SELECT value FROM preferences WHERE key='sundayStart'").get()?.value;
@@ -420,6 +500,7 @@ export function restoreBilling(
   for (const { effective, sunday } of billing.weeks ?? []) week.run(effective, +sunday);
   for (const lock of billing.locks ?? []) saveLock(db, lock);
   if (data.charges) saveCharges(db, data.charges);
+  repairLocks(db);
   if (billing.hideAmounts) db.exec("INSERT INTO preferences(key,value) VALUES('hideAmounts',1)");
   if (!billing.zone) adoptZone(db);
 }

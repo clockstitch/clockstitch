@@ -9,12 +9,12 @@ export type HistoryStore = Pick<Tracker, 'current' | 'entriesBetween'> &
   Partial<Pick<Tracker, 'trackedUsage' | 'billedCharges' | 'projectTimes' | 'workDigest'>>;
 export type HistoryRanges = { starts: Map<number, number>; tracked?: Map<number, number> };
 // Saved charges replace the calculation between the instants of their lock.
-// `only` separates the work in one range, to recalculate a lock on its own.
+// `only` separates the work in one lock's range, to recalculate it on its own.
 export type Billed = {
   charges: BilledCharge[];
   ids: ReadonlySet<number>;
   changes?: ReadonlyMap<number, LockChange>;
-  only?: { from: number; until: number };
+  only?: { from: number; until: number; charges: BilledCharge[] };
 };
 // The current calculation minus the billed snapshot.
 export type LockChange = { tracked: number; billable: number; earnings: Money };
@@ -53,7 +53,8 @@ export type Charge = Piece & {
   // The lock that holds this charge once it has been marked as billed.
   billed?: number;
 };
-// `spans` marks a charge for a whole entry that continues on later days.
+// `spans` marks a charge for a whole entry that continues on later days. Its
+// remaining days follow in the same lock.
 export type BilledCharge = Omit<Charge, 'day' | 'reviewKey' | 'billed'> & {
   lockId: number;
   date: string;
@@ -71,6 +72,9 @@ export function completed({ method }: Pick<Charge, 'method'>) {
   return method === 'entry' || method === 'daily' || method === 'override';
 }
 
+// Finds how far a charge for a whole entry reaches.
+export const chargeKey = ({ entryId, start }: Pick<Charge, 'entryId' | 'start'>) => entryId + ':' + start;
+
 const maxPieces = 500_000;
 
 // Dates and instants can disagree after the billing time zone changes. A lock
@@ -84,12 +88,9 @@ export function locksBetween(data: BillingData | undefined, from: number, until:
       (parse(lock.start) < until && addDays(parse(lock.end), 1) > from),
   );
 }
-type Held = Pick<BillingLock, 'from' | 'until'> & {
-  spans?: Set<number>;
-  continued?: Set<number>;
-};
-// An entry can cross the edge of a lock outside the range. Its remaining part
-// still depends on how that lock charged it.
+type Held = Pick<BillingLock, 'from' | 'until'> & { manual?: BilledCharge[] };
+// An entry can cross the edge of a lock outside the range, which decides how
+// the rest of it is charged.
 export function lockedRange(entries: Entry[], from: number, until: number, now: number) {
   let first = from,
     last = until;
@@ -111,28 +112,20 @@ function heldRanges(
   for (const lock of locksBetween(billing, ...lockedRange(entries, from, until, now))) {
     // Never quietly recalculate work that has already been billed.
     if (!billed?.ids.has(lock.id)) throw Error('Billed charges were not loaded.');
-    const range = {
-      from: lock.from,
-      until: lock.until,
-      spans: new Set<number>(),
-      continued: new Set<number>(),
-    };
+    const range = { from: lock.from, until: lock.until, manual: [] };
     byId.set(lock.id, range);
     const ranges = held.get(lock.projectId);
     if (ranges) ranges.push(range);
     else held.set(lock.projectId, [range]);
   }
-  for (const { lockId, entryId, spans, method } of billed?.charges ?? []) {
-    if (entryId === undefined) continue;
-    if (spans) byId.get(lockId)?.spans!.add(entryId);
-    else if (method === 'continued') byId.get(lockId)?.continued!.add(entryId);
-  }
+  for (const charge of billed?.charges ?? [])
+    if (charge.method === 'override') byId.get(charge.lockId)?.manual!.push(charge);
   for (const ranges of held.values()) ranges.sort((a, b) => a.from - b.from);
   if (billed?.only) {
     const { from, until } = billed.only;
     const cuts = [
       { from, until: from },
-      { from: until, until: Infinity },
+      { from: until, until },
     ];
     // Real locks come first where they touch a cut.
     for (const { id } of projects)
@@ -157,8 +150,8 @@ function pieces(
 ) {
   const held = heldRanges(data, since, until, now);
   const rows: (Piece | Charge)[] = [];
-  // Whole entries charged on their first day that continue after it.
-  const spans = new Set<number>();
+  // Where charges for a whole entry end, if that is after their first day.
+  const spans = new Map<string, number>();
   const days = new Map<string, Piece>();
   const rules = indexPolicies(data.billing);
   const budgeted = new Set(
@@ -208,21 +201,17 @@ function pieces(
     }
     return terms;
   }
-  // `length` is the time an entry-scoped charge covers. It is shorter than the
-  // entry only when a lock already billed the rest separately.
   function divide(
     { id, projectId, end, billableMinutes }: Entry,
     start: number,
     stop: number,
     from: number,
-    length: number,
-    part?: { manual: boolean; settled: boolean; whole: boolean; index: number },
+    part?: { manual: boolean; settled: boolean; index: number },
   ) {
     const first = calendarDay(start);
     const original = policy(projectId, first);
-    const manual = billableMinutes != null && (!part || part.manual);
-    const atStart =
-      part?.settled || (original.billable && (manual || part?.whole || original.rounding.scope === 'entry'));
+    const manual = part ? part.manual : billableMinutes !== undefined;
+    const atStart = part?.settled || (original.billable && (manual || original.rounding.scope === 'entry'));
     for (let day = Math.max(first, from); day < stop && day < until;) {
       if (rows.length >= maxPieces) throw Error('Report range exceeds supported limit.');
       const next = localDay(day).next;
@@ -246,13 +235,13 @@ function pieces(
       else if (atStart && (day !== first || part?.settled)) piece.method = 'continued';
       else if (current.billable) {
         piece.rate = current.rate;
-        if (atStart && start + length > next) spans.add(id);
+        if (atStart && stop > next) spans.set(chargeKey(piece), stop);
         if (manual && atStart) {
           piece.method = 'override';
-          piece.billable = billableMinutes * minute;
+          piece.billable = billableMinutes! * minute;
         } else if (atStart || current.rounding.scope === 'entry' || current.rounding.mode === 'off') {
           piece.method = 'entry';
-          piece.billable = rounded(atStart ? length : tracked, current.rounding);
+          piece.billable = rounded(atStart ? stop - start : tracked, current.rounding);
         } else {
           // Billed work can split a day. Each side needs its own charge.
           const key = projectId + ':' + day + (part ? ':' + part.index : '');
@@ -274,35 +263,45 @@ function pieces(
       rows.push(piece);
       day = next;
     }
-    return atStart;
   }
-  // Calculate only the parts of an entry outside its project's locks. Follow
-  // how each lock charged an entry that crosses its edge, even if the rounding
-  // rules changed since, so no part is billed twice or left out.
+  // Time inside a lock belongs to that lock. Every part of an entry outside it
+  // is charged like an entry of its own. Manual time covers the whole entry, so
+  // exactly one lock or part holds it and the rest adds nothing.
   function divideAround(entry: Entry, ranges: Held[], from: number, stop: number) {
-    const { id } = entry;
+    const { id, projectId, billableMinutes } = entry;
+    const only = data.billed?.only;
+    const parts: { start: number; end: number; index: number }[] = [];
+    const crossed: Held[] = [];
     let { start } = entry;
-    let settled = false,
-      manual = true;
     for (const [index, lock] of ranges.entries()) {
       if (lock.until <= start) continue;
       if (lock.from >= stop) break;
-      if (lock.from > start) {
-        const whole = !!lock.continued?.has(id);
-        const length = whole || !lock.continued ? stop - start : lock.from - start;
-        const charged = divide(entry, start, lock.from, from, length, { manual, settled, whole, index });
-        if (!lock.spans) settled = charged;
-      }
-      settled ||= !!lock.spans?.has(id);
-      manual = false;
+      crossed.push(lock);
+      if (lock.from > start) parts.push({ start, end: lock.from, index });
       start = lock.until;
     }
-    if (start < stop)
-      divide(entry, start, stop, from, stop - start, {
-        manual,
-        settled,
-        whole: false,
-        index: ranges.findIndex((lock) => lock.from >= stop),
+    if (start < stop) parts.push({ start, end: stop, index: ranges.findIndex((lock) => lock.from >= stop) });
+    const billable = (day: number) => policy(projectId, calendarDay(day)).billable;
+    let manual: (typeof parts)[number] | undefined,
+      settled = false;
+    if (billableMinutes !== undefined && billable(entry.start)) {
+      const holds = (charges: BilledCharge[] = []) =>
+        charges.some((c) => c.entryId === id || (c.start < stop && c.end > entry.start));
+      const inside = parts.find((part) => only && part.start >= only.from && part.end <= only.until);
+      settled = true;
+      if (!crossed.some((lock) => holds(lock.manual))) {
+        const free = parts.find((part) => part !== inside && billable(part.start));
+        const saved = only?.charges.filter((c) => c.method === 'override');
+        // Without a part of its own, the first lock on the entry holds it.
+        const first = inside?.start === entry.start ? inside : undefined;
+        manual = inside && holds(saved) ? inside : (free ?? first);
+      }
+    }
+    for (const { start, end, index } of parts)
+      divide(entry, start, end, from, {
+        manual: manual?.start === start,
+        settled: settled && manual?.start !== start,
+        index,
       });
   }
   for (const entry of data.entries) {
@@ -318,7 +317,7 @@ function pieces(
     if (start >= until || stop <= from || stop <= start) continue;
     const ranges = held.get(projectId);
     if (ranges) divideAround(entry, ranges, from, stop);
-    else divide(entry, start, stop, from, stop - start);
+    else divide(entry, start, stop, from);
   }
   // Round a day once. Work after a lock only adds what the whole day's
   // rounding has not charged yet.

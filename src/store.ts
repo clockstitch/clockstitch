@@ -17,6 +17,7 @@ import { Connections, requestDigest, type Change } from './connections';
 import { EntrySearch, type SearchQuery } from './entry-search';
 import {
   changeWeekStart,
+  checkBilling,
   checkCurrency,
   readCharges,
   removeLocks,
@@ -27,6 +28,7 @@ import {
   saveReview,
   saveZone,
   updatePolicy,
+  repairLocks,
   workDigest,
   type ChargeRow,
 } from './billing-store';
@@ -84,6 +86,11 @@ export class Tracker {
       // where a power cut can lose or reorder them.
       if (process.platform === 'darwin') this.db.exec('PRAGMA fullfsync=ON; PRAGMA checkpoint_fullfsync=ON;');
       migrate(this.db, file);
+      try {
+        write(this.db, () => repairLocks(this.db));
+      } catch {
+        // Reports and backups accept these locks. Try again on the next launch.
+      }
       this.connections = new Connections(this.db, (sql) => this.stmt(sql));
     } catch (e) {
       this.db.close();
@@ -313,7 +320,7 @@ export class Tracker {
     );
   }
   workDigest({ projectId, from, until }: Pick<BillingLock, 'projectId' | 'from' | 'until'>) {
-    return workDigest(this.projectTimes(projectId, from, until));
+    return workDigest(this.projectTimes(projectId, from, until), from, until);
   }
   billedCharges(ids: number[]) {
     return readCharges((sql) => this.stmt(sql), ids);
@@ -661,10 +668,8 @@ export class Tracker {
           saveZone(this.db, zoneName(a.zone)!);
           break;
         case 'markBilled': {
-          const { data, from, until } = loadDates(this, a, t);
-          saveLocks(this.db, planLocks(data, a.projectIds, { from, until }, t), t, (lock) =>
-            this.workDigest(lock),
-          );
+          const { data, ...range } = loadDates(this, a, t);
+          saveLocks(this.db, planLocks(data, a.projectIds, range, t), t, (lock) => this.workDigest(lock));
           break;
         }
         case 'unmarkBilled':
@@ -694,6 +699,7 @@ export class Tracker {
         a.kind === 'away'
       )
         patch = { changed };
+      if (!patch) checkBilling(this.db);
       if (change) {
         entry ??= changed.at(-1);
         if (!projectId && !entry) throw Error('Nothing changed.');

@@ -3,6 +3,7 @@ import { calendarFor } from './billing-calendar';
 import { credit, type Money } from './billing';
 import {
   billableHoursMs,
+  chargeKey,
   completed,
   historyStart,
   ledger,
@@ -38,6 +39,7 @@ function recalculate(
   data: Data & { billing: BillingData },
   lock: BillingLock,
   saved: BilledCharge[],
+  asOf: number,
 ): LockChange {
   const { projectId, from, until } = lock;
   const calendar = calendarFor(data.billing.zone);
@@ -52,8 +54,17 @@ function recalculate(
   const first = historyStart(project, start, end);
   const entries = store.projectTimes!(projectId, first, end);
   const ids = locksBetween(billing, ...lockedRange(entries, first, end, until)).map(({ id }) => id);
-  const billed = { charges: store.billedCharges!(ids), ids: new Set(ids), only: { from, until } };
-  const { rows } = ledger({ ...project, entries, billed }, first, end, until, start);
+  const billed = {
+    charges: store.billedCharges!(ids),
+    ids: new Set(ids),
+    only: { from, until, charges: saved },
+  };
+  // Count a running timer's time inside the lock like finished work.
+  const closed = entries.map((entry) => ({
+    ...entry,
+    end: entry.end ?? Math.max(entry.start, Math.min(until, asOf)),
+  }));
+  const { rows } = ledger({ ...project, entries: closed, billed }, first, end, until, start);
   const now = sum(rows.filter((row) => row.billed === undefined && row.start >= from && row.start < until));
   const before = sum(saved);
   const earnings: Money = {};
@@ -84,7 +95,7 @@ export function loadBilled(
   for (const lock of check ? locksBetween(billing, check.from, check.until) : []) {
     if (store.workDigest!(lock) === lock.entries) continue;
     const saved = charges.filter((charge) => charge.lockId === lock.id);
-    changes.set(lock.id, recalculate(store, { ...data, billing }, lock, saved));
+    changes.set(lock.id, recalculate(store, { ...data, billing }, lock, saved, now));
   }
   return { charges, ids, changes };
 }
@@ -95,31 +106,47 @@ export type NewLock = Omit<BillingLock, 'id' | 'created' | 'entries'> & {
 
 // Snapshot every unbilled part of the range. Work already billed keeps its own
 // charges, so new locks only fill the gaps and can never overlap.
+//
+// A lock covers all the time its charges cover, and never part of the time of a
+// charge that stays outside it. A charge for a whole overnight entry goes with
+// the date it starts on. Today's lock ends with its last charge, even if the
+// clock was set back since, so that later work and corrections stay unbilled.
 export function planLocks(
   data: LedgerData,
   projectIds: number[],
-  { from, until }: { from: number; until: number },
+  { from, until, through }: { from: number; until: number; through: number },
   now: number,
 ): NewLock[] {
   const calendar = calendarFor(data.billing?.zone);
-  const stop = Math.min(until, now);
-  const { rows, spans } = ledger(data, historyStart(data, from, until), until, now, from);
+  const { rows, spans } = ledger(data, historyStart(data, from, through), through, now, from);
   const names = new Map(data.projects.map((p) => [p.id, p.name]));
   const locks = data.billing?.locks ?? [];
   const plans: NewLock[] = [];
   for (const projectId of new Set(projectIds)) {
     const name = names.get(projectId);
     if (name === undefined) throw Error('This project no longer exists.');
-    const charges = rows.filter((row) => row.projectId === projectId && row.billed === undefined);
+    const open = rows.filter((row) => row.projectId === projectId && row.billed === undefined);
+    let start = from,
+      reach = until;
+    // The charge for an entry that began earlier stays with its first date.
+    for (const row of open)
+      if (row.method === 'continued' && row.start === start && row.start < until) start = row.end;
+    for (const row of open)
+      if (row.start < until) reach = Math.max(reach, spans.get(chargeKey(row)) ?? until);
+    const charges = open.filter((row) => row.start >= start && row.start < reach);
     if (charges.some((row) => row.method === 'running'))
       throw Error('Stop the timer for ' + name + ' before marking this time as billed.');
     if (charges.some((row) => row.status === 'pending'))
       throw Error('Review the overages for ' + name + ' before marking this time as billed.');
+    const stop = charges.reduce(
+      (last, row) => Math.max(last, row.end),
+      until <= now ? until : Math.max(start, calendar.dayStart(now)),
+    );
     const held = locks
-      .filter((lock) => lock.projectId === projectId && lock.until > from && lock.from < stop)
+      .filter((lock) => lock.projectId === projectId && lock.until > start && lock.from < stop)
       .sort((a, b) => a.from - b.from);
     const count = plans.length;
-    let edge = from;
+    let edge = start;
     for (const next of [...held, { from: stop, until: stop }]) {
       const gap = { projectId, from: edge, until: next.from };
       edge = Math.max(edge, next.until);
@@ -132,11 +159,7 @@ export function planLocks(
         charges: inside.map((row) => {
           const { day, ...charge } = row;
           delete charge.reviewKey;
-          return {
-            ...charge,
-            date: calendar.dateKey(day),
-            spans: completed(row) && row.entryId !== undefined && spans.has(row.entryId),
-          };
+          return { ...charge, date: calendar.dateKey(day), spans: spans.has(chargeKey(row)) };
         }),
       });
     }

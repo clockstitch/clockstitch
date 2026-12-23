@@ -106,7 +106,12 @@ export function loadMeters(store: HistoryStore, now: number) {
         );
   // Billed work counts toward a budget exactly as it was billed.
   const source = { ...data, entries, billed: loadBilled(store, { ...data, entries }, first, until, now) };
-  const closed = ledger(source, first, until, now, Infinity);
+  // Count a timer's time from before billed work as finished.
+  const finished = entries.map((e) => {
+    const end = Math.min(now, billed.get(e.projectId) ?? 0);
+    return e.end === null && end > e.start ? { ...e, end } : e;
+  });
+  const closed = ledger({ ...source, entries: finished }, first, until, now, Infinity);
   // For an overnight daily timer, include its earlier days' increments
   // in this period. They may share a rounding group with other sessions.
   const throughYesterday = carried.size

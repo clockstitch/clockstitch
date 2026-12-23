@@ -46,9 +46,8 @@ const utc = (year: number, month: number, day: number) => {
   return d.getTime() / msPerDay;
 };
 
-// Number calendar dates from 1970-01-01. Look up the start of each date once
-// and compare instants after that, since Intl is far slower than Date.
-function zoneCalendar(timeZone: string): Calendar {
+// How far the zone's clocks are ahead of UTC at an instant.
+function zoneOffset(timeZone: string) {
   const format = new Intl.DateTimeFormat('en-US', {
     timeZone,
     calendar: 'gregory',
@@ -61,12 +60,18 @@ function zoneCalendar(timeZone: string): Calendar {
     minute: 'numeric',
     second: 'numeric',
   });
-  function offset(t: number) {
+  return (t: number) => {
     const [month, day, year, h, m, s] = format.format(t).match(/\d+/g)!.map(Number);
     return (
       utc(year, month - 1, day) * msPerDay + ((h * 60 + m) * 60 + s) * 1000 - Math.floor(t / 1000) * 1000
     );
-  }
+  };
+}
+
+// Number calendar dates from 1970-01-01. Look up the start of each date once
+// and compare instants after that, since Intl is far slower than Date.
+function zoneCalendar(timeZone: string): Calendar {
+  const offset = zoneOffset(timeZone);
   const starts = new Map<number, number>();
   function midnight(date: number) {
     let start = starts.get(date);
@@ -129,7 +134,41 @@ function zoneCalendar(timeZone: string): Calendar {
   };
 }
 
-export const systemZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+// The name of a zone that is always this many minutes ahead of UTC. The signs
+// in the Etc names are reversed: Etc/GMT+3 is three hours behind.
+const fixed = new Map<number, string>();
+function fixedZone(offset: number) {
+  let zone = fixed.get(offset);
+  if (!zone) {
+    const nearest = Math.min(14, Math.max(-12, Math.round(offset / 60)));
+    zone = nearest ? 'Etc/GMT' + (nearest > 0 ? '-' : '+') + Math.abs(nearest) : 'UTC';
+    if (nearest * 60 !== offset) {
+      // Some places are part of an hour apart. Skip those that change their clocks.
+      const year = new Date().getFullYear();
+      const days = [0, 3, 6, 9].map((month) => Date.UTC(year, month, 1));
+      zone =
+        Intl.supportedValuesOf('timeZone').find((name) =>
+          days.every((day) => zoneOffset(name)(day) === offset * 60_000),
+        ) ?? zone;
+    }
+    fixed.set(offset, zone);
+  }
+  return zone;
+}
+// A TZ setting such as GMT+3 or EST5 has a fixed offset. Intl then reports no
+// name, or an offset with the wrong sign. The offset of Date is the real one.
+const named = /^[A-Za-z]/;
+export function systemZone() {
+  const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+  return timeZone && named.test(timeZone) && zoneName(timeZone)
+    ? timeZone
+    : fixedZone(-new Date().getTimezoneOffset());
+}
+// Earlier versions could save the offset that Intl reported, sign included.
+export function savedZone(zone: string) {
+  const [, sign, hours, minutes] = /^([+-])(\d\d):(\d\d)$/.exec(zone) ?? [];
+  return sign ? fixedZone((sign === '+' ? -1 : 1) * (+hours * 60 + +minutes)) : zone;
+}
 
 // Older and newer versions of the time zone data can use different names for
 // the same place. Undefined means that this version doesn't know the name.

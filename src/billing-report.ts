@@ -334,18 +334,28 @@ export function report(all: LedgerData, query: BillingQuery, now: number): Billi
   };
   return calendar.zoned ? localize(view, rows, now, calendar) : view;
 }
-// Load a range of billing dates for marking work as billed.
+// Load a range of billing dates for marking work as billed. A charge that
+// starts in the range can cover an entry that ends after it.
 export function loadDates(store: HistoryStore, dates: { from: string; to: string }, now: number) {
   const data = store.current();
-  const { addDays, dateKey, parse } = calendarFor(data.billing?.zone);
+  const { addDays, dateKey, dayStart, parse } = calendarFor(data.billing?.zone);
   if (dates.from > dates.to || dates.to > dateKey(now)) throw Error('Choose dates through today.');
   const from = parse(dates.from),
     until = addDays(parse(dates.to), 1);
-  const starts = new Map<number, number>();
-  const first = historyStart(data, from, until, { starts });
-  const entries = historyEntries(store, data, { first, visible: from, until, starts });
+  const load = (through: number) => {
+    const starts = new Map<number, number>();
+    const first = historyStart(data, from, through, { starts });
+    const entries = historyEntries(store, data, { first, visible: from, until: through, starts });
+    return { first, entries };
+  };
+  let through = until;
+  let { first, entries } = load(through);
+  for (const { start, end } of entries)
+    if (end !== null && start < until && end > through) through = addDays(dayStart(end - 1), 1);
+  if (through > until) ({ first, entries } = load(through));
   const loaded: LedgerData = { ...data, entries };
-  return { from, until, data: { ...loaded, billed: loadBilled(store, loaded, first, until, now) } };
+  const billed = loadBilled(store, loaded, first, through, now);
+  return { from, until, through, data: { ...loaded, billed } };
 }
 export function loadPeriod(
   store: HistoryStore,

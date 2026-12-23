@@ -345,7 +345,11 @@ function DefaultRounding({ ui, close }: { ui: UI; close: () => void }) {
   );
 }
 
-export const zoneLabel = (zone: string) => zone.replaceAll('_', ' ');
+// Etc/GMT+3 is three hours behind UTC. Show the sign people expect.
+export const zoneLabel = (zone: string) =>
+  zone
+    .replace(/^Etc\/GMT([+-])(\d+)$/, (_, sign, hours) => 'UTC' + (sign === '+' ? '−' : '+') + hours)
+    .replaceAll('_', ' ');
 
 function BillingZone({ ui, zone, close }: { ui: UI; zone: string; close: () => void }) {
   const [selected, select] = useState(zone);

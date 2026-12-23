@@ -35,13 +35,16 @@ import {
 import { advice, classify, plainMessage, type FailureKind } from './failures';
 import type { Tracker } from './store';
 import { hasProjectOrder, naturalOrder, snapshotRows } from './rows';
-import { billingSchema, currencySchema, overrideSchema, type BillingLock } from './billing-model';
+import { billingSchema, overrideSchema, type BillingLock } from './billing-model';
 import {
   hasBillingTables,
   hasLockTables,
+  isId,
+  isInstant,
   lockTableColumns,
   lockTables,
   termTables,
+  validCharge,
   type ChargeRow,
 } from './billing-store';
 
@@ -91,9 +94,6 @@ const safeChecks = new RegExp(
 );
 const noFollow = process.platform === 'win32' ? 0 : constants.O_NOFOLLOW;
 const hour = 3600000;
-const isId = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
-const isInstant = (n: unknown) =>
-  typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= 8640000000000000;
 const id = z.custom<number>(isId);
 const instant = z.custom<number>(isInstant);
 const content = z.strictObject({
@@ -228,12 +228,7 @@ function overlapping(locks: BillingLock[]) {
     return last?.projectId === lock.projectId && last.until > lock.from;
   });
 }
-const amount = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
-const text = (value: unknown, options: readonly string[]) =>
-  typeof value === 'string' && options.includes(value);
-
-// Every charge must belong to its lock, in order, and hold values that the app
-// could have calculated. A saved amount is never recalculated later.
+// Every charge must belong to its lock, in order.
 function chargeValidator(locks: BillingLock[]) {
   const byId = new Map(locks.map((lock) => [lock.id, lock]));
   let current = 0,
@@ -246,42 +241,7 @@ function chargeValidator(locks: BillingLock[]) {
         seen++;
         count = 0;
       }
-      const priced = text(c.method, ['daily', 'entry', 'override']);
-      const daily = c.method === 'daily';
-      if (
-        !lock ||
-        c.lockId < current ||
-        c.n !== ++count ||
-        !(priced || text(c.method, ['continued', 'nonbillable'])) ||
-        typeof c.date !== 'string' ||
-        !z.iso.date().safeParse(c.date).success ||
-        c.date < lock.start ||
-        c.date > lock.end ||
-        !isInstant(c.start) ||
-        !isInstant(c.end) ||
-        c.start < lock.from ||
-        c.end > lock.until ||
-        !(daily ? c.entryId === null && isId(c.groupSize) : isId(c.entryId) && c.groupSize === null) ||
-        !isId(c.tracked) ||
-        c.tracked > c.end - c.start ||
-        !amount(c.billable) ||
-        !amount(c.eligible) ||
-        !amount(c.over) ||
-        c.eligible > c.billable ||
-        (!priced && (c.billable > 0 || c.rate !== null)) ||
-        !currencySchema.safeParse(c.currency).success ||
-        !amount(c.digits) ||
-        c.digits > 6 ||
-        (c.rate !== null && !(typeof c.rate === 'number' && c.rate >= 0 && c.rate <= 1_000_000)) ||
-        (c.amount === null) !== (c.rate === null) ||
-        (c.amount !== null && !amount(c.amount)) ||
-        (c.basis !== null && !text(c.basis, ['tracked', 'billable'])) ||
-        (c.status !== null && !text(c.status, ['warn', 'capped', 'bill', 'exclude', 'reviewed'])) ||
-        (c.status !== null) !== c.over > 0 ||
-        (c.over > 0 && c.basis === null) ||
-        (c.spans !== 0 && !(c.spans === 1 && priced && !daily))
-      )
-        throw Error(invalid);
+      if (!lock || c.lockId < current || c.n !== ++count || !validCharge(c, lock)) throw Error(invalid);
       current = c.lockId;
     },
     complete: () => seen === locks.length,

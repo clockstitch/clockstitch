@@ -2,16 +2,21 @@
 // depend on the computer's time zone, and billed work must never change.
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { parse } from 'csv-parse/sync';
-import { currencyDigits, dateKey } from '../src/billing';
+import { Backups, readBackup } from '../src/backups';
+import { currencyDigits, dateKey, rounded } from '../src/billing';
 import { calendarFor, budgetWeek, localCalendar, type WeekChange } from '../src/billing-calendar';
 import { billingCsv, reportCsv } from '../src/billing-csv';
-import type { BillingQuery, BillingTerms, Budget } from '../src/billing-model';
-import { loadPeriod, report, type BillingReport } from '../src/billing-report';
+import { exact, type BillingQuery, type BillingTerms, type Budget } from '../src/billing-model';
+import { loadPeriod, report, reportRows, type BillingReport } from '../src/billing-report';
 import { loadMeters, usage } from '../src/budget';
 import { minute } from '../src/duration';
 import type { Charge, LedgerData } from '../src/ledger';
-import { addDays, dayStart, type Entry } from '../src/model';
+import { addDays, dayStart, type Action, type Entry } from '../src/model';
+import { Service } from '../src/service';
 import { Tracker } from '../src/store';
 
 const hour = 60 * minute;
@@ -540,4 +545,217 @@ test('billed work keeps its charges through any later change and can be recalcul
     store.close();
   }
   assert.ok(locked > 20 && changed > 10, JSON.stringify({ locked, changed }));
+});
+
+// Every tracked millisecond is billed, unbilled or in a billed period's change
+// line, and never in two of them. Everything the app saves must also pass the
+// checks of its own backups.
+test('random timers, edits, undo, clock changes and billing count all time exactly once', (t) => {
+  const setZone = useZone(t);
+  const dir = mkdtempSync(join(tmpdir(), 'clockstitch-fuzz-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const seen = { marked: 0, changed: 0, undone: 0, overnight: 0, clockBack: 0, crossing: 0, budgets: 0 };
+  const roundings = [
+    null,
+    { mode: 'off', increment: 15, scope: 'entry' },
+    { mode: 'up', increment: 60, scope: 'entry' },
+    { mode: 'up', increment: 60, scope: 'day' },
+  ] as const;
+  const budget = {
+    ...{ minutes: 60_000_000, period: 'lifetime', basis: 'billable', overage: 'warn' },
+    ...{ thresholds: [], desktop: false },
+  } as Budget;
+  for (let seed = 1; seed <= 60; seed++) {
+    setZone(zones[seed % zones.length]);
+    const { next, between, pick } = random(1000 + seed);
+    const clock = { now: Date.parse('2026-03-25T09:00') + between(0, 12) * hour, steady: 0 };
+    const store = new Tracker(
+      ':memory:',
+      () => clock.now,
+      () => clock.steady,
+    );
+    const service = new Service(
+      store,
+      () => {},
+      undefined,
+      undefined,
+      () => clock.now,
+    );
+    const backups = new Backups(join(dir, String(seed)), store, () => clock.now + clock.steady);
+    const rounding = pick([...roundings]);
+    const log: string[] = [];
+    const context = (label: string) =>
+      label + ' ' + JSON.stringify({ seed, rounding }) + '\n' + log.join('\n');
+    const act = (action: Action) => {
+      const { revision } = service.snapshot();
+      log.push(new Date(clock.now).toString().slice(4, 24) + ' ' + JSON.stringify(action));
+      try {
+        service.dispatch(revision, action);
+        return true;
+      } catch (error) {
+        log.push('  ' + (error as Error).message);
+        // Only refusals meant for the user, never a failed check or a crash.
+        assert.match(
+          (error as Error).message,
+          /already|future|after the start|clock|no unbilled|Stop the timer|through today|no longer|running/,
+          context('refusal'),
+        );
+        return false;
+      }
+    };
+    act({
+      ...{ kind: 'create', name: 'Client', color: 0, icon: 0, start: false },
+      billing: {
+        effective: '2026-01-01',
+        terms: { billable: true, rate: 100, currency: 'USD', rounding, budget },
+      },
+    });
+    const pass = (ms: number) => {
+      clock.now += ms;
+      clock.steady += ms;
+    };
+    const dates = (first: number, last: number) => ({
+      from: dateKey(addDays(clock.now, -Math.max(first, last))),
+      to: dateKey(addDays(clock.now, -Math.min(first, last))),
+    });
+    const check = (backup: boolean) => {
+      const data = store.snapshot();
+      // A timer inside billed time has no length yet while the clock is behind.
+      const timer = data.entries.find((e) => e.end === null);
+      if (timer && data.billing!.locks?.some((l) => l.until > Math.max(timer.start, clock.now))) return;
+      const range = {
+        period: 'custom',
+        from: dateKey(addDays(clock.now, -60)),
+        to: dateKey(addDays(clock.now, 40)),
+      } as const;
+      const loaded = loadPeriod(live(store), range, 'report', clock.now);
+      const { projects } = report(loaded, range, clock.now);
+      const { rows } = reportRows(loaded, range, clock.now);
+      const locks = data.billing!.locks ?? [];
+      const charges = store.billedCharges(locks.map(({ id }) => id));
+      const open = rows.filter((row) => row.billed === undefined);
+      const changes = projects.flatMap((p) => p.billed?.periods.flatMap((b) => b.change ?? []) ?? []);
+      seen.changed += changes.length;
+      const total = (items: { tracked: number; billable: number }[], name: 'tracked' | 'billable') =>
+        items.reduce((sum, item) => sum + item[name], 0);
+      const all = [...charges, ...open, ...changes];
+      const worked = data.entries.reduce((ms, e) => ms + Math.max(0, (e.end ?? clock.now) - e.start), 0);
+      assert.equal(total(all, 'tracked'), worked, context('tracked'));
+      for (const row of open)
+        if (row.method !== 'daily')
+          for (const lock of locks)
+            assert.ok(row.end <= lock.from || row.start >= lock.until, context('billed and unbilled'));
+      if (!timer) {
+        // Each part outside billed time is charged like an entry of its own.
+        let expected = 0;
+        for (const entry of data.entries) {
+          let { start } = entry;
+          const around = locks.toSorted((a, b) => a.from - b.from);
+          for (const lock of [...around, { from: entry.end!, until: Infinity }]) {
+            if (lock.until <= start) continue;
+            const length = Math.min(lock.from, entry.end!) - start;
+            if (length > 0) expected += rounded(length, rounding ?? exact);
+            start = Math.max(start, lock.until);
+          }
+        }
+        const manual = data.entries.some((e) => e.billableMinutes !== undefined);
+        if (rounding?.scope !== 'day' && !manual)
+          assert.equal(total(open, 'billable'), expected, context('unbilled'));
+        // Without rounding, billing in parts comes to the same as billing once.
+        if (rounding?.mode !== 'up') {
+          const { rows: plain } = reportRows(
+            { ...data, billing: omit(data.billing!, 'locks') },
+            range,
+            clock.now,
+          );
+          assert.equal(total(all, 'billable'), total(plain, 'billable'), context('billable'));
+        }
+      }
+      // A budget counts the same work through today, with a timer as if it stopped now.
+      const tomorrow = addDays(dayStart(clock.now), 1);
+      if ([...data.entries, ...charges].every((e) => (e.end ?? e.start) <= tomorrow)) {
+        const stopped = loaded.entries.map((e) => ({ ...e, end: e.end ?? clock.now }));
+        const { rows } = reportRows({ ...loaded, entries: stopped }, range, clock.now);
+        const done = [...charges, ...rows.filter((row) => row.billed === undefined)];
+        const [meter] = loadMeters(store, clock.now);
+        assert.equal(usage(meter, clock.now).used, total(done, 'billable'), context('budget'));
+        seen.budgets++;
+      }
+      if (!backup) return;
+      const { file } = backups.create('manual');
+      assert.deepEqual(readBackup(join(backups.folder, file)).data, data, context('backup'));
+      rmSync(join(backups.folder, file));
+    };
+    let fresh = false;
+    for (let step = 0; step < 30; step++) {
+      const { entries, undo } = service.snapshot();
+      const closed = entries.filter((e) => e.end !== null);
+      // Bill, undo and correct finished work soon after it stops.
+      const kinds = entries.some((e) => e.end === null)
+        ? 'stop stop stop edit mark back forward'
+        : fresh
+          ? 'undo undo extend extend extend manual start back'
+          : 'start start mark mark mark undo undo add edit edit delete unmark back';
+      const kind = pick(kinds.split(' '));
+      fresh = false;
+      const manual = next() < 0.3 ? between(0, 300) : undefined;
+      if (kind === 'start') act({ kind: 'start', id: 1 });
+      else if (kind === 'stop') act({ kind: 'stop', id: 1 });
+      else if (kind === 'undo' && undo) seen.undone += +act({ kind: 'undo', id: undo.id });
+      else if (kind === 'add') {
+        const start = clock.now - between(0, 6 * 24 * 60) * minute;
+        const end = start + between(1, 900) * minute;
+        act({ kind: 'save', projectId: 1, start, end, note: '', billableMinutes: manual });
+      } else if (kind === 'edit' && closed.length) {
+        const entry = next() < 0.6 ? closed[0] : pick(closed);
+        const [a, b] = [between(-300, 300), between(-300, 400)].map((n) => (next() < 0.5 ? n * minute : 0));
+        act({
+          ...entry,
+          kind: 'save',
+          start: entry.start + a,
+          end: entry.end! + b,
+          ...(next() < 0.4 && { billableMinutes: manual ?? null }),
+        });
+      } else if (kind === 'extend' && closed.length)
+        act({
+          ...closed[0],
+          kind: 'save',
+          end: Math.min(clock.now, closed[0].end! + between(1, 600) * minute),
+        });
+      else if (kind === 'manual') {
+        // Start inside the time that was just billed, or right after it.
+        const end = clock.now - between(0, 60) * minute;
+        const start = end - between(1, 600) * minute;
+        act({ kind: 'save', projectId: 1, start, end, note: '', billableMinutes: between(0, 300) });
+      } else if (kind === 'delete' && closed.length) act({ kind: 'delete', id: pick(closed).id });
+      else if (kind === 'mark') {
+        const chosen = dates(between(0, 4), pick([0, 0, 0, 1, between(0, 4)]));
+        if (act({ kind: 'markBilled', projectIds: [1], ...chosen })) {
+          seen.marked++;
+          check(true);
+          // The dates hold no further charge, and nothing changed yet.
+          assert.equal(act({ kind: 'markBilled', projectIds: [1], ...chosen }), false, context('again'));
+          fresh = true;
+        }
+      } else if (kind === 'unmark') {
+        const lock = store.snapshot().billing!.locks?.at(-1);
+        if (lock) act({ kind: 'unmarkBilled', ids: [lock.id] });
+      } else if (kind === 'back') {
+        clock.now -= pick([1000, 3000, 20 * minute, 3 * hour, 26 * hour]);
+        seen.clockBack++;
+      } else if (kind === 'forward') pass(between(1, 40) * hour);
+      pass(pick([0, 1000, between(1, 600) * minute]));
+      const { billing } = store.snapshot();
+      for (const e of store.snapshot().entries) {
+        if (dateKey(e.start) !== dateKey((e.end ?? clock.now) - 1)) seen.overnight++;
+        if (billing!.locks?.some((l) => e.start < l.until && (e.end ?? clock.now) > l.until)) seen.crossing++;
+      }
+      check(step % 10 === 0);
+    }
+    store.close();
+  }
+  assert.ok(
+    Object.values(seen).every((n) => n > 40),
+    JSON.stringify(seen),
+  );
 });
