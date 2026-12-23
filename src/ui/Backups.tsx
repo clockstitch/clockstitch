@@ -128,6 +128,7 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
   const [notice, setNotice] = useState('');
   const active = running(ui.state).length;
   const latest = status.items.find((i) => i.kind === 'auto');
+  const [newest] = status.items;
   useEffect(() => {
     const refresh = () => {
       const request = ++sequence.current;
@@ -188,7 +189,9 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
       if (task.kind === 'delete' && result.status) setNotice('Backup deleted.');
       if (task.kind === 'create') setNotice('Backup saved on this computer.');
       if (result.restored)
-        setNotice('Backup restored. Choose the new “Before restore” copy to undo this change.');
+        setNotice(
+          result.notice ?? 'Backup restored. Choose the new “Before restore” copy to undo this change.',
+        );
     } catch {
       setPreview(null);
       setError('Could not reach Clockstitch. Reopen the app and check your backups.');
@@ -215,8 +218,34 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
         <div className="backup-status">
           <div className="row">
             {status.warning ? <TriangleAlert className="danger" /> : <ShieldCheck className="on" />}
-            <strong>{status.warning ? 'Check automatic backups' : 'Automatic backups are on'}</strong>
+            <strong>
+              {status.damaged
+                ? 'Some of your saved data is damaged'
+                : status.warning
+                  ? 'Check automatic backups'
+                  : 'Automatic backups are on'}
+            </strong>
           </div>
+          {status.damaged && (
+            <div className="stack note" role="alert">
+              <p>
+                Clockstitch can’t read part of its database, so it has stopped making backups. Restore a
+                recent backup to fix this. You can review it first. Clockstitch keeps the damaged files in a
+                Recovery folder.
+              </p>
+              {newest ? (
+                <button
+                  className="primary"
+                  disabled={busy}
+                  onClick={() => run({ kind: 'preview', file: newest.file })}
+                >
+                  Review latest backup
+                </button>
+              ) : (
+                <p>There are no backups on this computer. Use Restore from file if you have a copy.</p>
+              )}
+            </div>
+          )}
           <p>
             {latest ? 'Last automatic backup on ' + when(latest.created) + '. ' : ''}Clockstitch checks for
             changes every 30 seconds and backs up running timers every hour.
@@ -231,13 +260,14 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
               {status.destination.warning}
             </p>
           )}
-          {status.warning && (
+          {status.warning && !status.damaged && (
             <p className="danger" role="alert">
               {status.warning}
             </p>
           )}
           <small>
-            Clockstitch keeps the latest 10 automatic backups plus one per day for 30 active days.{' '}
+            Clockstitch keeps the latest 10 automatic backups, one per hour for the last 48 hours and one per
+            day for 30 active days.{' '}
             {status.items.some((item) => item.kind === 'upgrade')
               ? 'Manual copies and copies made before updates, imports and restores stay until you remove them.'
               : 'Manual and pre-restore copies stay until you remove them.'}
@@ -327,7 +357,9 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
             </span>
           </div>
           <p className="dialogcopy">
-            Clockstitch will save a safety copy, then replace your projects, time entries and preferences.
+            {status.damaged
+              ? 'Clockstitch will move the damaged database to a Recovery folder, then restore your projects, time entries and preferences from this backup. Changes made after the backup are only in the damaged files. '
+              : 'Clockstitch will save a safety copy, then replace your projects, time entries and preferences. '}
             Local access will turn off. {ui.state.clients?.length ? 'All assistants will disconnect.' : ''}
           </p>
           {active > 0 && (

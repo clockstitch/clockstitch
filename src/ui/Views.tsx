@@ -1013,6 +1013,7 @@ export function Settings({ ui }: { ui: UI }) {
   } = ui;
   const [loginError, setLoginError] = useState('');
   const [folderError, setFolderError] = useState(false);
+  const [diagnostics, setDiagnostics] = useState<'copied' | 'failed'>();
   const [backups, setBackups] = useState(false);
   const manageBackups = useRef<HTMLButtonElement>(null);
   const wasInBackups = useRef(false);
@@ -1273,6 +1274,29 @@ export function Settings({ ui }: { ui: UI }) {
             </Setting>
             {folderError && (
               <div role="alert">Could not open the data folder. Check your folder permissions.</div>
+            )}
+            <Setting
+              label="Diagnostics"
+              sub="Copy the app version, system version and recent crash and storage errors for a bug report. The text has no projects, notes or time entries, and nothing is sent."
+            >
+              <button
+                className="outline"
+                onClick={() =>
+                  void api.copyDiagnostics().then(
+                    () => setDiagnostics('copied'),
+                    () => setDiagnostics('failed'),
+                  )
+                }
+              >
+                Copy diagnostics
+              </button>
+            </Setting>
+            {diagnostics && (
+              <div role={diagnostics === 'failed' ? 'alert' : 'status'}>
+                {diagnostics === 'failed'
+                  ? 'Could not copy diagnostics. Try again.'
+                  : 'Diagnostics copied. Read the text before you share it.'}
+              </div>
             )}
           </section>
           <section aria-labelledby="connections">
