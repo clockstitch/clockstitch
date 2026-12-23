@@ -1,12 +1,12 @@
-# Clockstitch in dark mode
+# Clockstitch in dark and light mode
 
 [Back to Clockstitch](../README.md) · [Release notes](../CHANGELOG.md) · [Design](../DESIGN.md)
 
-[Main pages](#main-pages) · [Integrations](#integrations) · [Mini timer](#mini-tracker) · [Tracking](#tracking) · [Time entries](#time-entries) · [Data and access](#data-and-access)
+[Main pages](#main-pages) · [Light mode](#light-mode) · [Billing reports](#billing-reports) · [Integrations](#integrations) · [Mini timer](#mini-tracker) · [Tracking](#tracking) · [Time entries](#time-entries) · [Data and access](#data-and-access)
 
-Explore 43 screenshots of the desktop app, including six views of the mini timer. Select any image to see it at full size.
+Explore 60 screenshots of the desktop app, including six views of the mini timer. Most use dark mode, and five pages are also shown in [light mode](#light-mode). Select any image to see it at full size.
 
-The gallery uses sample projects and a fixed clock. The sample update banner shows the background download feature in development. See the [latest release](https://github.com/clockstitch/clockstitch/releases/latest) for what’s available to download.
+The gallery uses sample projects and a fixed clock. The app’s own code works out the hours and amounts in the billing reports and search results. The sample update banner shows the background download feature in development. See the [latest release](https://github.com/clockstitch/clockstitch/releases/latest) for what’s available to download.
 
 ## Main pages
 
@@ -59,6 +59,56 @@ Development builds show pending highlights under **Unreleased**. The release wor
 ### Local backups
 
 [![Local backups](backups.png)](backups.png)
+
+## Light mode
+
+### Timers in light mode
+
+[![Timers in light mode with two timers running](timers-light.png)](timers-light.png)
+
+### Time entries in light mode · List
+
+[![Time entries for one day listed in light mode](time-entries-light.png)](time-entries-light.png)
+
+### Time entries in light mode · Timeline
+
+[![Timeline for one day in light mode](day-light.png)](day-light.png)
+
+### Reports in light mode · Week
+
+[![Weekly report with a bar for each day in light mode](reports-light.png)](reports-light.png)
+
+### Settings in light mode
+
+[![All settings in light mode](settings-light.png)](settings-light.png)
+
+## Billing reports
+
+Reports show billable hours and amounts when a project has a rate. See [Read and share a report](../docs/guide.md#read-and-share-a-report).
+
+### Reports · Month
+
+[![December report with billable hours, estimated earnings, hour budgets and the amount left to bill](reports-month.png)](reports-month.png)
+
+### Mark as billed
+
+[![Mark as billed dialog with Studio included and Research left out because its timer is running](mark-billed.png)](mark-billed.png)
+
+### A billed month with later changes
+
+[![November report marked as billed. Studio shows what an entry changed later would add](reports-billed.png)](reports-billed.png)
+
+### Reports · Custom dates
+
+[![Report from November 16 to December 11 for Studio and Research only](reports-custom.png)](reports-custom.png)
+
+### Report options
+
+[![Report options with two of four projects selected and notes left out of the CSV](report-options.png)](report-options.png)
+
+### Default rounding
+
+[![Default rounding set to the nearest 15 minutes for each project day, with an example](default-rounding.png)](default-rounding.png)
 
 ## Integrations
 
@@ -136,7 +186,15 @@ These screens show [guided setup](../docs/guide.md#guided-setup), individual ass
 
 [![Studio flags charges over 20 billable hours a month for review](project-budget.png)](project-budget.png)
 
+### Keyboard shortcuts
+
+[![Keyboard shortcuts for pages, timers, lists and dialogs](shortcuts.png)](shortcuts.png)
+
 ## Time entries
+
+### Search time entries
+
+[![Search for homepage showing six entries grouped by day](search.png)](search.png)
 
 ### Add time · Hours and minutes
 
@@ -149,6 +207,10 @@ These screens show [guided setup](../docs/guide.md#guided-setup), individual ass
 ### Edit a running timer
 
 [![Edit a running timer](running.png)](running.png)
+
+### Set when a running timer stopped
+
+[![Running timer with a Stopped at date and time, ready to save 42 minutes](running-stopped.png)](running-stopped.png)
 
 ### Adjust duration
 
@@ -180,6 +242,10 @@ These screens show [guided setup](../docs/guide.md#guided-setup), individual ass
 
 [![Approve a project request](permission.png)](permission.png)
 
+### Approve time with a note
+
+[![An assistant asks to add 1 hour 30 minutes to Studio and shows the note it would save](permission-note.png)](permission-note.png)
+
 ### CSV import format
 
 [![CSV import format](csv.png)](csv.png)
@@ -194,4 +260,4 @@ These screens show [guided setup](../docs/guide.md#guided-setup), individual ass
 
 ## Refresh the gallery
 
-Follow the [development setup](../README.md#development), then run `npm run screenshots` from the repository root. The script opens an isolated Electron window and writes PNGs to this folder. Review the changed images and update the gallery links and count if you add or remove a view. The [visual test baselines](../TESTING.md#visual-changes) are separate.
+Follow the [development setup](../README.md#development), then run `npm run screenshots` from the repository root. The script runs Electron with sample data and writes PNGs to this folder. It doesn’t show a window on macOS. Two runs on the same computer should give the same files. Review the changed images and update the gallery links and count if you add or remove a view. The [visual test baselines](../TESTING.md#visual-changes) are separate.

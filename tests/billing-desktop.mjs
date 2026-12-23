@@ -1394,7 +1394,8 @@ try {
   await go('Total only');
   await prior.press('Enter');
   assert.equal(await traces.count(), 1);
-  assert.equal(await traces.locator('circle').count(), 1);
+  // Circles with a thick stroke show a hole on computers that draw without the GPU.
+  assert.equal(await traces.locator('line[stroke-linecap="round"]').count(), 1);
   assert.doesNotMatch(await traces.locator('path').getAttribute('d'), /L/);
   await months.nth(4).focus();
   assert.ok((await historyRow.innerText()).includes('View ' + labels[4]));

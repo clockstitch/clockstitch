@@ -2978,6 +2978,7 @@ select {
   .news-versions {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+    margin-bottom: 16px;
   }
   .news-versions button {
     font: 600 13px var(--num);
