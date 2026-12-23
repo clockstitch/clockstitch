@@ -1,0 +1,11 @@
+{
+  "name": "plist-default-export",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Gives the Electron packaging tools the default export that plist 5 removed.",
+  "type": "module",
+  "exports": "./index.js",
+  "dependencies": {
+    "plist-5": "npm:plist@5.2.2"
+  }
+}
