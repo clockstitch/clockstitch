@@ -1,6 +1,9 @@
 @import './billing-settings.css';
 @import './billing.css';
 @import './report-charts.css';
+@import './search.css';
+@import './time-fields.css';
+@import './timer-notes.css';
 
 #root .td .assistants {
   container: connections / inline-size;
@@ -2450,8 +2453,10 @@ select {
       gap: 5px 12px;
       padding: 12px 0;
     }
-    .timerow .name {
+    .timerow .timer-identity {
       grid-column: 1 / 2;
+    }
+    .timerow .name {
       width: 100%;
       font-size: 15px;
     }
@@ -2513,7 +2518,7 @@ select {
       grid-row: 2;
       padding-left: 44px;
     }
-    .entry .name ~ :is(.iconbutton, .action, .project-restore) {
+    .entry .name ~ :is(.iconbutton, .entry-actions, .action, .project-restore) {
       grid-row: 1/3;
     }
     .entry .range {
@@ -2525,7 +2530,7 @@ select {
       grid-row: 1/3;
       grid-column: 3;
     }
-    .entry .range ~ .iconbutton {
+    .entry .range ~ :is(.iconbutton, .entry-actions) {
       grid-column: 4;
     }
     .entry .range {

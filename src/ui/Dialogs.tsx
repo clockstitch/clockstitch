@@ -1,11 +1,21 @@
 import { colors, symbolNames, projectDefaults } from '../project-style';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type FormEvent } from 'react';
-import { X, Clock3, CalendarDays, NotebookPen, TriangleAlert, ArrowRightLeft, Play } from 'lucide-react';
+import {
+  X,
+  Clock3,
+  ClockCheck,
+  CalendarDays,
+  NotebookPen,
+  TriangleAlert,
+  ArrowRightLeft,
+  Play,
+} from 'lucide-react';
 import { type Choice, type Entry, type Project, dayStart, weekStart, ordered } from '../model';
 import {
   minute,
   splitDuration,
   durationMs,
+  endAfter,
   suggestRange,
   editBounds,
   planDurationEdit,
@@ -28,8 +38,13 @@ import {
   running,
   clock,
   dateLabel,
+  dateTime,
   span,
 } from './shared';
+import { DeleteProject } from './DeleteProject';
+import { ProjectFilter, useProjectFilter } from './ProjectFilter';
+import { ShortcutsDialog } from './Shortcuts';
+import { DateTimeInput, TimeInput } from './TimeInput';
 
 export function Dialog({
   title,
@@ -147,7 +162,7 @@ export function ConfirmStart({
 export function RequestDialog({ ui }: { ui: UI }) {
   const r = ui.state.pending!;
   const name = 'projectId' in r ? ui.state.projects.find((x) => x.id === r.projectId)!.name : '';
-  const time = (ms: number) => new Date(ms).toLocaleString();
+  const time = dateTime;
   const answer = (decision: Choice | 'allow' | 'deny' | 'disconnect') =>
     ui.act({ kind: 'answer', request: r.id, decision });
   if (r.op === 'start' && running(ui.state).length)
@@ -266,6 +281,7 @@ function ProjectEditor({
 }: Props & Extract<Editor, { kind: 'project' }>) {
   const [section, setSection] = useState(initial);
   const [archiving, confirmArchive] = useState(false);
+  const [deleting, confirmDelete] = useState(false);
   const [name, setName] = useState(p?.name ?? '');
   const nameInput = useRef<HTMLInputElement>(null);
   const [billing, setBilling] = useState<BillingChange | null>();
@@ -324,7 +340,8 @@ function ProjectEditor({
           </div>
           {!p && (
             <label className="check">
-              <input type="checkbox" name="start" />
+              {/* A first project is almost always work about to start. */}
+              <input type="checkbox" name="start" defaultChecked={!ui.state.projects.length} />
               Start timer now
             </label>
           )}
@@ -373,15 +390,20 @@ function ProjectEditor({
         <ErrorLine error={error} />
         <div className="toolbar">
           {p && (
-            <button
-              type="button"
-              className="ghost danger"
-              onClick={() =>
-                p.archived ? ui.act({ kind: 'archive', id: p.id, archived: false }) : confirmArchive(true)
-              }
-            >
-              {p.archived ? 'Restore' : 'Archive'}
-            </button>
+            <>
+              <button
+                type="button"
+                className="ghost danger"
+                onClick={() =>
+                  p.archived ? ui.act({ kind: 'archive', id: p.id, archived: false }) : confirmArchive(true)
+                }
+              >
+                {p.archived ? 'Restore' : 'Archive'}
+              </button>
+              <button type="button" className="ghost danger" onClick={() => confirmDelete(true)}>
+                Delete
+              </button>
+            </>
           )}
           <div className="right">
             <button type="button" className="ghost" onClick={close}>
@@ -398,6 +420,18 @@ function ProjectEditor({
           editor={{ kind: 'archive', project: p }}
           ui={ui}
           close={() => confirmArchive(false)}
+          error={error}
+        />
+      )}
+      {deleting && p && (
+        <DeleteProject
+          project={p}
+          ui={ui}
+          close={() => confirmDelete(false)}
+          archive={() => {
+            confirmDelete(false);
+            confirmArchive(true);
+          }}
           error={error}
         />
       )}
@@ -458,14 +492,26 @@ function projectOptions(projects: Project[]) {
 
 function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor, { kind: 'add' }>) {
   const projects = useMemo(() => ordered(ui.state.projects), [ui.state.projects]);
-  const options = useMemo(() => projectOptions(projects), [projects]);
-  const [project, select] = useState(projectId ?? projects[0]?.id);
+  const [picked, select] = useState(projectId ?? projects[0]?.id);
+  const filter = useProjectFilter(projects);
+  const { matches } = filter;
+  // Typing a name chooses the first match. With no match the choice stays put.
+  const project =
+    !filter.active || matches.some((p) => p.id === picked) ? picked : (matches[0]?.id ?? picked);
+  const options = useMemo(
+    () => projectOptions(matches.length ? matches : projects.filter((p) => p.id === picked)),
+    [matches, projects, picked],
+  );
+  const hoursInput = useRef<HTMLInputElement>(null);
   const [hours, setHours] = useState('');
   const [minutes, setMinutes] = useState('');
   const [billable, setBillable] = useState<string | null>(null);
   const [openedAt] = useState(ui.now);
   const [day, setDay] = useState(date);
   const [startTime, setStart] = useState<string | null>(null);
+  // The end follows the start and duration until someone types an end time.
+  const [endTime, setEnd] = useState<string | null>(null);
+  const [focusEnd, setFocusEnd] = useState(false);
   const [changeDay, setChangeDay] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
@@ -494,7 +540,35 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
   const entries = past ? [...ui.state.entries, ...(prior?.entries ?? [])] : ui.state.entries;
   const parts = /^(\d+):([0-5]\d)$/.exec(hours.trim());
   const amount = durationMs({ hours: parts?.[1] ?? hours, minutes: parts?.[2] ?? minutes });
-  const start = startTime ? readLocal(local(day).slice(0, 10) + 'T' + startTime) : undefined;
+  const readStart = (time: string) => readLocal(local(day).slice(0, 10) + 'T' + time);
+  const start = startTime ? readStart(startTime) : undefined;
+  const derivedEnd = start !== undefined && amount ? local(start + amount).slice(11, 16) : '';
+  // Changing the end changes the duration and keeps the start. Changing the
+  // start or the duration moves the end. An earlier end is on the next day.
+  function fillDuration(from: number, end: string) {
+    const until = endAfter(from, end);
+    const next = until > from ? splitDuration(until - from) : { hours: '', minutes: '' };
+    setHours(next.hours);
+    setMinutes(next.minutes);
+  }
+  function changeStart(time: string) {
+    setStart(time);
+    if (endTime && time && !amount) fillDuration(readStart(time), endTime);
+    else if (amount) setEnd(null);
+  }
+  function changeEnd(time: string) {
+    setEnd(time);
+    if (!time) return;
+    if (start !== undefined) fillDuration(start, time);
+    // Without a start, a known duration decides it.
+    else if (amount && Number.isFinite(readStart(time)))
+      setStart(local(readStart(time) - amount).slice(11, 16));
+  }
+  function openTimes(end: boolean) {
+    setFocusEnd(end);
+    setEnd(null);
+    setStart(range && !issue ? local(range.start).slice(11, 16) : '');
+  }
   const range =
     amount && start !== undefined
       ? { start, end: start + amount }
@@ -511,7 +585,11 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
           ? 'Could not load that week. Choose another day or reopen Add time.'
           : 'Checking this week…'
         : !amount
-          ? 'Enter hours like 1.5 or 1:30, or fill in minutes.'
+          ? startTime && endTime
+            ? 'The end time must be after the start time.'
+            : startTime === null
+              ? 'Enter hours like 1.5 or 1:30, or fill in minutes.'
+              : 'Enter hours, minutes or an end time.'
           : start !== undefined && !Number.isFinite(start)
             ? 'Choose a valid start time.'
             : !range
@@ -539,6 +617,7 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
   return (
     <Dialog title="Add time" close={close}>
       <form className="time-editor" onSubmit={submit}>
+        <ProjectFilter filter={filter} onEnter={() => hoursInput.current?.focus()} />
         <label>
           Project
           <select
@@ -553,9 +632,11 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
           </select>
         </label>
         <DurationInputs
+          input={hoursInput}
           hours={hours}
           minutes={minutes}
           change={(field, value) => {
+            setEnd(null);
             if (field === 'hours') {
               setHours(value);
               if (/[.,:]/.test(value)) setMinutes('');
@@ -579,13 +660,17 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
             className="tlink"
             type="button"
             aria-expanded={startTime !== null}
-            onClick={() =>
-              setStart(startTime === null ? (range && !issue ? local(range.start).slice(11, 16) : '') : null)
-            }
+            onClick={() => (startTime === null ? openTimes(false) : setStart(null))}
           >
             <Clock3 />
             {startTime === null ? 'Set start time' : 'Auto start time'}
           </button>
+          {startTime === null && (
+            <button className="tlink" type="button" onClick={() => openTimes(true)}>
+              <ClockCheck />
+              Set end time
+            </button>
+          )}
           <button
             className="tlink"
             type="button"
@@ -618,10 +703,16 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
           </label>
         )}
         {startTime !== null && (
-          <label>
-            Start time
-            <input type="time" name="start" value={startTime} onChange={(e) => setStart(e.target.value)} />
-          </label>
+          <div className="time-pair">
+            <TimeInput label="Start time" name="start" value={startTime} change={changeStart} />
+            <TimeInput
+              label="End time"
+              name="end"
+              value={endTime ?? derivedEnd}
+              change={changeEnd}
+              autoFocus={focusEnd}
+            />
+          </div>
         )}
         <BillableField
           ui={ui}
@@ -928,34 +1019,24 @@ function SessionEditor({
         </label>
         {exact ? (
           <>
-            <label>
-              Start
-              <input
-                data-initial
-                ref={startInput}
-                required
-                type="datetime-local"
-                name="start"
-                step="1"
-                defaultValue={local(initialExact!.start)}
-                onChange={changeExact}
-              />
-            </label>
+            <DateTimeInput
+              label="Start"
+              name="start"
+              initial
+              input={startInput}
+              defaultValue={local(initialExact!.start)}
+              change={changeExact}
+            />
             {live ? (
               <div className="on">Timer running</div>
             ) : (
               <>
-                <label>
-                  End
-                  <input
-                    required
-                    type="datetime-local"
-                    name="end"
-                    step="1"
-                    defaultValue={local(initialExact!.end)}
-                    onChange={changeExact}
-                  />
-                </label>
+                <DateTimeInput
+                  label="End"
+                  name="end"
+                  defaultValue={local(initialExact!.end)}
+                  change={changeExact}
+                />
                 <button type="button" className="tlink time-mode" onClick={changeMode}>
                   Use hours and minutes
                 </button>
@@ -1123,6 +1204,17 @@ export function EditorDialog(props: Props & { editor: Editor }) {
       </Dialog>
     );
   }
+  if (editor.kind === 'shortcuts') return <ShortcutsDialog ui={ui} close={close} />;
+  if (editor.kind === 'deleteProject')
+    return (
+      <DeleteProject
+        project={editor.project}
+        ui={ui}
+        close={close}
+        archive={() => ui.open({ kind: 'archive', project: editor.project })}
+        error={error}
+      />
+    );
   const stop = editor.kind === 'stopAll';
   return (
     <Dialog title={stop ? 'Stop all timers?' : 'Delete time entry?'} close={close}>

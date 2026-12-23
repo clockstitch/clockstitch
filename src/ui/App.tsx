@@ -21,6 +21,7 @@ import {
   type Page,
   type UI,
   type Editor,
+  type Search,
   pages,
   destinations,
   Brand,
@@ -33,6 +34,8 @@ import {
   running,
   live,
 } from './shared';
+import { setClockPreference } from './clock';
+import { SearchEntries } from './Search';
 import { Timers } from './Timers';
 import { useBudgets, useReportLoader } from './Billing';
 import { Day, History, Reports, Projects, Settings } from './Views';
@@ -176,6 +179,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   const [theme, setTheme] = useState(setup.theme);
   const [device, setDevice] = useState(setup.device);
   useEffect(() => api.onDevice(setDevice), []);
+  setClockPreference(device.clock);
   const [update, setUpdate] = useState<UpdateStatus>();
   // Keep the banner through a re-check after an expired offer or failed restart,
   // so the check's progress and any error stay where the user clicked.
@@ -214,6 +218,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   const period = selectedPeriod ?? (state.billing?.policies.length ? 'month' : 'day');
   const weekly = period === 'week';
   const [past, setPast] = useState<number | null>(null);
+  const [search, setSearch] = useState<Search>();
   const { sundayStart } = state.settings;
   const visibleClock =
     page !== 'settings' &&
@@ -340,7 +345,12 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         )
           return null;
       }
-      if (current?.kind === 'stopAll' || current?.kind === 'delete' || current?.kind === 'archive')
+      if (
+        current?.kind === 'stopAll' ||
+        current?.kind === 'delete' ||
+        current?.kind === 'archive' ||
+        current?.kind === 'deleteProject'
+      )
         return null;
       return current;
     });
@@ -364,7 +374,23 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         if (project) open({ kind: 'project', project });
         return;
       }
-      if (view === 'new') {
+      if (view === 'shortcuts') {
+        open({ kind: 'shortcuts' });
+        return;
+      }
+      if (view === 'add' && state.projects.some((p) => !p.archived)) {
+        const entries = page === 'history' || page === 'day';
+        open({ kind: 'add', date: (entries && past) || dayStart(Date.now()) });
+        return;
+      }
+      if (view === 'search') {
+        setPage('history');
+        setSearch((previous) => ({ text: '', ...previous, focus: (previous?.focus ?? 0) + 1 }));
+        notify('');
+        return;
+      }
+      setSearch(undefined);
+      if (view === 'new' || view === 'add') {
         setPage('timers');
         setEditor({ kind: 'project' });
       } else if (Object.hasOwn(pages, view)) {
@@ -387,9 +413,10 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       off();
       window.removeEventListener('blur', hide);
     };
-  }, [state.projects, updating]);
+  }, [state.projects, updating, page, past]);
   useEffect(() => {
-    if (!compact && !document.querySelector('dialog[open]'))
+    // Search places the focus in its own field.
+    if (!compact && !search && !document.querySelector('dialog[open]'))
       document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true });
   }, [page]);
   const go = useCallback(
@@ -398,6 +425,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       if (p === 'timers' || !['history', 'reports', 'day'].includes(page)) setPast(null);
       if (p === 'settings') visitPreferences((n) => n + 1);
       setPage(p);
+      setSearch(undefined);
       if (p === page) document.querySelector('.main')?.scrollTo(0, 0);
     },
     [page],
@@ -439,6 +467,9 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       }
       if (a.kind === 'archive')
         notify(a.archived ? 'Project archived. Time entries kept.' : 'Project restored');
+      if (a.kind === 'deleteProject') notify('Project deleted');
+      // Timers stay on another page, so confirm there that one started.
+      if (a.kind === 'start' && a.note !== undefined) notify('Timer started');
       if (a.kind === 'delete') {
         const entry = displayed.entries.find((e) => e.id === a.id);
         if (
@@ -552,6 +583,11 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     page,
     date,
     setDate: (n) => setPast(n === today ? null : n),
+    search,
+    setSearch: (next) => {
+      if (next) setPage('history');
+      setSearch(next);
+    },
     go,
     open,
     toggle,
@@ -614,7 +650,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
             inert={updating}
             key={page === 'settings' || page === 'highlights' ? page + preferencesVisit : page}
           >
-            <Screen ui={ui} />
+            {page === 'history' && search ? <SearchEntries ui={ui} search={search} /> : <Screen ui={ui} />}
           </main>
         </div>
       )}
