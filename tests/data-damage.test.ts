@@ -361,7 +361,14 @@ test('a busy day keeps hourly backups for two days beside the newest and daily o
       ages.some((age) => age >= h - 1 && age <= h + 1),
       'No backup near ' + h + ' hours',
     );
-  const slots = kept.slice(10).map((item) => Math.floor(item.created / hour));
+  // Midnight falls inside a clock hour in half-hour time zones, so the last
+  // backup of a day can share an hour with another one.
+  const day = (item: BackupItem) => new Date(item.created).toDateString();
+  const lastOfDay = new Set(items.filter((item, i) => i === 0 || day(item) !== day(items[i - 1])));
+  const slots = kept
+    .slice(10)
+    .filter((item) => !lastOfDay.has(item))
+    .map((item) => Math.floor(item.created / hour));
   assert.equal(new Set(slots).size, slots.length, 'One backup per hour after the newest ten');
   assert.ok(ages.filter((age) => age >= 48).length <= 4, 'Older days keep one each');
   assert.ok(ages.at(-1)! > 96);
