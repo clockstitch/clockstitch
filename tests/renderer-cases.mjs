@@ -55,7 +55,8 @@ try {
   const initial = await getState(page);
   initial.clients = [{ id: 1, name: 'Work', access: 'ask' }];
   const status = (await page.evaluate(() => window.clockstitch.backup({ kind: 'list' }))).status;
-  const { device } = await page.evaluate(() => window.clockstitch.setup());
+  // Native time fields follow this computer. Switch to a 12-hour clock to check exact labels.
+  const device = { ...(await page.evaluate(() => window.clockstitch.setup())).device, clock: 'system' };
   const { projects, entries } = initial;
   entries.forEach((e) => (e.note = 'Session ' + e.id));
   await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'Win32' }));
@@ -408,6 +409,7 @@ try {
   await go('Time entries');
   // Travel without replacing the entry or advancing the clock. Both the
   // list and its timeline must pick up the new clock format on focus.
+  await push('device', { ...device, clock: '12' });
   const session = await page.context().newCDPSession(page);
   const startUTC = Date.UTC(2026, 6, 15, 15);
   await page.clock.setFixedTime(startUTC + 3600000);
@@ -428,6 +430,7 @@ try {
     await session.detach();
     await page.clock.setFixedTime(now);
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await push('device', device);
     await update({ entries, since });
   }
   const date = page.getByLabel('Choose day');
@@ -582,6 +585,7 @@ try {
   assert.equal(action.start, instant.start);
   assert.equal(action.end, instant.start);
 
+  await push('device', { ...device, clock: '12' });
   // Editing the same stopped entry from Timeline and List uses one preview.
   const recent = { id: 22, projectId: 3, start: now - 15 * minute, end: now, note: 'Just stopped' };
   await update({ entries: [recent, entries[1]] });

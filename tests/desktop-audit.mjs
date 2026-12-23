@@ -87,6 +87,8 @@ try {
   const go = (name) => click(p, name);
   await audit('Welcome');
   await go('Create your first project');
+  // The first project starts by default. This audit starts it from the list.
+  await p.getByRole('checkbox', { name: 'Start timer now', checked: true }).uncheck();
   await p.getByLabel('Project name').fill('Studio');
   await p.getByText('Color and icon', { exact: true }).click();
   for (const swatch of await p.locator('input[name=color]').all()) await swatch.click();
@@ -134,7 +136,7 @@ try {
   await audit('Add time');
   await go('Set start time');
   await go('Change day');
-  await p.getByRole('button', { name: 'Add note' }).press('Enter');
+  await p.getByRole('button', { name: 'Add note', exact: true }).press('Enter');
   await p.locator('textarea[name=note]:focus').waitFor();
   await go('Close');
   const showMini = async () => {

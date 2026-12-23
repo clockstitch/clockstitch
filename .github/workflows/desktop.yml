@@ -173,6 +173,8 @@ jobs:
         run: node tests/billing-desktop.mjs
       - name: Check time-only reports and switching billing on and off
         run: node tests/tracking-only.mjs
+      - name: Check search, notes, clock formats and project deletion
+        run: node tests/finding-desktop.mjs
       # Pull requests usually skip the installed-app jobs, so run these suites against the build.
       - name: Exercise timers, backups, restore and MCP
         if: runner.os == 'macOS' && needs.quality.outputs.installers != 'true'
