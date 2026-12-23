@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { endAfter } from '../src/duration';
-import { clockOptions, parseTime, showTime } from '../src/time-format';
+import { clockOptions, parseTime, showTime, withClock } from '../src/time-format';
 
 test('time fields read the usual ways to write a time', () => {
   const cases: [string, string | undefined][] = [
@@ -71,4 +71,12 @@ test('an end time before the start is on the next day', () => {
   assert.equal(endAfter(at(31, 23), '01:00'), new Date(2026, 7, 1, 1).getTime());
   assert.ok(Number.isNaN(endAfter(at(15, 9), '09:00')));
   assert.ok(Number.isNaN(endAfter(at(15, 9), '')));
+});
+
+test('the shared clock helper only changes formats that show a time', () => {
+  const date = { month: 'short', day: 'numeric' } as const;
+  assert.equal(withClock(date, '24'), date);
+  assert.equal(withClock({ hour: 'numeric' }, 'system').hourCycle, undefined);
+  assert.equal(withClock({ hour: 'numeric' }, '12').hourCycle, 'h12');
+  assert.equal(withClock({ timeStyle: 'short' }, '24').hourCycle, 'h23');
 });

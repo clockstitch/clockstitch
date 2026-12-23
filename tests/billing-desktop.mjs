@@ -12,6 +12,7 @@ import {
   tempHome,
   openDesktop,
   click,
+  discardChanges,
   desktopWindows,
   getState,
   saveWindowCoverage,
@@ -739,7 +740,7 @@ try {
   await go('Use 20 min (maximum)');
   assert.equal(await editMinutes.inputValue(), '20');
   assert.ok(await saveCorrection.isEnabled());
-  await go('Cancel');
+  await discardChanges(p);
   await close();
   const before = (await getState(p)).entries;
   assert.equal(before.find((e) => e.projectId === 2 && e.start === recent).end, recent + 15 * minute);

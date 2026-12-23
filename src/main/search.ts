@@ -23,8 +23,8 @@ export function registerSearchIpc(ctx: Context) {
     if (!reply.search) throw Error('Could not search time entries.');
     return reply.search;
   });
-  ipcMain.handle('has-entries', (e, projectId) => {
+  ipcMain.handle('project-use', (e, projectId) => {
     trusted(ctx, e);
-    return ctx.service.hasEntries(projectId);
+    return ctx.service.projectUse(projectId);
   });
 }

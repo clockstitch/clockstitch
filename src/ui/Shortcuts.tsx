@@ -1,9 +1,11 @@
 import { Dialog } from './Dialogs';
+import { shortcutLabel } from '../shortcut';
 import type { UI } from './shared';
 
 const mac = navigator.platform.startsWith('Mac');
 const command = mac ? 'Command' : 'Ctrl';
-const groups: [string, [string, string[]][]][] = [
+type Group = [string, [string, string[]][]];
+const groups: Group[] = [
   [
     'Anywhere in Clockstitch',
     [
@@ -37,9 +39,13 @@ const groups: [string, [string, string[]][]][] = [
   ],
 ];
 export function ShortcutsDialog({ ui, close }: { ui: UI; close: () => void }) {
+  const { miniShortcut } = ui.device;
+  const system: Group[] = miniShortcut
+    ? [['In any app', [['Show or hide the mini timer', shortcutLabel(miniShortcut, mac).split(' + ')]]]]
+    : [];
   return (
     <Dialog title="Keyboard shortcuts" close={close}>
-      {groups.map(([title, rows]) => (
+      {[...groups, ...system].map(([title, rows]) => (
         <section key={title} className="shortcuts">
           <h3>{title}</h3>
           <dl>

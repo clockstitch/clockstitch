@@ -48,6 +48,7 @@ import {
 import { addDays, ordered, dayStart, summary, weekStart, type Project, type Entry } from '../model';
 import { cycle } from './clock';
 import { Dialog } from './Dialogs';
+import { TrackingSettings } from './TrackingSettings';
 import { BackupSettings, BackupDestination } from './Backups';
 import { BillingSettings, ZoneSetting } from './BillingSettings';
 import {
@@ -1033,7 +1034,7 @@ export function Reports({ ui: app }: { ui: UI }) {
     </>
   );
 }
-function Setting({ label, sub, children }: { label: ReactNode; sub: string; children: ReactNode }) {
+export function Setting({ label, sub, children }: { label: ReactNode; sub: string; children: ReactNode }) {
   return (
     <div className="setting">
       <div className="stack">
@@ -1327,6 +1328,7 @@ export function Settings({ ui }: { ui: UI }) {
             >
               <Switch ui={ui} k="shortcuts" label="Number shortcuts" />
             </Setting>
+            <TrackingSettings ui={ui} />
             <Setting label="Keyboard shortcuts" sub="See the keys you can use in Clockstitch.">
               <button className="outline" onClick={() => ui.open({ kind: 'shortcuts' })}>
                 View shortcuts

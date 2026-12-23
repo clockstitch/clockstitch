@@ -111,6 +111,11 @@ export async function clean(home, app) {
 export const getState = (page) => page.evaluate(() => window.clockstitch.get());
 export const click = (page, name) =>
   page.getByRole('button', { name, exact: true }).click({ timeout: actionTimeout });
+// Changed forms ask before they close.
+export async function discardChanges(page, close = () => click(page, 'Cancel')) {
+  await close();
+  await click(page.getByRole('dialog', { name: 'Discard your changes?' }), 'Discard changes');
+}
 
 // Read both worlds before navigation or shutdown. The production preload never
 // exposes a coverage bridge to the renderer.

@@ -1,6 +1,6 @@
 // Only loaded by the desktop edge tests. Keep system dialogs and files inside
 // this launch's disposable profile, including during recovery before app.ready.
-const { app, dialog, clipboard, shell, Tray } = require('electron');
+const { app, dialog, clipboard, globalShortcut, powerMonitor, shell, Tray } = require('electron');
 const { join } = require('node:path');
 const { writeFileSync } = require('node:fs');
 const home = process.env.CLOCKSTITCH_DATA_DIR;
@@ -30,6 +30,15 @@ dialog.showOpenDialog = async (_, options) => {
 dialog.showSaveDialog = async () => ({ canceled: true });
 clipboard.writeText = (text) => (globalThis.copied = text);
 shell.openPath = async () => 'Unavailable';
+// Never take keys from the person running the tests.
+globalThis.hotkeys = new Map();
+globalShortcut.register = (keys, press) => {
+  if (keys === globalThis.takenKeys || globalThis.hotkeys.has(keys)) return false;
+  globalThis.hotkeys.set(keys, press);
+  return true;
+};
+globalShortcut.unregister = (keys) => globalThis.hotkeys.delete(keys);
+powerMonitor.getSystemIdleTime = () => globalThis.idleSeconds ?? 0;
 if (process.env.CLOCKSTITCH_TEST_STALL) {
   const threads = require('node:worker_threads');
   const { Worker } = threads;

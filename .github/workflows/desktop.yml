@@ -166,6 +166,9 @@ jobs:
       - name: Exercise desktop recovery and failure paths
         if: runner.os == 'macOS'
         run: node tests/desktop-edges.mjs
+      - name: Correct, discard and undo timers
+        if: runner.os == 'macOS'
+        run: node tests/timer-corrections.mjs
       - name: Exercise delayed renderer replies
         if: runner.os == 'macOS'
         run: node tests/renderer-cases.mjs

@@ -89,6 +89,7 @@ export function DateTimeInput({
   change,
   input,
   initial,
+  autoFocus,
 }: {
   label: string;
   name: string;
@@ -96,6 +97,7 @@ export function DateTimeInput({
   change: (value: string) => void;
   input?: Ref<HTMLInputElement>;
   initial?: boolean;
+  autoFocus?: boolean;
 }) {
   const combined = useRef<HTMLInputElement>(null);
   const [date, setDate] = useState(defaultValue.slice(0, 10));
@@ -114,6 +116,7 @@ export function DateTimeInput({
         {label}
         <input
           data-initial={initial}
+          autoFocus={autoFocus}
           ref={input}
           required
           type="datetime-local"
@@ -130,6 +133,7 @@ export function DateTimeInput({
       <div className="date-time">
         <input
           data-initial={initial}
+          autoFocus={autoFocus}
           ref={input}
           required
           type="date"

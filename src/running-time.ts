@@ -22,15 +22,28 @@ export type Settled =
 // this much time passed. Never use it to shorten an entry.
 export class RunningTime {
   private anchors = new Map<number, Anchor>();
+  private stopped = new Map<number, Anchor>();
   constructor(private steady: () => number) {}
 
   // Call for open entries as soon as they are known, and again after changes.
   observe(entries: Iterable<Running>, now: number) {
     for (const { id, start, end } of entries) {
-      if (end !== null) this.anchors.delete(id);
-      else if (this.anchors.get(id)?.start !== start)
-        this.anchors.set(id, { start, wall: now, mark: this.steady() });
+      const anchor = this.anchors.get(id);
+      if (end !== null) {
+        if (anchor) this.stopped.set(id, anchor);
+        this.anchors.delete(id);
+      } else if (anchor?.start !== start) this.anchors.set(id, { start, wall: now, mark: this.steady() });
     }
+  }
+
+  // The user took back a stop, so the timer counts as if it never stopped.
+  // Keep what was known about a clock change before the stop.
+  resume(entries: Iterable<Running>, now: number) {
+    for (const { id, start, end } of entries) {
+      const anchor = this.stopped.get(id);
+      if (end === null && anchor?.start === start) this.anchors.set(id, anchor);
+    }
+    this.observe(entries, now);
   }
 
   settle({ id, start }: Running, now: number): Settled {

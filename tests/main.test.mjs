@@ -126,6 +126,22 @@ test('the delete confirmation shows a backup time on the chosen clock', async (t
   }
 });
 
+test('native dialogs follow a 24-hour Mac while the setting is System', async (t) => {
+  for (const [platform, macClock, time] of [
+    ['darwin', 'AppleICUForce24HourTime', /\b14:05/],
+    ['darwin', 'AppleICUForce12HourTime', /\b0?2:05/],
+    ['win32', 'AppleICUForce24HourTime', undefined],
+  ]) {
+    const { calls, invoke } = await desktop(t, { platform, macClock });
+    const created = new Date(2026, 6, 15, 14, 5).getTime();
+    calls.worker.reply = () => ({ status: { items: [{ file: 'manual', kind: 'manual', created }] } });
+    await invoke('backup', { kind: 'delete', file: 'manual' });
+    const local = new Date(created).toLocaleTimeString(undefined, { timeStyle: 'medium' });
+    if (time) assert.match(calls.prompt.detail, time);
+    else assert.ok(calls.prompt.detail.includes(local), 'Windows keeps the format of its region');
+  }
+});
+
 test('only the newest search for the current data reaches the window', async (t) => {
   const { act, calls, invoke, windows, menu } = await desktop(t);
   act({ kind: 'create', name: 'Studio', color: 0, icon: 0, start: false });
@@ -164,8 +180,8 @@ test('only the newest search for the current data reaches the window', async (t)
   replies.shift()({ error: 'Unavailable' });
   await assert.rejects(failed, /Could not search/);
   await assert.rejects(search('x'.repeat(201)));
-  assert.equal(invoke('has-entries', 1), true);
-  assert.throws(() => invoke('has-entries', '1'), /Invalid project/);
+  assert.deepEqual(invoke('project-use', 1), { entries: true, billed: 0, billedMs: 0 });
+  assert.throws(() => invoke('project-use', '1'), /Invalid project/);
   menu('Mini timer');
   const mini = windows[1].webContents;
   await assert.rejects(

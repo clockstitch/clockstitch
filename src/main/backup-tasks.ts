@@ -2,6 +2,7 @@ import { dialog, ipcMain, shell } from 'electron';
 import { BackupClient, folderResponds } from '../backup-client';
 import type { BackupReply, BackupTask } from '../model';
 import { restoreSelected } from '../restore';
+import { timeFormat } from './clock';
 import type { Context } from './context';
 import { trusted } from './windows';
 
@@ -88,15 +89,13 @@ async function handleBackup(ctx: Context, task: BackupTask): Promise<BackupReply
             import: 'Before import',
             upgrade: 'Before update',
           };
-          const { clock } = ctx.device;
-          const hourCycle = clock === 'system' ? undefined : clock === '12' ? 'h12' : 'h23';
           const { response } = await dialog.showMessageBox(ctx.main, {
             type: 'warning',
             message: 'Delete this backup?',
             detail:
               labels[item.kind] +
               ' · ' +
-              new Date(item.created).toLocaleString(undefined, { hourCycle }) +
+              timeFormat(ctx, { dateStyle: 'medium', timeStyle: 'medium' })(item.created) +
               '\n' +
               item.file +
               '\n\nThis permanently deletes the backup file. Your current projects and time entries stay in place.',

@@ -253,14 +253,35 @@ try {
   await dialog.waitFor();
   await dialog.getByRole('button', { name: /^Switch/ }).click();
   await closed();
-  await p.getByText('Timer started').waitFor();
+  const toast = p.locator('.toasts [role=status] .toast');
+  await toast.getByText('Switched to Research').waitFor();
   const live = (await getState(p)).entries.filter((e) => e.end === null);
   assert.deepEqual(
     live.map((e) => [e.projectId, e.note]),
     [[2, 'Interviews']],
   );
   assert.ok(await p.getByTitle('Research is already running').first().isDisabled());
-  await act({ kind: 'stop', id: 2 });
+  // It is an ordinary start, so it can be undone and follows the start setting.
+  await toast.getByRole('button', { name: 'Undo' }).click();
+  await p.waitForFunction(async () => {
+    const { entries } = await window.clockstitch.get();
+    return entries.filter((e) => e.end === null).every((e) => e.projectId === 1);
+  });
+  await p.evaluate(() => window.clockstitch.setDevice({ onStart: 'parallel' }));
+  await go('Start Research again');
+  await toast.getByText('Timer started').waitFor();
+  assert.deepEqual(
+    (await getState(p)).entries
+      .filter((e) => e.end === null)
+      .map((e) => [e.projectId, e.note])
+      .sort(),
+    [
+      [1, ''],
+      [2, 'Interviews'],
+    ],
+  );
+  await p.evaluate(() => window.clockstitch.setDevice({ onStart: 'ask' }));
+  await act({ kind: 'stopAll' });
   console.log('Start again OK');
 
   // End time and duration stay consistent on either clock, past midnight too.
@@ -295,6 +316,20 @@ try {
     await dialog.locator('[name=end]').fill('00:15');
     if (clock === '12') await audit('Add time');
     await go('Cancel');
+    await go('Discard changes');
+    await closed();
+  }
+  // An end time or a note alone is unsaved work too.
+  for (const [open, value, text] of [
+    ['Set end time', '[name=end]', '09:30'],
+    ['Add note', '[name=note]', 'Draft'],
+  ]) {
+    await menu('Add time');
+    await go(open);
+    await dialog.locator(value).fill(text);
+    await p.keyboard.press('Escape');
+    await p.getByRole('heading', { name: 'Discard your changes?' }).waitFor();
+    await go('Discard changes');
     await closed();
   }
   await menu('Add time');
@@ -327,6 +362,19 @@ try {
       pattern.source,
     );
   }
+  // The running timer editor uses the chosen clock in its fields as well.
+  for (const clock of ['12', '24']) {
+    await setClock(clock);
+    await p.getByTitle('Edit Studio time entry').click();
+    await go('Stopped at…');
+    const shown = await dialog.evaluate((el) =>
+      [...el.querySelectorAll('input:not([type=hidden],[type=date])')].map((input) => input.value),
+    );
+    assert.equal(shown.length, 2);
+    for (const value of shown) assert.match(value, clock === '12' ? /[AP]M$/ : /T?\d\d:\d\d/);
+    await go('Cancel');
+    await closed();
+  }
   await setClock('system');
   console.log('End time and clock formats OK');
 
@@ -352,7 +400,7 @@ try {
   await p.keyboard.press('Escape');
   await p.keyboard.press('Escape');
   await closed();
-  // Billed time stays in reports after its entry is deleted, so its project stays too.
+  // Billed work outlives its entries. Say how much of it goes with the project.
   const start5 = await day(5);
   await act({
     kind: 'create',
@@ -372,15 +420,23 @@ try {
   await act({ kind: 'delete', id: work.id });
   await p.getByTitle('Edit Billed client').last().click();
   await go('Delete');
-  await p.getByRole('heading', { name: 'This project has billed time' }).waitFor();
-  assert.equal(await p.getByRole('button', { name: 'Delete project' }).count(), 0);
-  await p.keyboard.press('Escape');
-  await p.keyboard.press('Escape');
+  await dialog.getByText('This also deletes 0h 10m of billed work from 1 billed period.').waitFor();
+  await audit('Delete billed project');
+  await go('Delete project');
   await closed();
+  const left = await getState(p);
+  assert.ok(!left.projects.some((x) => x.id === client));
+  assert.ok(!left.billing?.locks?.some((lock) => lock.projectId === client));
   console.log('Project filter and deletion OK');
 
+  await p.evaluate(() => window.clockstitch.miniShortcut('Control+Alt+M'));
   await menu('Keyboard shortcuts');
   await p.getByRole('heading', { name: 'Keyboard shortcuts' }).waitFor();
+  await p.getByRole('heading', { name: 'In any app' }).waitFor();
+  assert.match(
+    await dialog.locator('.shortcuts').last().innerText(),
+    /mini timer\s+(Control|Ctrl)\s+(Option|Alt)\s+M/,
+  );
   await audit('Keyboard shortcuts');
   await p.keyboard.press('Escape');
   await closed();

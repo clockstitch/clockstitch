@@ -287,18 +287,20 @@ test('billed charges ignore later rates, rounding, time zones, week starts and e
   assert.throws(() => p.store.commit({ kind: 'unmarkBilled', ids: [1] }), /no longer marked/);
 });
 
-test('a project with billed work cannot be deleted, even after its entries are gone', (t) => {
+test('deleting an empty project says how much billed work goes with it and removes all of it', (t) => {
   const p = profile(t);
   const entry = p.save('2026-05-04T09:00', '2026-05-04T10:00');
   p.mark('2026-05-01', '2026-05-31');
   p.store.commit({ kind: 'delete', id: entry.id });
-  const before = p.store.snapshot();
-  assert.equal(p.store.hasEntries(1), false);
-  assert.throws(() => p.store.commit({ kind: 'deleteProject', id: 1 }), /has billed time/);
-  assert.deepEqual(p.store.snapshot(), before);
-  p.store.commit({ kind: 'unmarkBilled', ids: [before.billing!.locks![0].id] });
+  assert.deepEqual(p.store.projectUse(1), { entries: false, billed: 1, billedMs: hour });
+  assert.equal(p.store.projectUse(2).billed, 0);
   p.store.commit({ kind: 'deleteProject', id: 1 });
   assert.equal(p.store.snapshot().projects.length, 0);
+  p.store.close();
+  const db = new DatabaseSync(p.path, { readOnly: true });
+  for (const table of ['billing_locks', 'billing_charges', 'billing_policies', 'billing_reviews'])
+    assert.equal(db.prepare('SELECT count(*) AS n FROM ' + table).get()!.n, 0, table);
+  db.close();
 });
 
 test('marking covers finished work up to now, fills gaps and never locks a timer or an empty period', (t) => {

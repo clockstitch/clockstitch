@@ -16,7 +16,8 @@ test('committed timer updates match SQLite on parallel starts, switches and week
   const db = new Tracker(':memory:', () => now);
   const updates: StateUpdate[] = [];
   const service = new Service(db, (state, patch) => {
-    updates.push(patch ? { ...patch, pending: state.pending, revision: state.revision } : state);
+    const { pending, revision, undo } = state;
+    updates.push(patch ? { ...patch, pending, revision, undo } : state);
   });
   t.after(() => service.close());
   let view = service.snapshot();
@@ -25,7 +26,13 @@ test('committed timer updates match SQLite on parallel starts, switches and week
     const message = updates.at(-1)!;
     assert.equal('changed' in message ? message.changed.length : undefined, rows);
     const next = receiveUpdate(view, message);
-    assert.deepEqual(next, { ...db.current(), revision: view.revision + 1, pending: null });
+    const { undo } = service.snapshot();
+    assert.deepEqual(next, {
+      ...db.current(),
+      revision: view.revision + 1,
+      pending: null,
+      ...(undo && { undo }),
+    });
     view = next!;
   };
   for (const name of ['First', 'Second', 'Third']) apply({ ...project, name }, 0);

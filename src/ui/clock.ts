@@ -1,4 +1,4 @@
-import { clockOptions, type ClockCycle } from '../time-format';
+import { clockOptions, withClock, type ClockCycle } from '../time-format';
 import type { DeviceSettings } from '../model';
 
 // Native time fields follow the computer's 12-hour or 24-hour setting, which
@@ -52,11 +52,7 @@ export function dateFormatter(options: Intl.DateTimeFormatOptions) {
   return (time: number) => {
     if (base !== clockFormat) {
       base = clockFormat;
-      const { hourCycle } = clockOptions(cycle);
-      format = new Intl.DateTimeFormat(undefined, {
-        ...options,
-        ...((options.hour || options.timeStyle) && { hourCycle }),
-      });
+      format = new Intl.DateTimeFormat(undefined, withClock(options, cycle));
     }
     return format.format(time);
   };

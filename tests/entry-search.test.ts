@@ -191,9 +191,9 @@ test('only a project without entries can be deleted, with its billing and review
   });
   const mistake = service.snapshot().projects.at(-1)!.id;
   act({ kind: 'reviewBilling', projectId: mistake, key: '1|2|3', decision: 'bill' } as never);
-  assert.equal(service.hasEntries(used), true);
-  assert.equal(service.hasEntries(mistake), false);
-  assert.throws(() => service.hasEntries(0), /Invalid project/);
+  assert.equal(service.projectUse(used).entries, true);
+  assert.equal(service.projectUse(mistake).entries, false);
+  assert.throws(() => service.projectUse(0), /Invalid project/);
   const before = tracker.snapshot();
   assert.equal(before.billing!.policies.length, 1);
   assert.throws(() => act({ kind: 'deleteProject', id: used }), /has time entries/);
@@ -204,7 +204,8 @@ test('only a project without entries can be deleted, with its billing and review
     service.snapshot().projects.map((p) => p.name),
     ['Used'],
   );
-  assert.equal(service.snapshot().billing, undefined);
+  const { policies, reviews } = service.snapshot().billing!;
+  assert.deepEqual([policies, reviews], [[], []]);
   // The id is never reused for a new project.
   act({ kind: 'create', name: 'Mistake', color: 0, icon: 0, start: false });
   assert.ok(service.snapshot().projects.at(-1)!.id > mistake);
@@ -222,4 +223,17 @@ test('activity keeps the name of a deleted assistant project without offering un
   const [row] = service.snapshot().activity!;
   assert.deepEqual([row.project, row.op, row.canUndo, row.undone], ['Suggested', 'create', false, false]);
   assert.throws(() => act({ kind: 'undoAutomatic', id: row.id }), /can no longer be undone/);
+});
+
+test('deleting a project drops the offer to restore its last entry', (t) => {
+  const { tracker, project, add } = fixture(t);
+  const id = project('Studio');
+  const entry = add(id, 1, 'Only entry');
+  const service = new Service(tracker, () => {});
+  const act = (action: Action) => service.dispatch(service.snapshot().revision, action);
+  const offer = act({ kind: 'delete', id: entry })!;
+  assert.equal(service.snapshot().undo?.id, offer.id);
+  act({ kind: 'deleteProject', id });
+  assert.equal(service.snapshot().undo, undefined);
+  assert.throws(() => act({ kind: 'undo', id: offer.id }), /can no longer be undone/);
 });

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import type { Project } from '../model';
+import type { Project, ProjectUse } from '../model';
 import { Dialog } from './Dialogs';
-import { api, type UI } from './shared';
+import { api, span, type UI } from './shared';
 
 // The window only holds recent entries, so ask the database about older ones.
 export function DeleteProject({
@@ -17,47 +17,53 @@ export function DeleteProject({
   archive: () => void;
   error: string;
 }) {
-  const { revision, billing } = ui.state;
-  const billed = !!billing?.locks?.some((lock) => lock.projectId === project.id);
-  const [tracked, setTracked] = useState<boolean>();
-  // Billed time stays in reports even after its entries are deleted.
-  const used = tracked || (tracked === false ? billed : undefined);
-  const [failed, setFailed] = useState(false);
+  const { revision } = ui.state;
+  // Only trust an answer about the data on screen.
+  const [result, setResult] = useState<{ revision: number; use?: ProjectUse }>();
+  const current = result?.revision === revision ? result : undefined;
+  const use = current?.use;
+  const used = !!use?.entries;
   useEffect(() => {
-    let current = true;
-    api.hasEntries(project.id).then(
-      (tracked) => current && setTracked(tracked),
-      () => current && setFailed(true),
-    );
+    let active = true;
+    const show = (use?: ProjectUse) => {
+      if (active) setResult({ revision, use });
+    };
+    api.projectUse(project.id).then(show, () => show());
     return () => {
-      current = false;
+      active = false;
     };
   }, [project.id, revision]);
   return (
-    <Dialog
-      title={
-        used
-          ? 'This project has ' + (tracked ? 'time entries' : 'billed time')
-          : 'Delete ' + project.name + '?'
-      }
-      close={close}
-    >
-      <p className="dialogcopy" aria-live="polite">
-        {used ? (
-          <>
-            Only projects without {tracked ? 'time entries' : 'billed time'} can be deleted.{' '}
+    <Dialog title={used ? 'This project has time entries' : 'Delete ' + project.name + '?'} close={close}>
+      <div className="dialogcopy undo-plan" aria-live="polite">
+        {!current ? (
+          <p>Checking for time entries…</p>
+        ) : !use ? (
+          <p>Could not check this project. Close this and try again.</p>
+        ) : used ? (
+          <p>
+            Only projects without time entries can be deleted.{' '}
             {project.archived
               ? 'It stays in Archived, and its time stays in reports and exports.'
               : 'Archive it to hide it from Timers and keep its time in reports and exports.'}
-          </>
-        ) : failed ? (
-          'Could not check this project. Close this and try again.'
-        ) : used === undefined ? (
-          'Checking for time entries…'
+          </p>
         ) : (
-          'It has no time entries. Its billing and budget settings are deleted too. This cannot be undone.'
+          <>
+            {use.billed > 0 && (
+              <p>
+                <b>
+                  This also deletes {span(use.billedMs)} of billed work from{' '}
+                  {use.billed === 1 ? '1 billed period' : use.billed + ' billed periods'}.
+                </b>{' '}
+                It will no longer appear in reports or exports.
+              </p>
+            )}
+            <p>
+              It has no time entries. Its billing and budget settings are deleted too. This cannot be undone.
+            </p>
+          </>
         )}
-      </p>
+      </div>
       <div role="alert" className="error">
         {error}
       </div>
@@ -75,7 +81,7 @@ export function DeleteProject({
           <button
             type="button"
             className="primary destructive"
-            disabled={used === undefined}
+            disabled={!use}
             onClick={() => void ui.act({ kind: 'deleteProject', id: project.id })}
           >
             Delete project

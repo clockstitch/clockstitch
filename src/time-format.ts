@@ -46,6 +46,12 @@ export function clockOptions(cycle: ClockCycle, seconds = false): Intl.DateTimeF
   };
 }
 
+// Apply the clock chosen in Settings to any format that shows a time.
+export function withClock(options: Intl.DateTimeFormatOptions, clock: 'system' | ClockCycle) {
+  if (clock === 'system' || !(options.hour || options.timeStyle)) return options;
+  return { ...options, hourCycle: clockOptions(clock).hourCycle };
+}
+
 // Time fields exchange values such as 14:15 or 14:15:30, like native inputs.
 const readValue = (value: string) => {
   const parts = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value);

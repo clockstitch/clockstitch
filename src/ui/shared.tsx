@@ -115,7 +115,16 @@ export type ProjectSection = 'details' | 'billing' | 'budget';
 export type Editor =
   | { kind: 'project'; project?: Project; section?: ProjectSection }
   | { kind: 'add'; projectId?: number; date: number }
-  | { kind: 'session'; entry: Entry; externallyStopped?: boolean; date: number }
+  | {
+      kind: 'session';
+      entry: Entry;
+      externallyStopped?: boolean;
+      // The same row after a change made elsewhere, or null after it was deleted.
+      latest?: Entry | null;
+      // Raised to start over with new values.
+      version?: number;
+      date: number;
+    }
   | { kind: 'stopAll' }
   | { kind: 'delete'; id: number }
   | { kind: 'archive'; project: Project }

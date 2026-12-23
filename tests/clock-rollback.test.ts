@@ -50,7 +50,7 @@ function fixture(t: TestContext) {
   return { store, service, updates, act, work, setClock, entries, check, now: () => wall };
 }
 
-const stops: Record<string, (f: ReturnType<typeof fixture>) => void | Promise<unknown>> = {
+const stops: Record<string, (f: ReturnType<typeof fixture>) => unknown> = {
   stop: ({ act }) => act({ kind: 'stop', id: 1 }),
   'stop all': ({ act }) => act({ kind: 'stopAll' }),
   switch: ({ act }) => act({ kind: 'start', id: 2, mode: 'switch' }),
@@ -228,4 +228,63 @@ test('an assistant that switches timers is told about the clock', async (t) => {
   assert.match(result.warning, /clock moved back while “One”/);
   assert.equal(Date.parse(result.stopped[0].end) - Date.parse(result.stopped[0].start), 2 * hour);
   f.check();
+});
+
+test('undoing a stop restores the start that a clock change had moved', (t) => {
+  const f = fixture(t);
+  f.act({ kind: 'start', id: 1 });
+  f.work(hour);
+  f.setClock(-2 * hour);
+  const offer = f.act({ kind: 'stop', id: 1 })!;
+  assert.deepEqual(f.entries(), [{ projectId: 1, start: f.now() - hour, end: f.now() }]);
+  f.act({ kind: 'undo', id: offer.id });
+  assert.deepEqual(f.entries(), [{ projectId: 1, start: noon, end: null }]);
+  // The time counted before the first stop is still known.
+  f.work(hour);
+  f.act({ kind: 'stop', id: 1 });
+  assert.deepEqual(f.entries(), [{ projectId: 1, start: f.now() - 2 * hour, end: f.now() }]);
+  assert.match(f.updates.at(-1)!.notice!, /kept the 2h 00m/);
+  f.check();
+});
+
+test('removing time away is not mistaken for a clock that moved back', (t) => {
+  for (const away of [0, hour]) {
+    const f = fixture(t);
+    f.act({ kind: 'start', id: 1 });
+    // The user can leave at once or after working for a while.
+    f.work(away);
+    const from = f.now();
+    f.work(hour);
+    const until = f.now();
+    f.work(5 * minute);
+    const timers = [{ id: 1, projectId: 1, start: noon }];
+    f.act({ kind: 'away', choice: 'remove', from, until, timers });
+    assert.equal(f.updates.at(-1)!.notice, undefined);
+    f.work(hour);
+    f.act({ kind: 'stop', id: 1 });
+    assert.equal(f.updates.at(-1)!.notice, undefined);
+    assert.deepEqual(f.entries().at(away ? 0 : -1), {
+      projectId: 1,
+      start: until,
+      end: until + hour + 5 * minute,
+    });
+    f.check();
+  }
+});
+
+test('changing time away after the clock moved back keeps the start and says so', (t) => {
+  for (const choice of ['remove', 'stop'] as const) {
+    const f = fixture(t);
+    f.act({ kind: 'start', id: 1 });
+    f.work(3 * hour);
+    f.setClock(-hour);
+    const from = f.now();
+    f.work(hour);
+    const timers = [{ id: 1, projectId: 1, start: noon }];
+    f.act({ kind: 'away', choice, from, until: f.now(), timers });
+    assert.equal(f.store.entry(1)!.start, noon);
+    assert.equal(f.store.entry(1)!.end, from);
+    assert.match(f.updates.at(-1)!.notice!, /moved back about 1h 00m while “One”.*Check its time entry/);
+    f.check();
+  }
 });

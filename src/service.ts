@@ -7,6 +7,7 @@ import { calendarFor } from './billing-calendar';
 import { approvalMs } from './approval';
 import { automaticTotal, type Change } from './connections';
 import { Tracker } from './store';
+import { describeUndo, type RowChange, type UndoOffer, type UserChange } from './history-undo';
 import {
   type State,
   type Source,
@@ -63,6 +64,10 @@ export class Service {
   private routineHits = new Map<number, number[]>();
   private denied = new Map<number, { count: number; until: number }>();
   private data: Data;
+  // Only the user's own last change to time entries. Assistant changes have
+  // their own undo, and this one never outlives the process.
+  private lastChange?: UserChange & { offer: UndoOffer };
+  private changes = 0;
   constructor(
     private store: Tracker,
     private onChange: (s: State, patch?: DataPatch) => void,
@@ -91,6 +96,7 @@ export class Service {
       ...(this.activity.length ? { activity: this.activity } : {}),
       revision: this.revision,
       pending: this.pending?.request ?? null,
+      ...(this.lastChange ? { undo: this.lastChange.offer } : {}),
     };
   }
   history(day: number, revision: number) {
@@ -126,11 +132,19 @@ export class Service {
       throw Error('Invalid time entry.');
     return this.store.editBounds(projectId, entryId, start, end);
   }
-  hasEntries(projectId: number) {
+  projectUse(projectId: number) {
     if (!Number.isSafeInteger(projectId) || projectId < 1) throw Error('Invalid project.');
-    return this.store.hasEntries(projectId);
+    return this.store.projectUse(projectId);
+  }
+  entry(id: number) {
+    if (!Number.isSafeInteger(id) || id < 1) throw Error('Invalid time entry.');
+    return this.store.entry(id);
   }
   private restoring = false;
+  // Questions about time wait until the data they name is back in place.
+  get replacing() {
+    return this.restoring;
+  }
   private lock() {
     if (this.restoring || this.pending)
       throw Error('Finish the pending request. Review the backup again before restoring.');
@@ -147,10 +161,10 @@ export class Service {
         await job(this.revision);
       } catch (error) {
         if (this.store.version() === before) throw error;
-        this.reload();
+        this.replaced();
         return false;
       }
-      this.reload();
+      this.replaced();
       return true;
     } finally {
       this.restoring = false;
@@ -170,7 +184,7 @@ export class Service {
     // those cannot be opened, and report the recovery error with their location.
     try {
       this.store = open();
-      this.reload();
+      this.replaced();
       this.restoring = false;
     } catch (error) {
       throw failure ?? error;
@@ -181,13 +195,18 @@ export class Service {
   refresh() {
     if (!this.restoring) this.reload();
   }
+  // Restored rows can reuse the same IDs for other work.
+  private replaced() {
+    this.lastChange = undefined;
+    this.reload();
+  }
   private reload() {
     this.data = this.store.current();
     this.publish();
   }
   private notice?: string;
-  private apply(action: Action, change?: Change) {
-    const changes = this.store.commit(action, change);
+  private apply(action: Action, change?: Change, rows?: RowChange[]) {
+    const changes = this.store.commit(action, change, rows);
     this.notice = this.store.clockNotice;
     const patch = this.data.since === this.store.currentSince() ? changes : undefined;
     this.data = patch ? applyPatch(this.data, patch) : this.store.current();
@@ -200,6 +219,7 @@ export class Service {
       patch = undefined;
     }
     this.refreshConnections();
+    if (this.lastChange && !this.store.canRevert(this.lastChange)) this.lastChange = undefined;
     if (!this.clients.length) {
       this.connected.clear();
       this.routineHits.clear();
@@ -357,11 +377,13 @@ export class Service {
       return false;
     }
   }
-  dispatch(revision: number, input: Action) {
+  // Returns the undo offer for this change, if it has one.
+  dispatch(revision: number, input: Action): UndoOffer | undefined {
     if (this.restoring) throw Error('Restore in progress. Try again shortly.');
     if (revision !== this.revision)
       throw Error('Timers or projects changed. Check the current list and try again.');
     const a = schema.parse(input);
+    const before = this.lastChange;
     let patch: DataPatch | undefined;
     let clientId: number | undefined;
     if (a.kind === 'answer') {
@@ -399,11 +421,32 @@ export class Service {
       p.cleanup();
       p.resolve(done.result);
     } else {
-      patch = this.apply(a).patch;
+      if (a.kind === 'undo') this.undo(a.id);
+      else patch = this.applyUser(a);
       this.clients = this.store.connections.list();
       if (this.pending && !this.stillValid(this.pending)) this.cancel(stale);
     }
     this.publish(patch, clientId);
+    return this.lastChange === before ? undefined : this.lastChange?.offer;
+  }
+  private applyUser(action: Exclude<Action, { kind: 'answer' | 'undo' }>) {
+    const rows: RowChange[] = [];
+    const at = this.clock();
+    const { patch } = this.apply(action, undefined, rows);
+    // Starting a new project's timer replaces the last change. Undo would have
+    // to remove the project too, so it has no offer of its own.
+    if (rows.length) {
+      const offer = describeUndo(++this.changes, action, rows);
+      this.lastChange = offer && { at, rows, offer };
+    }
+    return patch;
+  }
+  private undo(id: number) {
+    const change = this.lastChange;
+    if (change?.offer.id !== id) throw Error('This change can no longer be undone.');
+    this.store.revert(change);
+    this.lastChange = undefined;
+    this.data = this.store.current();
   }
   private recordDenial(clientId: number) {
     const count = (this.denied.get(clientId)?.count ?? 0) + 1;
