@@ -22,7 +22,8 @@ try {
   p.on('pageerror', (error) => errors.push(error.message));
   const go = (name) => click(p, name);
   const dialog = p.getByRole('dialog');
-  const closed = () => dialog.waitFor({ state: 'detached' });
+  // One dialog can still be open above another.
+  const closed = () => p.waitForFunction(() => !document.querySelector('dialog[open]'));
   const field = (name) => p.getByLabel(name, { exact: true });
   const menu = (label) =>
     app.evaluate(({ Menu }, label) => {
@@ -274,6 +275,8 @@ try {
     await go('Clear filters');
     assert.equal(await from.inputValue(), '');
     await go('Close search');
+    // The focus returns to this button a frame later. Keys typed before that are lost.
+    await p.waitForFunction(() => document.activeElement?.matches('.open-search'));
     // Move the list and the reports with typed dates.
     const day = field('Choose day');
     for (const date of ['2025-03-05', past]) {
