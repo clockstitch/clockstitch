@@ -1,5 +1,7 @@
 import { profileId, pruneProfiles, saveProfile } from './helper-profiles';
 import { assistantSetup, skillRequest } from './assistant-setup';
+import { installAssistant } from './assistant-install';
+import { ApprovalAlert } from './approval-alert';
 import skill from '../skills/clockstitch/SKILL.md';
 import { awayHandler } from './away';
 import { profileDir, databasePath } from './profile';
@@ -453,8 +455,41 @@ function broadcast(state: State, patch?: DataPatch) {
   bridge.sync(ids.length > 0);
   if (!quitting) void budgets.tick();
   updateTray(state.entries.filter((e) => e.end === null).length);
-  if (state.pending) showMain();
+  approvals.update(state);
 }
+// Requests must never take the focus. The user opens them from the notification.
+const approvals = new ApprovalAlert({
+  focused: () => !!main && !main.isDestroyed() && main.isFocused(),
+  open: () => {
+    if (!quitting) showMain();
+  },
+  reveal() {
+    if (quitting || main.isDestroyed()) return;
+    if (main.isMinimized()) main.restore();
+    main.showInactive();
+  },
+  attention(on) {
+    if (main.isDestroyed()) return;
+    if (!mac) return main.flashFrame(on);
+    if (on) app.dock?.bounce('informational');
+    app.dock?.setBadge(on ? '1' : '');
+  },
+  notify(title, body) {
+    try {
+      if (!Notification.isSupported()) return;
+      const notice = new Notification({ title, body });
+      notice.show();
+      return {
+        onClick: (listener) => notice.on('click', listener),
+        onFailed: (listener) => notice.on('failed', listener),
+        close: () => notice.close(),
+      };
+    } catch {
+      return;
+    }
+  },
+  permission: checkAlertPermission,
+});
 async function checkBackups() {
   const { status, error } = await backups
     .run({ kind: 'automatic' })
@@ -660,7 +695,7 @@ async function requestedTransfer(op: 'import' | 'export', signal: AbortSignal, c
 function openTracker() {
   const store = new Tracker(databasePath(dir));
   try {
-    service = new Service(store, broadcast, 45000, requestedTransfer);
+    service = new Service(store, broadcast, undefined, requestedTransfer);
   } catch (e) {
     store.close();
     throw e;
@@ -1174,6 +1209,30 @@ function boot() {
       clipboard.writeText(instructions[key]);
     } else throw Error('Unknown setup option.');
   });
+  ipcMain.handle('activity', (e, limit) => {
+    trusted(e);
+    if (e.sender !== main.webContents) throw Error('Use the main window to review activity.');
+    return service.activityPage(limit);
+  });
+  ipcMain.handle('preview-undo', (e, scope, revision) => {
+    trusted(e);
+    if (e.sender !== main.webContents) throw Error('Use the main window to review activity.');
+    return service.previewUndo(scope, revision);
+  });
+  ipcMain.handle('install-assistant', (e, client: number) => {
+    trusted(e);
+    if (e.sender !== main.webContents) throw Error('Use the main window to set up an assistant.');
+    const code = service.connectionCode(client);
+    saveProfile(dir, code);
+    const base = app.isPackaged ? process.resourcesPath : __dirname;
+    return installAssistant(
+      shell,
+      dir,
+      app.getVersion(),
+      service.snapshot().clients!.find((c) => c.id === client)!,
+      assistantSetup(mac, base, process.execPath, dir, code),
+    );
+  });
   ipcMain.handle('act', (e, rev, action) => {
     trusted(e);
     if (quitting) return { error: 'Clockstitch is closing.' };
@@ -1200,6 +1259,7 @@ function boot() {
     app.quit();
   });
   main = windowFor(false);
+  main.on('focus', () => approvals.seen());
   nativeTheme.on('updated', () => {
     const color = themeColor();
     for (const w of [main, mini]) if (w && !w.isDestroyed()) w.setBackgroundColor(color);
@@ -1362,6 +1422,7 @@ async function prepareToQuit() {
   }
 }
 function closeResources() {
+  approvals.close();
   clearTimeout(budgetTimer);
   budgets?.close();
   bridge?.stop();

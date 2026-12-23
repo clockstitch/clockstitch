@@ -14,6 +14,9 @@ function file(id: string) {
   return 'helper-' + id + '.key';
 }
 
+// A Claude Desktop extension that refers to the profile, never the credential.
+export const bundleFile = (id: string) => 'helper-' + id + '.mcpb';
+
 export function saveProfile(dir: string, code: string) {
   const temp = join(dir, 'helper-' + randomUUID() + '.tmp');
   writeFileSync(temp, code, { mode: 0o600, flag: 'wx' });
@@ -36,9 +39,9 @@ export function readProfile(dir: string, id: string) {
   throw Error('Missing or revoked profile. Copy fresh instructions in Clockstitch.');
 }
 export function pruneProfiles(dir: string, active: string[]) {
-  const keep = new Set(active.map((code) => file(profileId(code))));
+  const keep = new Set(active.flatMap((code) => [file(profileId(code)), bundleFile(profileId(code))]));
   for (const name of readdirSync(dir)) {
-    if (/^helper-(?:[0-9a-f]{32}\.key|[0-9a-f-]{36}\.tmp)$/.test(name) && !keep.has(name))
+    if (/^helper-(?:[0-9a-f]{32}\.(?:key|mcpb|tmp)|[0-9a-f-]{36}\.tmp)$/.test(name) && !keep.has(name))
       unlinkSync(join(dir, name));
   }
 }

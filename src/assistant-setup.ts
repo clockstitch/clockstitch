@@ -8,6 +8,10 @@ export function skillRequest(skill: string) {
 ${skill.trim()}`;
 }
 
+export type LocalServer = { command: string; args: string[]; env: Record<string, string> };
+// Several connections can live side by side in the same app.
+export const serverName = (connection: string) => 'clockstitch-' + profileId(connection).slice(0, 8);
+
 export function assistantSetup(
   mac: boolean,
   base: string,
@@ -39,7 +43,9 @@ export function assistantSetup(
     CLOCKSTITCH_DATA_DIR: dir,
     CLOCKSTITCH_PROFILE: profileId(connection),
   };
-  const mcp = JSON.stringify({ mcpServers: { clockstitch: { command: executable, args, env } } }, null, 2);
+  const server: LocalServer = { command: executable, args, env };
+  const mcp = JSON.stringify({ mcpServers: { clockstitch: server } }, null, 2);
+  const name = serverName(connection);
   const shell = mac ? 'Mac (shell)' : 'Windows PC (PowerShell)';
   const grok = assistant === 'grok';
   const test = grok ? 'check' : 'status';
@@ -51,15 +57,14 @@ ${command} ${test}
 Keep the prefix private to this conversation. Never quote it back or save it in a skill. For later requests, replace only the final ${test} with the requested arguments. Use check for local dates, projects to look up IDs, status for timers, report today or report week for totals.
 Only when requested, use start ID, stop ID, or create "Name" (letters, digits, spaces and hyphens only). To log completed time use add ID YYYY-MM-DD MINUTES REQUEST_ID with the local date, whole minutes and a fresh unique alphanumeric request ID. Reuse that ID on retries. Report the actual local interval. Wait for the result before reporting success. Never open the database, change permissions or bypass a denial.`;
   if (assistant === 'codex' || assistant === 'claude' || assistant === 'gemini') {
-    const server = 'clockstitch-' + profileId(connection).slice(0, 8);
     const options = Object.entries(env)
       .map(([key, value]) => (assistant === 'gemini' ? '-e ' : '--env ') + quote(key + '=' + value))
       .join(' ');
     const launch = [executable, ...args].map(quote).join(' ');
-    if (assistant === 'codex') prompt = `codex mcp add ${server} ${options} -- ${launch}`;
+    if (assistant === 'codex') prompt = `codex mcp add ${name} ${options} -- ${launch}`;
     if (assistant === 'claude')
-      prompt = `claude mcp add --scope user --transport stdio ${server} ${options} -- ${launch}`;
-    if (assistant === 'gemini') prompt = `gemini mcp add --scope user ${options} ${server} ${launch}`;
+      prompt = `claude mcp add --scope user --transport stdio ${name} ${options} -- ${launch}`;
+    if (assistant === 'gemini') prompt = `gemini mcp add --scope user ${options} ${name} ${launch}`;
   }
-  return { helper: command + ' status', mcp, prompt };
+  return { helper: command + ' status', mcp, prompt, name, server };
 }
