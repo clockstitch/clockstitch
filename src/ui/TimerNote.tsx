@@ -1,30 +1,33 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { Action, Entry, Project } from '../model';
+import { draftChanged, dropDraft, openDraft, settleDraft, typeDraft, useDraft } from './note-drafts';
 
 export type NoteDraft = ReturnType<typeof useNoteDraft>;
 
-// Keep an unsaved note through clock ticks and changes from elsewhere. If the
-// timer stops first, the draft stays with that entry until it is saved or
-// canceled. It only goes away with the entry itself.
+// Keep an unsaved note through clock ticks, other pages and changes from
+// elsewhere. If the timer stops elsewhere first, the draft stays with that
+// entry until it is saved or canceled. It only goes away with the entry itself.
 export function useNoteDraft(
   running: Entry | undefined,
   stopped: Entry | undefined,
   act: (action: Action) => Promise<boolean>,
 ) {
-  const [draft, setDraft] = useState<{ id: number; text?: string }>();
   const [saving, setSaving] = useState(false);
-  const target = draft && [running, stopped].find((e) => e?.id === draft.id);
+  const live = useDraft(running?.id);
+  const past = useDraft(stopped?.id);
+  const draft = live ?? past;
+  const target = live ? running : past && stopped;
   const text = draft?.text ?? target?.note ?? '';
-  const changed = !!target && text.trim() !== target.note;
-  async function save(stop = false) {
+  const changed = !!target && draftChanged(target, draft);
+  async function save() {
     if (!target || saving) return;
-    if (!changed && !stop) return setDraft(undefined);
-    setSaving(true);
     const { id, projectId, start, end } = target;
-    const saved = await act({ kind: 'save', id, projectId, start, end: stop ? 'now' : end, note: text });
+    if (!changed) return dropDraft(id);
+    setSaving(true);
+    const saved = await act({ kind: 'save', id, projectId, start, end, note: text });
     setSaving(false);
     // Text typed while the save was in flight is not saved yet.
-    if (saved) setDraft((current) => (current === draft ? undefined : current));
+    if (saved) settleDraft(id, text);
   }
   return {
     target,
@@ -32,9 +35,9 @@ export function useNoteDraft(
     changed,
     finished: !!target && target.end !== null,
     save,
-    edit: (e: Entry) => setDraft({ id: e.id }),
-    type: (text: string) => setDraft((current) => current && { ...current, text }),
-    cancel: () => setDraft(undefined),
+    edit: (e: Entry) => openDraft(e.id),
+    type: (text: string) => target && typeDraft(target.id, text),
+    cancel: () => target && dropDraft(target.id),
   };
 }
 
@@ -43,7 +46,11 @@ export function TimerNote({ p, current, draft }: { p: Project; current?: Entry; 
   const field = useRef<HTMLTextAreaElement>(null);
   const editing = !!draft.target;
   const returnFocus = useRef(false);
+  const shown = useRef(editing);
   useLayoutEffect(() => {
+    // A draft that was already open when the page appeared leaves the focus alone.
+    if (editing === shown.current) return;
+    shown.current = editing;
     if (editing) {
       const el = field.current!;
       el.focus({ preventScroll: true });
@@ -82,7 +89,7 @@ export function TimerNote({ p, current, draft }: { p: Project; current?: Entry; 
             Save
           </button>
         )}
-        {draft.finished && <small role="status">Timer stopped. Note not saved.</small>}
+        {draft.finished && draft.changed && <small role="status">Timer stopped. Note not saved.</small>}
       </div>
     );
   if (!current) return null;

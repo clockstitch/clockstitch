@@ -419,6 +419,7 @@ export class Tracker {
         throw Error('This project name is already in use. Check archived projects too.');
     };
     const end = (id?: number) => {
+      const notes = new Map('notes' in a ? a.notes?.map((row) => [row.id, row.note]) : []);
       const where = 'WHERE end IS NULL' + (id === undefined ? '' : ' AND projectId=:id');
       const open = readEntries(
         this.stmt(`SELECT ${sessionFields} FROM sessions ${where}`),
@@ -426,8 +427,10 @@ export class Tracker {
       );
       for (const before of open) {
         const [after] = readEntries(
-          this.stmt(`UPDATE sessions SET start=:start,end=:t WHERE id=:id RETURNING ${sessionFields}`),
-          { start: this.stopStart(before, t), t, id: before.id },
+          this.stmt(
+            `UPDATE sessions SET start=:start,end=:t,note=:note WHERE id=:id RETURNING ${sessionFields}`,
+          ),
+          { start: this.stopStart(before, t), t, note: notes.get(before.id) ?? before.note, id: before.id },
         );
         changed.push(after);
         // Keep the recorded start, which may differ if the clock was set back.

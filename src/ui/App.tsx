@@ -21,6 +21,7 @@ import {
   type StartAction,
 } from '../model';
 import { Toasts, changeMessage, undoneMessage, useToasts } from './Toasts';
+import { closeUnusedDrafts, pruneDrafts, settleDrafts, withDrafts } from './note-drafts';
 import {
   type Page,
   type UI,
@@ -364,6 +365,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         // A window that missed an event needs a fresh snapshot before applying more changes.
         void api.get().then(update);
       } else if (next !== current) {
+        pruneDrafts(current, next, !('changed' in message));
         current = next;
         // A full snapshot can replace the whole database, including the
         // meaning of existing project and entry IDs.
@@ -456,7 +458,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       if (view === 'search') {
         setPage('history');
         setSearch((previous) => ({ text: '', ...previous, focus: (previous?.focus ?? 0) + 1 }));
-        notify('');
+        clearMessage();
         return;
       }
       setSearch(undefined);
@@ -484,6 +486,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       window.removeEventListener('blur', hide);
     };
   }, [state.projects, updating, page, past]);
+  useEffect(() => closeUnusedDrafts, [page]);
   useEffect(() => {
     // Search places the focus in its own field.
     if (!compact && !search && !document.querySelector('dialog[open]'))
@@ -509,7 +512,9 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     setEditor(null);
     setError('');
   }
-  async function send(a: Action, revision = state.revision) {
+  async function send(action: Action, revision = state.revision) {
+    // Every way to stop a timer here also saves the note being typed for it.
+    const a = withDrafts(action, state);
     // The committed state can arrive before the previous IPC call returns.
     // Suppress duplicate clicks only while showing the same revision.
     if (submitting.current?.revision === revision) return false;
@@ -526,6 +531,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         return false;
       }
       saved = true;
+      settleDrafts(a);
       toasts.dismiss(a.kind);
       // The committed revision may already have let the user open a new editor.
       if (editor && a.kind !== 'answer') setEditor((current) => (current === editor ? null : current));

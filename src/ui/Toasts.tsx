@@ -24,7 +24,7 @@ export function useToasts() {
     () => ({
       notices,
       message,
-      show: (text: string, undo?: UndoOffer) => setMessage({ text, undo }),
+      show: (text: string, undo?: UndoOffer) => setMessage(text ? { text, undo } : undefined),
       clear: () => setMessage(undefined),
       fail: (key: string, text: string) => add({ key, text, error: true }),
       warn: (text: string) => add({ key: 'clock', text, error: false }),

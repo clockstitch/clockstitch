@@ -121,13 +121,7 @@ const TimerRow = memo(function TimerRow({
             {duration(total, seconds)}
           </span>
         </div>
-        <TimerButton
-          p={p}
-          active={!!current}
-          // Stop keeps a note that is still being typed.
-          toggle={current && draft.changed && !draft.finished ? () => void draft.save(true) : toggle}
-          shortcut={shortcut}
-        />
+        <TimerButton p={p} active={!!current} toggle={toggle} shortcut={shortcut} />
       </div>
       {!compact && current && <BudgetWarning current={current} meters={meters} now={now} />}
     </>

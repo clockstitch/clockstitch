@@ -76,6 +76,37 @@ test('undo reverses starting, switching, stopping and stopping all from the orig
   assert.deepEqual(rows(), both);
 });
 
+test('stopping timers saves the notes being typed for them in the same change', (t) => {
+  const { act, undo, rows, advance } = fixture(t);
+  act({ kind: 'start', id: 1, note: 'Before' });
+  act({ kind: 'start', id: 2, mode: 'parallel' });
+  const running = rows();
+  const note = (id: number) => rows().find((e) => e.id === id)!.note;
+  advance(5);
+  // Only the timers that stop take their notes.
+  act({
+    kind: 'stop',
+    id: 1,
+    notes: [
+      { id: 1, note: ' Typed ' },
+      { id: 2, note: 'Still running' },
+    ],
+  });
+  assert.deepEqual([note(1), note(2)], ['Typed', '']);
+  undo();
+  assert.deepEqual(rows(), running);
+  act({ kind: 'stopAll', notes: [{ id: 2, note: 'Second' }] });
+  assert.deepEqual([note(1), note(2)], ['Before', 'Second']);
+  undo();
+  act({ kind: 'start', id: 3, mode: 'switch', notes: [{ id: 1, note: 'Switched' }] });
+  assert.deepEqual([note(1), note(2), note(3)], ['Switched', '', '']);
+  undo();
+  const project = { name: 'East', color: 3, icon: 3, pinned: false };
+  act({ kind: 'create', ...project, start: true, mode: 'switch', notes: [{ id: 2, note: 'New work' }] });
+  assert.deepEqual([note(1), note(2)], ['Before', 'New work']);
+  assert.throws(() => act({ kind: 'stopAll', notes: [{ id: 3, note: 'x'.repeat(501) }] }));
+});
+
 test('undo restores edits, deletions and discarded timers with their notes, IDs and overrides', (t) => {
   const { act, undo, rows, advance, db } = fixture(t);
   const terms = { ...initialTerms, billable: true };
