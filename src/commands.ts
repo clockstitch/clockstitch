@@ -11,7 +11,7 @@ export function validAddress(address: unknown): address is string {
 export async function parseCommand(args: string[]): Promise<Tool | 'mcp'> {
   // A note is always the last option, so it can never be mistaken for another argument.
   const noted = args.at(-2) === '--note' && ['add', 'edit', 'start'].includes(args[0]);
-  const note = noted ? args.at(-1) : undefined;
+  const note = noted ? { note: args.at(-1) } : {};
   if (noted) args = args.slice(0, -2);
   const [op, arg, ...extra] = args;
   if (op === 'mcp' && args.length === 1) return 'mcp';
@@ -32,16 +32,16 @@ export async function parseCommand(args: string[]): Promise<Tool | 'mcp'> {
         date: args[2],
         minutes: positive(args[3]),
         requestId: args[4],
-        note,
+        ...note,
       });
     if (op === 'edit' && (args.length === 3 || (args.length === 2 && noted)))
       return toolSchema.parse({
         op,
         entryId: positive(arg),
         ...(args.length === 3 && { minutes: positive(args[2]) }),
-        note,
+        ...note,
       });
-    if (op === 'start' && args.length === 2) return toolSchema.parse({ op, id: positive(arg), note });
+    if (op === 'start' && args.length === 2) return toolSchema.parse({ op, id: positive(arg), ...note });
     if (dates) return toolSchema.parse({ op, from: arg, to: args[2] });
     if (op === 'entries' && (args.length === 3 || args.length === 4))
       return toolSchema.parse({

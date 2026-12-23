@@ -452,6 +452,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         } else notify('Time entry deleted');
       }
       if (a.kind === 'undoAutomatic') notify('Automatic change undone');
+      if (a.kind === 'undoSince') notify('Automatic changes undone');
       if (a.kind === 'answer' && state.pending) {
         const messages = {
           start: 'Timer started',

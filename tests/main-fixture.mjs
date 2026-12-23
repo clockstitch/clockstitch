@@ -428,6 +428,7 @@ export async function desktop(t, options = {}) {
     app,
     calls,
     dialog,
+    shell,
     main,
     windows,
     paths,
