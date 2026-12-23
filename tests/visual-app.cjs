@@ -35,6 +35,8 @@ const state = {
 };
 // The documentation gallery uses the same renderer with additional sample states.
 const gallery = process.argv.includes('--gallery');
+// The GPU rasterizes a few edges differently each time. Pictures should only change with the app.
+if (gallery) app.disableHardwareAcceleration();
 const status = {
   items: ['manual', 'auto', gallery ? 'upgrade' : 'safety'].map((kind, i) => ({
     kind,
@@ -157,9 +159,47 @@ function exampleState(state, now, variant) {
   }
   return data;
 }
-ipcMain.handle('snapshot', (event) =>
-  gallery ? exampleState(state, now, new URL(event.sender.getURL()).searchParams.get('scene')) : state,
-);
+const option = (event, name) => new URL(event.sender.getURL()).searchParams.get(name);
+// These scenes run the app's own store, reports and search on a sample profile.
+// Every page load starts from the same work.
+let sample, sampleWork;
+if (gallery) {
+  const { sampleProfile } = require(process.env.GALLERY_DATA);
+  sampleWork = (sender) => sampleProfile(now, (update) => sender.send('state', update));
+  const read =
+    (name) =>
+    (event, ...args) => {
+      if (!sample) throw Error('This scene has no sample profile.');
+      return sample[name](...args);
+    };
+  for (const [channel, name] of [
+    ['history', 'history'],
+    ['entry', 'entry'],
+    ['search', 'search'],
+    ['billing-report', 'report'],
+  ])
+    ipcMain.handle(channel, read(name));
+  ipcMain.handle('budgets', () => sample?.budgets());
+  // An installed app that is allowed to send notifications.
+  ipcMain.handle('check-alert-permission', () => 'allowed');
+  ipcMain.handle('mini-shortcut', () => ({ keys: device.miniShortcut, active: false }));
+}
+ipcMain.handle('snapshot', (event, revision) => {
+  if (!gallery) return state;
+  const scene = option(event, 'scene');
+  if (!['work', 'note-request'].includes(scene)) {
+    sample = undefined;
+    return exampleState(state, now, scene);
+  }
+  // The window asks again with its revision, and only needs a newer state.
+  if (sample && revision !== undefined) {
+    const current = sample.snapshot();
+    return current.revision === revision ? undefined : current;
+  }
+  sample = sampleWork(event.sender);
+  if (scene === 'note-request') sample.request();
+  return sample.snapshot();
+});
 ipcMain.handle('updates', (event) => {
   const current = require('../package.json').version;
   if (gallery && new URL(event.sender.getURL()).searchParams.get('scene') === 'update') {
@@ -172,6 +212,7 @@ ipcMain.handle('updates', (event) => {
 // until the renderer sends its next action against the committed revision.
 let acknowledge;
 ipcMain.handle('act', async (event, revision, action) => {
+  if (sample) return sample.act(revision, action);
   if (action.kind !== 'stop' || revision !== state.revision) throw Error('Unexpected timer action');
   state.entries = state.entries.map((e) =>
     e.projectId === action.id && e.end === null ? { ...e, end: now } : e,
@@ -196,9 +237,15 @@ ipcMain.handle('set-device', (event, patch) => {
   event.sender.send('device', device);
   return device;
 });
-ipcMain.handle('setup', () =>
+ipcMain.handle('setup', (event) =>
   gallery
-    ? { path: 'Local storage', theme: 'dark', device, installed: true, login: false }
+    ? {
+        path: 'Local storage',
+        theme: option(event, 'theme') ?? 'dark',
+        device,
+        installed: true,
+        login: false,
+      }
     : { path: 'Local storage', theme: 'system', device },
 );
 ipcMain.handle('backup', (_, task) =>
