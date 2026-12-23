@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { click, discardChanges, getState, saveWindowCoverage } from './desktop-fixture.mjs';
+import { click, discardChanges, getState, saveWindowCoverage, dialogsClosed } from './desktop-fixture.mjs';
 
 // Use local dates so these remain overnight entries regardless of the OS time zone.
 export async function checkHistoricalEdits(page) {
@@ -172,7 +172,7 @@ export async function checkHistoricalEdits(page) {
   await change.waitFor({ state: 'detached' });
   assert.equal(await note.inputValue(), 'My draft');
   await go('Save');
-  await dialog.waitFor({ state: 'hidden' });
+  await dialogsClosed(page);
   const merged = (await getState(page)).entries.find((row) => row.id === saved.id);
   assert.deepEqual([merged.end, merged.note], [saved.end - 1000, 'My draft']);
 
@@ -183,14 +183,14 @@ export async function checkHistoricalEdits(page) {
   assert.equal(await note.inputValue(), 'Newest');
   await change.waitFor({ state: 'detached' });
   await go('Cancel');
-  await dialog.waitFor({ state: 'hidden' });
+  await dialogsClosed(page);
 
   await page.getByText('Newest').click();
   await note.fill('Added back');
   await act({ kind: 'delete', id: saved.id });
   await dialog.getByRole('alert').filter({ hasText: 'was deleted while you were editing' }).waitFor();
   await go('Save as new entry');
-  await dialog.waitFor({ state: 'hidden' });
+  await dialogsClosed(page);
   const added = (await getState(page)).entries.find((row) => row.note === 'Added back');
   assert.notEqual(added.id, saved.id);
   assert.deepEqual([added.start, added.end], [merged.start, merged.end]);

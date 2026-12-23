@@ -7,6 +7,7 @@ import {
   captureFailure,
   actionTimeout,
   saveWindowCoverage,
+  dialogsClosed,
 } from './desktop-fixture.mjs';
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, rm, readFile, writeFile } from 'node:fs/promises';
@@ -964,7 +965,7 @@ try {
   });
   await click('Save & stop');
   await count(0);
-  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  await dialogsClosed(page);
   assert.equal(await page.evaluate(() => window.stopNotices), 0);
   assert.ok((await data()).entries.some((e) => e.note === note && e.end !== null));
   console.log('Onboarding, week navigation, Projects controls and save while stopping OK');

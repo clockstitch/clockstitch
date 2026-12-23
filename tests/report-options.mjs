@@ -13,6 +13,7 @@ import {
   openDesktop,
   saveWindowCoverage,
   tempHome,
+  dialogsClosed,
 } from './desktop-fixture.mjs';
 
 const home = await tempHome();
@@ -242,7 +243,7 @@ try {
   // Only the chosen dates are marked as billed.
   await go('Mark as billed');
   await click(p.getByRole('dialog'), /^Mark \d projects as billed$/);
-  await p.getByRole('dialog').waitFor({ state: 'detached' });
+  await dialogsClosed(p);
   await p.locator('.billed-status').filter({ hasText: 'Billed' }).waitFor();
   assert.deepEqual(
     (await getState(p)).billing.locks.map(({ projectId, start, end }) => [projectId, start, end]),

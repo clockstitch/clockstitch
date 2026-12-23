@@ -11,6 +11,7 @@ import {
   openDesktop,
   saveWindowCoverage,
   tempHome,
+  dialogsClosed,
 } from './desktop-fixture.mjs';
 
 const home = await tempHome();
@@ -30,7 +31,7 @@ try {
   p.on('pageerror', (error) => errors.push(error.message));
   const go = (name) => click(p, name);
   const dialog = p.getByRole('dialog');
-  const closed = () => dialog.waitFor({ state: 'detached' });
+  const closed = () => dialogsClosed(p);
   const field = (name) => p.getByLabel(name, { exact: true });
   const focused = (locator) =>
     locator.evaluate(async (el) => {

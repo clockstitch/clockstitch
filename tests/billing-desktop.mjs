@@ -17,6 +17,7 @@ import {
   getState,
   saveWindowCoverage,
   captureFailure,
+  dialogsClosed,
 } from './desktop-fixture.mjs';
 
 const home = await tempHome();
@@ -74,7 +75,7 @@ try {
   p.on('pageerror', (e) => errors.push(e.message));
   const go = (name) => click(p, name);
   const dialog = p.getByRole('dialog');
-  const close = () => dialog.waitFor({ state: 'detached' });
+  const close = () => dialogsClosed(p);
   const timeOnly = async (view = p.locator('main')) => {
     assert.doesNotMatch(await view.innerHTML(), /Estimated|\$|USD|2,000|50\.00|Rate not set/i);
     assert.equal(await view.locator('.entry-value').count(), 0);

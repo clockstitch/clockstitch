@@ -20,6 +20,7 @@ import {
   getState,
   actionTimeout,
   saveWindowCoverage,
+  dialogsClosed,
 } from './desktop-fixture.mjs';
 
 const home = await tempHome();
@@ -125,7 +126,7 @@ try {
     .waitFor();
   assert.ok(await stoppedNote.evaluate((el) => document.activeElement === el));
   await go('Save note');
-  await p.getByRole('dialog').waitFor({ state: 'detached' });
+  await dialogsClosed(p);
   assert.equal((await getState(p)).entries[0].note, 'Keep this draft1');
   await go('Start Studio');
   await audit('Timers');

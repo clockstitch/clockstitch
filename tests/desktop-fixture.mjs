@@ -111,6 +111,10 @@ export async function clean(home, app) {
 export const getState = (page) => page.evaluate(() => window.clockstitch.get());
 export const click = (page, name) =>
   page.getByRole('button', { name, exact: true }).click({ timeout: actionTimeout });
+// One dialog can still be open above another while both close. Waiting for a
+// single locator fails then.
+export const dialogsClosed = (page) =>
+  page.waitForFunction(() => !document.querySelector('dialog[open]'), undefined, { timeout: actionTimeout });
 // Changed forms ask before they close.
 export async function discardChanges(page, close = () => click(page, 'Cancel')) {
   await close();

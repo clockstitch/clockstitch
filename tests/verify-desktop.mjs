@@ -8,6 +8,7 @@ import {
   getState,
   launchElectron,
   tempHome,
+  dialogsClosed,
 } from './desktop-fixture.mjs';
 import { signedOffers } from './update-fixture.mjs';
 
@@ -88,7 +89,7 @@ async function assistants(page, snap) {
   assert.equal((await getState(page)).clients[0].access, 'ask');
   await snap('permission-confirmation');
   await click(page, 'Allow routine changes');
-  await page.locator('dialog').waitFor({ state: 'detached' });
+  await dialogsClosed(page);
   assert.equal((await getState(page)).clients[0].access, 'routine');
   await page.getByTitle('Disconnect Studio helper').click();
   await click(page, 'Disconnect');

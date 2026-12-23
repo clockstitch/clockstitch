@@ -9,6 +9,7 @@ import {
   openDesktop,
   saveWindowCoverage,
   tempHome,
+  dialogsClosed,
 } from './desktop-fixture.mjs';
 
 const home = await tempHome();
@@ -23,7 +24,7 @@ try {
   const go = (name) => click(p, name);
   const dialog = p.getByRole('dialog');
   // One dialog can still be open above another.
-  const closed = () => p.waitForFunction(() => !document.querySelector('dialog[open]'));
+  const closed = () => dialogsClosed(p);
   const field = (name) => p.getByLabel(name, { exact: true });
   const menu = (label) =>
     app.evaluate(({ Menu }, label) => {
@@ -215,6 +216,8 @@ try {
       await field('Choose day').fill(past);
       await p.getByRole('button', { name: 'Studio Exact ' + clock }).click();
       await go('Adjust times');
+      // The focus moves to the start a frame later, which would interrupt the typing.
+      await p.waitForFunction(() => ['date', 'datetime-local'].includes(document.activeElement?.type));
       const typed = async (name, date, hour, minute) => {
         const input = dialog.locator(`[type=datetime-local][name=${name === 'Start' ? 'start' : 'end'}]`);
         if (await input.count()) {

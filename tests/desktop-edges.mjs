@@ -17,6 +17,7 @@ import {
   captureFailure,
   desktopWindows,
   saveWindowCoverage,
+  dialogsClosed,
 } from './desktop-fixture.mjs';
 
 const root = await realpath(await tempHome());
@@ -384,7 +385,7 @@ async function checkBackups(page, home) {
   await dialog.getByText(/your running timer/).waitFor();
   await dialog.getByText(/1 project · 1 entry/).waitFor();
   await page.keyboard.press('Escape');
-  await dialog.waitFor({ state: 'hidden' });
+  await dialogsClosed(page);
   assert.equal((await getState(page)).entries[0].end, null);
   return file;
 }

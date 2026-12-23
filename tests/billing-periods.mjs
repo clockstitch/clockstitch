@@ -14,6 +14,7 @@ import {
   openDesktop,
   saveWindowCoverage,
   tempHome,
+  dialogsClosed,
 } from './desktop-fixture.mjs';
 
 const home = await tempHome();
@@ -37,7 +38,7 @@ try {
   const go = (name) => click(p, name);
   const button = (name) => p.getByRole('button', { name, exact: true });
   const dialog = p.getByRole('dialog');
-  const closed = () => dialog.waitFor({ state: 'detached' });
+  const closed = () => dialogsClosed(p);
   const main = p.locator('main');
   const dispatch = async (...actions) => {
     const revision = await p.evaluate(async (actions) => {
@@ -229,7 +230,7 @@ try {
   assert.equal(await currency.inputValue(), 'DEM');
   await currency.selectOption('CHF');
   await click(p, 'Save');
-  await p.getByRole('dialog').waitFor({ state: 'detached' });
+  await dialogsClosed(p);
   // The next project to turn on billing starts with the same currency.
   await click(p, 'New project');
   await p.getByRole('dialog').getByRole('button', { name: 'Billing', exact: true }).click();

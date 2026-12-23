@@ -13,6 +13,7 @@ import {
   openDesktop,
   saveWindowCoverage,
   tempHome,
+  dialogsClosed,
 } from './desktop-fixture.mjs';
 
 const home = await tempHome();
@@ -28,7 +29,7 @@ try {
   const button = (name) => p.getByRole('button', { name, exact: true });
   const main = p.locator('main');
   const dialog = p.getByRole('dialog');
-  const close = () => dialog.waitFor({ state: 'detached' });
+  const close = () => dialogsClosed(p);
   const capture = '.cache/tracking-only';
   await mkdir(capture, { recursive: true });
   const checkTime = async (name, audit = false) => {

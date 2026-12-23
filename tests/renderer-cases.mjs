@@ -16,6 +16,7 @@ import {
   getState,
   saveWindowCoverage,
   tempHome,
+  dialogsClosed,
 } from './desktop-fixture.mjs';
 
 const home = await tempHome();
@@ -228,7 +229,7 @@ try {
   assert.equal(await restore.isDisabled(), true);
   assert.deepEqual(await pending('backups'), [{ kind: 'restore', token: 'selected', resume: false }]);
   await reply('backups', { restored: true });
-  await gone(dialog);
+  await dialogsClosed(page);
   await see('Backup restored. Choose the new “Before restore” copy to undo this change.');
   await go('Back to Settings');
   await push('backups', fresh);
@@ -296,7 +297,7 @@ try {
     end: Date.parse('2026-07-15T00:30'),
     note: '',
   });
-  await gone(dialog);
+  await dialogsClosed(page);
   await see('Time entry saved');
   await gone(page.locator('.toast'));
 
@@ -327,7 +328,7 @@ try {
   await go('Stop all');
   await see('Finish and save the running timer.');
   await update({ projects, entries });
-  await gone(dialog);
+  await dialogsClosed(page);
   console.log('Window state and add-time races passed');
 
   // Duplicate requests are suppressed per revision. A later action can
@@ -358,7 +359,7 @@ try {
   await update({ entries: stopped });
   await dialog.getByText('Edit running timer').waitFor();
   assert.equal((await reply('actions', {})).action.end, 'now');
-  await gone(dialog);
+  await dialogsClosed(page);
   await update({ entries });
   // Exercise both a full snapshot and a committed timer patch arriving
   // before the first click's acknowledgement.
@@ -384,7 +385,7 @@ try {
   await go('Stop all');
   await dialog.getByRole('button', { name: 'Stop all', exact: true }).click();
   await update({ entries: finished }, { changed: finished.filter((_, i) => entries[i].end === null) });
-  await gone(dialog);
+  await dialogsClosed(page);
   assert.equal(await timerTop(), runningTop);
 
   // A stop that fails keeps the note being typed. Stopping again sends it again.
@@ -416,7 +417,7 @@ try {
   assert.equal(await pendingName.inputValue(), 'New draft');
   assert.equal(await typedNote.count(), 0, 'A saved note closes its field');
   await discardChanges(page, () => page.keyboard.press('Escape'));
-  await gone(dialog);
+  await dialogsClosed(page);
   await update({ entries });
   assert.equal(await timerTop(), runningTop);
 
@@ -430,7 +431,7 @@ try {
   assert.equal(await liveNote.count(), 1, 'Late timer acknowledgement dismissed the editor');
   assert.equal(await liveNote.inputValue(), 'Draft after stopping Research');
   await discardChanges(page, () => page.keyboard.press('Escape'));
-  await gone(dialog);
+  await dialogsClosed(page);
   await update({ entries });
 
   await go('Reports');
@@ -550,7 +551,7 @@ try {
   await gone(changedAlert);
   assert.equal(await draft.inputValue(), 'Changed elsewhere');
   await go('Cancel');
-  await gone(dialog);
+  await dialogsClosed(page);
   await see('Changed elsewhere');
   assert.deepEqual(await pending('actions'), []);
 
@@ -696,7 +697,7 @@ try {
   assert.equal(await draft.inputValue(), 'Keep this draft');
   assert.deepEqual(await pending('actions'), []);
   await discardChanges(page);
-  await gone(dialog);
+  await dialogsClosed(page);
   await push('device', device);
   console.log('Duration previews, exact time validation and stale edits passed');
 
@@ -827,7 +828,7 @@ try {
   await go('Undo Started timer for Studio');
   await go('Discard time');
   assert.equal((await reply('actions', {})).action.id, 1);
-  await gone(dialog);
+  await dialogsClosed(page);
   for (const [overlap, label] of [
     [undefined, 'Resume timer'],
     ['recorded', 'Count overlap and resume'],
@@ -839,7 +840,7 @@ try {
     const undo = await reply('actions', {});
     assert.equal(undo.action.kind, 'undoAutomatic');
     assert.equal(undo.action.overlap, overlap);
-    await gone(dialog);
+    await dialogsClosed(page);
   }
   // The state carries 30 changes. Older ones load on demand and follow later revisions.
   const row = (id, extra) => ({
@@ -916,7 +917,7 @@ try {
     client: 1,
     since: new Date(2026, 6, 15).getTime(),
   });
-  await gone(dialog);
+  await dialogsClosed(page);
   await see('Automatic changes undone');
   console.log('Older activity and bulk undo passed');
   // Assistant times follow the clock chosen in Settings too.
@@ -941,7 +942,7 @@ try {
     const last = await app.evaluate(() => globalThis.fixture.plans.splice(0).at(-1).value.scope.since);
     assert.equal(last, new Date(2026, 6, 14, 13, 5).getTime());
     await go('Cancel');
-    await gone(dialog);
+    await dialogsClosed(page);
     await update({
       pending: { ...asked, entryId: 1, start: now - 60000, end: now - 30000, previousEnd: now },
     });
@@ -949,7 +950,7 @@ try {
     await copy.getByText(time).waitFor();
     if (clock === '24') assert.doesNotMatch(await copy.innerText(), /PM/);
     await update({ pending: null });
-    await gone(dialog);
+    await dialogsClosed(page);
   }
   await push('device', device);
   for (const [extra, text] of [
@@ -982,7 +983,7 @@ try {
     await dialog.getByText('Expires in 2m 5s').waitFor();
     assert.equal(await dialog.locator('.request-note').count(), extra.note ? 1 : 0);
     await update({ pending: null });
-    await gone(dialog);
+    await dialogsClosed(page);
   }
   await update({
     pending: {
@@ -997,7 +998,7 @@ try {
   // Text from an assistant is shown exactly as text.
   await dialog.locator('.request-note').getByText('<b>Plan</b>', { exact: true }).waitFor();
   await update({ pending: null });
-  await gone(dialog);
+  await dialogsClosed(page);
   for (const [op, warning] of [
     ['add', /This overlaps another project/],
     ['edit', /The note stays unchanged/],
@@ -1027,7 +1028,7 @@ try {
     const answer = await reply('actions', {});
     assert.deepEqual(answer.action, { kind: 'answer', request: op, decision: 'allow' });
     await update({ pending: null });
-    await gone(dialog);
+    await dialogsClosed(page);
   }
   // An assistant can be disconnected before the reply reaches this window.
   // A denied request must never be announced as a successful timer change.
@@ -1042,7 +1043,7 @@ try {
   });
   await go('Deny & disconnect');
   await update({ pending: null, clients: [] });
-  await gone(dialog);
+  await dialogsClosed(page);
   assert.deepEqual((await reply('actions', {})).action, {
     kind: 'answer',
     request: 'disconnect',
@@ -1229,7 +1230,7 @@ try {
   await update({ billing });
   await gone(dialog.getByText(/marked/));
   await update({ pending: null });
-  await gone(dialog);
+  await dialogsClosed(page);
 
   await page.evaluate(() => window.dispose());
   await gone(page.locator('.td'));
