@@ -240,6 +240,7 @@ h1 {
   font-weight: 450;
 }
 .tour,
+.billing,
 .downloads,
 .faq,
 .sponsors {
@@ -257,10 +258,23 @@ h2 {
   letter-spacing: -0.055em;
   line-height: 1.06;
 }
-.tour .kicker {
+.tour .kicker,
+.billing .kicker {
   margin-bottom: 1.4rem;
 }
+.billing > div {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2rem 4%;
+  margin-top: 2.5rem;
+}
+.billing h3 {
+  margin: 0;
+  font-size: 1.2rem;
+  letter-spacing: -0.025em;
+}
 .tour p:not(.kicker),
+.billing p:not(.kicker),
 #build,
 .sponsors p,
 details p {
@@ -684,7 +698,11 @@ h1 em {
     grid-template-columns: 1fr;
     gap: 2rem;
   }
+  .billing > div {
+    grid-template-columns: 1fr;
+  }
   .tour,
+  .billing,
   .faq,
   .downloads,
   .sponsors {
@@ -765,6 +783,7 @@ h1 em {
     font-size: 1rem;
   }
   .tour p:not(.kicker),
+  .billing p:not(.kicker),
   #build,
   .sponsors p,
   details p,
@@ -826,7 +845,8 @@ h1 em {
   .kicker {
     justify-content: center;
   }
-  .tour .kicker {
+  .tour .kicker,
+  .billing .kicker {
     justify-content: start;
   }
   .dial {

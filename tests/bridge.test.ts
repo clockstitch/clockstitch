@@ -62,7 +62,7 @@ test('CLI validates addresses and exact arguments before connecting', async () =
   for (const args of [
     ['stop', '1', '--note'],
     ['stop', '1', '--note', 'Fixed', 'login'],
-    ['start', '1', '--note', 'Fixed login'],
+    ['start', '1', '--note', 'Fixed login', 'extra'],
     ['delete', '1', '--note', 'Fixed login'],
   ])
     await assert.rejects(parseCommand(args), /Put --note/);

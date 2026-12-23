@@ -12,8 +12,8 @@ import { parseCommand } from '../src/commands';
 import { receiveUpdate, type Action, type Tool } from '../src/model';
 import { Connections } from '../src/connections';
 import { migrate, schemaVersion } from '../src/migrations';
+import { billedDuring } from '../src/billing';
 import { initialTerms, type Budget } from '../src/billing-model';
-import { monthStart } from '../src/billing';
 
 function fixture(t: test.TestContext, path = ':memory:') {
   let now = new Date(2026, 11, 14, 14).getTime();
@@ -114,6 +114,7 @@ test('local check returns calendar context and access without project data', asy
     today: '2026-12-14',
     yesterday: '2026-12-13',
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    weekStart: 'monday',
   };
   await assert.rejects(call(undefined, check), /Connect an assistant/);
   assert.equal(state().clients![0].connected, false);
@@ -224,7 +225,7 @@ test('duration placement checks historical records, duplicate requests, invalid 
   assert.equal(new Date(reply.start).getHours(), 9);
   assert.equal(state().entries.length, 0);
   assert.equal(db.snapshot().entries.length, 1);
-  await assert.rejects(call(code, add), /already added/);
+  assert.deepEqual(await call(code, add), { ...reply, alreadyRecorded: true });
   await assert.rejects(call(code, { ...add, requestId: 'other', date: '2026-12-15' }), /date/);
   await assert.rejects(call(code, { ...add, requestId: 'other', minutes: 1440 }), /free interval/);
   const other = call(code, { ...add, id: 2, requestId: 'other-project' });
@@ -355,8 +356,9 @@ test('undoing a stop respects newer timers and old activity is pruned without fo
   const undo = (id: number) => act({ kind: 'undoAutomatic', id });
   await call(code, { op: 'create', name: 'Research' });
   await call(code, { op: 'create', name: 'Review' });
-  await call(code, add);
-  await assert.rejects(call(code, add), /already added/);
+  const added = (await call(code, add)) as { entryId: number };
+  const retry = async () => assert.deepEqual(await call(code, add), { ...added, alreadyRecorded: true });
+  await retry();
   await call(code, { op: 'start', id: 1 });
   tick();
   await call(code, { op: 'stop', id: 1 });
@@ -370,11 +372,11 @@ test('undoing a stop respects newer timers and old activity is pruned without fo
   assert.equal(state().activity!.length, 30);
   const rows = db.connections.recent();
   assert.equal(rows.length, 30);
-  await assert.rejects(call(code, add), /already added/);
+  await retry();
   tick(31 * 24 * 60);
   await call(code, { op: 'start', id: 2 });
   const beforeRetry = db.snapshot().entries;
-  await assert.rejects(call(code, add), /already added/);
+  await retry();
   assert.deepEqual(db.snapshot().entries, beforeRetry);
 });
 
@@ -413,7 +415,10 @@ test('old requests survive migration, pruning, undo and restart with only 30 act
   const restarted = fixture(t, path);
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   await assert.rejects(restarted.call(code, add), /already added/);
-  await assert.rejects(restarted.call(second.code, add), /already added/);
+  assert.equal(
+    ((await restarted.call(second.code, add)) as { alreadyRecorded: boolean }).alreadyRecorded,
+    true,
+  );
   await assert.rejects(restarted.call(code, { ...add, requestId: 'previous-0' }), /already added/);
 });
 
@@ -514,8 +519,6 @@ test('named assistants require approval for concurrent time and cannot make inva
 test('routine add escalates on dates older than 14 days, closed budget periods, or reviewed periods', async (t) => {
   const { call, act, routine, state, answer } = fixture(t);
   const code = routine();
-  const dec = monthStart(new Date(2026, 11, 14, 14).getTime());
-  const nextMonth = monthStart(dec, 1);
   act({
     kind: 'create',
     name: 'Client',
@@ -557,7 +560,7 @@ test('routine add escalates on dates older than 14 days, closed budget periods, 
   act({
     kind: 'reviewBilling',
     projectId: 1,
-    key: `${dec}|${nextMonth}|billable|600|test`,
+    key: '2026-12-01|2027-01-01|billable|600|test',
     decision: 'bill',
   });
   const reviewed = call(code, {
@@ -570,6 +573,37 @@ test('routine add escalates on dates older than 14 days, closed budget periods, 
   assert.equal(state().pending?.op, 'add');
   answer('allow');
   await reviewed;
+});
+
+test('adding, changing or deleting time in a billed period always asks and never answers an older question', async (t) => {
+  const { call, act, routine, state, answer } = fixture(t);
+  const code = routine();
+  act({
+    kind: 'create',
+    name: 'Client',
+    color: 0,
+    icon: 0,
+    start: false,
+    billing: { effective: '2026-01-01', terms: { ...initialTerms, billable: true, rate: 100 } },
+  });
+  const add = (requestId: string, date = '2026-12-11') =>
+    call(code, { op: 'add', id: 1, date, minutes: 60, requestId });
+  await add('before-billing');
+  assert.equal(state().pending, null);
+  // Marking the period while a request waits changes what the dialog says.
+  const [entry] = state().entries;
+  const edit = call(code, { op: 'edit', entryId: entry.id, minutes: 30 });
+  act({ kind: 'markBilled', projectIds: [1], from: '2026-12-11', to: '2026-12-11' });
+  await assert.rejects(edit, /changed/i);
+  assert.equal(state().pending, null);
+  assert.equal(billedDuring(state().billing, 1, entry.start, entry.end!), 'time');
+  const billed = add('after-billing');
+  assert.equal(state().pending?.op, 'add');
+  answer('allow');
+  await billed;
+  await add('another-day', '2026-12-10');
+  assert.equal(state().pending, null);
+  assert.equal(state().entries.length, 3);
 });
 
 test('pending check runs before data lookups, routine bursts rate-limit, and denials trigger cooldown or disconnect', async (t) => {

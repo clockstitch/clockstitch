@@ -16,6 +16,7 @@
 - [ ] Unit, desktop, visual, performance and crash tests
 - [ ] Relevant Windows and macOS checks, with any gaps explained
 - [ ] No private data or signing material
+- [ ] Any new entry in `scripts/advisory-exceptions.json` covers a build-only package, with its reason and expiry date reviewed
 
 ## Significant bugs or recurring review findings
 

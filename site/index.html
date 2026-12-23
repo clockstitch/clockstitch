@@ -79,6 +79,9 @@
               "Concurrent project timers",
               "Elapsed time without double counting",
               "Offline tracking",
+              "Project billing with hourly rates, rounding and multiple currencies",
+              "Hour budgets with alerts and overage review",
+              "Day, week and month reports with a six-month trend",
               "CSV export",
               "Local backups"
             ],
@@ -172,7 +175,7 @@
                 "name": "Do I need an account or an internet connection?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "No. Clockstitch saves your entries and notes on your computer. You can track time and read reports offline. Clockstitch checks for changes every 30 seconds while running so it can back up your work. You’ll need internet access to download updates."
+                  "text": "No. Clockstitch saves your entries and notes on your computer. You can track time and read reports offline. Clockstitch checks for changes every 30 seconds while running so it can back up your work. When you’re online, the installed app downloads updates in the background."
                 }
               },
               {
@@ -340,7 +343,7 @@
         </div>
         <dl>
           <dt>“Start a timer for Studio.”</dt>
-          <dd>Clockstitch asks you first. You have 45 seconds to approve.</dd>
+          <dd>Clockstitch asks you first, then starts the timer.</dd>
           <dt>“Add two hours to Studio for yesterday.”</dt>
           <dd>Clockstitch finds a free interval and shows you the times before saving.</dd>
           <dt>“Where did my week go?”</dt>
@@ -395,6 +398,41 @@
             ></noscript
           >
         </div>
+      </section>
+      <section class="billing wrap" id="billing" aria-labelledby="billing-title">
+        <p class="kicker">Billing, budgets and reports</p>
+        <h2 id="billing-title">Can I track billable hours?</h2>
+        <p>Yes. You set billing and budgets for each project, and both start off.</p>
+        <div>
+          <div>
+            <h3>Project billing</h3>
+            <p>
+              Add an hourly rate and currency to see estimated earnings. Round up, down or to the nearest
+              increment, by entry or by day. Your timeline keeps the actual time. Export billable hours to CSV.
+            </p>
+          </div>
+          <div>
+            <h3>Hour budgets</h3>
+            <p>
+              Set a weekly, monthly, quarterly, custom or lifetime budget and get alerts as you approach it.
+              Review extra billable time before you bill or exclude it, or cap billable hours.
+            </p>
+          </div>
+          <div>
+            <h3>Month reports</h3>
+            <p>
+              See each project’s hours for the month beside a six-month trend. With billing on, compare tracked
+              and billable hours and earnings in each currency. Hide amounts before you share your screen.
+            </p>
+          </div>
+        </div>
+        <a
+          class="more"
+          href="https://github.com/clockstitch/clockstitch/blob/main/docs/guide.md#project-billing-and-hour-budgets"
+          >Read the billing and budget guide
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24">
+            <path d="M6 18 18 6M7 6h11v11" /></svg
+        ></a>
       </section>
       <section
         class="downloads wrap"
@@ -532,7 +570,7 @@
             <p>
               No. Clockstitch saves your entries and notes on your computer. You can track time and read
               reports offline. Clockstitch checks for changes every 30 seconds while running so it can back up
-              your work. You’ll need internet access to download updates.
+              your work. When you’re online, the installed app downloads updates in the background.
             </p>
           </details>
           <details>

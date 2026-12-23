@@ -102,12 +102,12 @@ export function BackupDestination() {
         )}
       </div>
       <div className="update-actions">
-        <button className="outline" disabled={busy} onClick={() => choose('chooseDestination')}>
+        <button className="outline" disabled={busy} onClick={() => void choose('chooseDestination')}>
           <FolderOpen />
           {destination?.folder ? 'Change folder' : 'Choose folder'}
         </button>
         {(destination?.folder || destination?.warning) && (
-          <button className="ghost" disabled={busy} onClick={() => choose('stopCopies')}>
+          <button className="ghost" disabled={busy} onClick={() => void choose('stopCopies')}>
             {destination?.folder ? 'Stop copying' : 'Clear setting'}
           </button>
         )}
@@ -128,9 +128,12 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
   const [notice, setNotice] = useState('');
   const active = running(ui.state).length;
   const latest = status.items.find((i) => i.kind === 'auto');
+  const [newest] = status.items;
   useEffect(() => {
+    // Anything newer makes a reply that is still on its way out of date.
+    const supersede = () => ++sequence.current;
     const refresh = () => {
-      const request = ++sequence.current;
+      const request = supersede();
       void api
         .backup({ kind: 'list' })
         .then((reply) => {
@@ -147,14 +150,14 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
         });
     };
     const off = api.onBackup((status) => {
-      sequence.current++;
+      supersede();
       setStatus(status);
       setLoaded(true);
     });
     refresh();
     window.addEventListener('focus', refresh);
     return () => {
-      sequence.current++;
+      supersede();
       off();
       window.removeEventListener('focus', refresh);
     };
@@ -188,7 +191,9 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
       if (task.kind === 'delete' && result.status) setNotice('Backup deleted.');
       if (task.kind === 'create') setNotice('Backup saved on this computer.');
       if (result.restored)
-        setNotice('Backup restored. Choose the new “Before restore” copy to undo this change.');
+        setNotice(
+          result.notice ?? 'Backup restored. Choose the new “Before restore” copy to undo this change.',
+        );
     } catch {
       setPreview(null);
       setError('Could not reach Clockstitch. Reopen the app and check your backups.');
@@ -204,7 +209,7 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
         Settings
       </button>
       <Heading title="Local backups" sub="Saved on this computer">
-        <button className="primary" disabled={busy} onClick={() => run({ kind: 'create' })}>
+        <button className="primary" disabled={busy} onClick={() => void run({ kind: 'create' })}>
           <DatabaseBackup />
           Back up now
         </button>
@@ -215,8 +220,34 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
         <div className="backup-status">
           <div className="row">
             {status.warning ? <TriangleAlert className="danger" /> : <ShieldCheck className="on" />}
-            <strong>{status.warning ? 'Check automatic backups' : 'Automatic backups are on'}</strong>
+            <strong>
+              {status.damaged
+                ? 'Some of your saved data is damaged'
+                : status.warning
+                  ? 'Check automatic backups'
+                  : 'Automatic backups are on'}
+            </strong>
           </div>
+          {status.damaged && (
+            <div className="backup-damage" role="alert">
+              <p>
+                Clockstitch can’t read part of its database, so it has stopped making backups. Restore a
+                recent backup to fix this. You can review it first. Clockstitch keeps the damaged files in a
+                Recovery folder.
+              </p>
+              {newest ? (
+                <button
+                  className="primary"
+                  disabled={busy}
+                  onClick={() => void run({ kind: 'preview', file: newest.file })}
+                >
+                  Review latest backup
+                </button>
+              ) : (
+                <p>There are no backups on this computer. Use Restore from file if you have a copy.</p>
+              )}
+            </div>
+          )}
           <p>
             {latest ? 'Last automatic backup on ' + when(latest.created) + '. ' : ''}Clockstitch checks for
             changes every 30 seconds and backs up running timers every hour.
@@ -231,13 +262,14 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
               {status.destination.warning}
             </p>
           )}
-          {status.warning && (
+          {status.warning && !status.damaged && (
             <p className="danger" role="alert">
               {status.warning}
             </p>
           )}
           <small>
-            Clockstitch keeps the latest 10 automatic backups plus one per day for 30 active days.{' '}
+            Clockstitch keeps the latest 10 automatic backups, one per hour for the last 48 hours and one per
+            day for 30 active days.{' '}
             {status.items.some((item) => item.kind === 'upgrade')
               ? 'Manual copies and copies made before updates, imports and restores stay until you remove them.'
               : 'Manual and pre-restore copies stay until you remove them.'}
@@ -245,11 +277,11 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
         </div>
       )}
       <div className="toolbar backup-controls">
-        <button className="outline" disabled={busy} onClick={() => run({ kind: 'browse' })}>
+        <button className="outline" disabled={busy} onClick={() => void run({ kind: 'browse' })}>
           <FileClock />
           Restore from file
         </button>
-        <button className="ghost" disabled={busy} onClick={() => run({ kind: 'folder' })}>
+        <button className="ghost" disabled={busy} onClick={() => void run({ kind: 'folder' })}>
           <FolderOpen />
           Open folder
         </button>
@@ -295,7 +327,7 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
               className="outline"
               aria-label={'Restore ' + labels[item.kind] + ' ' + when(item.created)}
               disabled={busy}
-              onClick={() => run({ kind: 'preview', file: item.file })}
+              onClick={() => void run({ kind: 'preview', file: item.file })}
             >
               Restore
             </button>
@@ -304,7 +336,7 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
                 className="iconbutton danger"
                 title={'Delete ' + labels[item.kind] + ' backup ' + when(item.created)}
                 disabled={busy}
-                onClick={() => run({ kind: 'delete', file: item.file })}
+                onClick={() => void run({ kind: 'delete', file: item.file })}
               >
                 <Trash2 />
               </button>
@@ -327,13 +359,14 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
             </span>
           </div>
           <p className="dialogcopy">
-            Clockstitch will save a safety copy, then replace your projects, time entries and preferences.
-            Local access will turn off. {ui.state.clients?.length ? 'All assistants will disconnect.' : ''}
+            {status.damaged
+              ? 'Clockstitch will move the damaged database to a Recovery folder, then restore your projects, time entries and preferences from this backup. Changes made after the backup are only in the damaged files. '
+              : 'Clockstitch will save a safety copy, then replace your projects, time entries and preferences. '}
+            {ui.state.clients?.length ? 'All assistants will disconnect.' : ''}
           </p>
           {active > 0 && (
             <p className="danger">
-              This replaces{' '}
-              {active === 1 ? 'your current running timer' : 'all ' + active + ' current running timers'}.
+              This replaces {active === 1 ? 'your running timer' : 'your ' + active + ' running timers'}.
             </p>
           )}
           {!!preview.running.length && (
@@ -366,7 +399,7 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
             <button
               className="primary"
               disabled={busy || preview.revision !== ui.state.revision || !!ui.state.pending}
-              onClick={() => run({ kind: 'restore', token: preview.token, resume })}
+              onClick={() => void run({ kind: 'restore', token: preview.token, resume })}
             >
               Restore backup
             </button>

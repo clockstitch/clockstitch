@@ -39,6 +39,16 @@ Run `npm run build` before running the visual, crash or performance checks indiv
 
 [Billing desktop tests](tests/billing-desktop.mjs) are part of `npm run desktop:test`, `npm run test:all` and application coverage. After a build, run `node tests/billing-desktop.mjs` for just these flows. A disposable profile exercises duration corrections, rounding previews, budget warnings in both windows, monthly estimates, weekly and monthly bars and lines, separate graph preferences, chart switches and expandable rows in a single list, navigation to projects in other months, tracked and billable comparisons, keyboard navigation from Week to Day, project shares, budget progress, currency selection, table sorting, review decisions, CSV reconciliation and hidden financial amounts. The test checks that chart previews leave the report on the selected period and **Top 5** restores the ranked selection. It resizes the report and project editor to check navigation alignment, graph visibility, expanded budgets and long names at high zoom. It captures screenshots in `.cache/billing/` and checks layout and accessibility. On macOS the default background run also checks that both windows are transparent and cannot take focus. Electron still needs a graphical session.
 
+[Billed period tests](tests/billing-periods.mjs) mark work as billed, change it, compare the difference and unmark it, and check billing time zones, archived projects and lasting budget alerts.
+
+[Report option tests](tests/report-options.mjs) cover custom dates, the project filter, notes in the CSV and matching totals.
+
+[Timer correction tests](tests/timer-corrections.mjs) cover editing and discarding running timers, time away, idle time, undo, unsaved changes, lasting messages and the mini timer shortcut. System dialogs, idle time and the global shortcut are simulated.
+
+[Unsaved change tests](tests/unsaved-desktop.mjs) type times and dates key by key and check note drafts, notes saved with a stop and questions about unsaved changes.
+
+[Search and shortcut tests](tests/finding-desktop.mjs) cover search, notes on running timers, **Start again**, end times, the clock setting, project filters, deleting projects, menus and the shortcuts dialog. They check accessibility and overflow in both themes at three window sizes.
+
 [Time-only desktop tests](tests/tracking-only.mjs) run in the same suites. Both desktop suites run in the Mac and Windows visual jobs on pull requests. After a build, use `node tests/tracking-only.mjs` to check tracked overage review, chart visibility preferences, daily entries including overnight work, keyboard navigation, accessibility and narrow layouts. The test enables billing, archives and restores the project, then switches billing off and checks historical entries and CSV exports for all three report periods. Screenshots go to `.cache/tracking-only/`.
 
 [Reminder desktop tests](tests/reminders-desktop.mjs) also run in both suites and both visual jobs. After a build, use `node tests/reminders-desktop.mjs`. The test turns reminders on, checks for one notification per limit across a restart, copies the Claude Code hook from Integrations and runs it through the platform shell. It checks the wake message and exit code, that the hook exits at once in a script, the reminder in a tool reply and a revoked connection. Native notification delivery is replaced, and Claude Code itself doesn’t run. Check a changed hook in a real session before releasing it. Screenshots go to `.cache/reminders/`.
@@ -61,9 +71,9 @@ When the desktop audit, recovery scenarios, visual comparisons or delayed render
 
 The audit uses a temporary copy of the application with an ephemeral Ed25519 public key, mock responses and intercepted OS callbacks. It pauses a download to verify that Settings shows progress and timers remain interactive. It checks the restart banner, keyboard activation, duplicate requests, failed installation, expiry and sender rejection without launching an installer, changing login settings or connecting to a real bot. The visual test also checks timeline label separation at 404, 680, 900 and 1,024 pixels. Review keyboard and screen reader behavior on the target OS separately.
 
-After a Mac build, run `node tests/mac-one-click.mjs` to exercise the real replacement helper. The test packages two disposable builds with a temporary signing key and local download responses. A simulated relaunch failure checks cleanup of the download and staged app and verifies that backups still work. The next launch verifies that the replacement opens automatically with the same running timer even when a window blocks a normal quit. The Windows lifecycle suite checks that the silent update switch launches the installed executable and preserves shortcuts and data.
+After a Mac build, run `node tests/mac-one-click.mjs` to exercise the real replacement helper. This opens real app windows. The test packages disposable builds with a temporary signing key and local download responses. It checks that a new version that fails to start is replaced by the previous one. A simulated relaunch failure checks cleanup of the download and staged app and verifies that backups still work. The next launch verifies that the replacement opens automatically with the same running timer even when a window blocks a normal quit. The Windows lifecycle suite checks that the silent update switch launches the installed executable and preserves shortcuts and data.
 
-Use `npm run lint`, `npm run format:check` and `npm audit --audit-level=high` before opening a PR. CI runs the unit suite in UTC, Santiago, Havana, the Azores and Lord Howe Island. The calendar test also covers Chicago and verifies calendar boundaries across gaps and repeated hours.
+Use `npm run lint`, `npm run format:check` and `npm run audit:advisories` before opening a PR. The visual jobs run the unit suite on Mac and Windows for each PR. The quality job runs it in UTC, Santiago, Havana, the Azores and Lord Howe Island. The calendar test also covers Chicago and verifies calendar boundaries across gaps and repeated hours.
 
 [Forced shutdown tests](tests/reliability.test.ts) also interrupt dedicated child processes immediately after a timer commit, after writing an unfinished snapshot and inside an uncommitted restore. They check that committed data survives, the incomplete restore rolls back, unrelated files are untouched and the last verified copy is readable. These are process crashes. Physical media failure and power loss have different failure modes.
 
@@ -153,7 +163,9 @@ Add new schema changes at the end of `src/migrations.ts`. Keep each step synchro
 
 ## Security checks
 
-After `npm ci --ignore-scripts --include=dev`, run `npm audit signatures --include=dev` to check registry signatures and available provenance attestations. CI checks each runner's installation before using the packages. Keep development dependencies in scope because the desktop build bundles packages from that group.
+After `npm ci --ignore-scripts --include=dev`, run `npm run audit:signatures` to check registry signatures and available provenance attestations. It tries once more if the registry fails. CI checks each runner's installation before using the packages. Keep development dependencies in scope because they build and package the app.
+
+Run `npm run audit:advisories` to check for high and critical advisories, including development dependencies. If an advisory cannot be fixed yet, add it to [advisory-exceptions.json](scripts/advisory-exceptions.json) with the package, the reason it does not affect Clockstitch and an expiry date. The check fails again once the exception expires.
 
 The visual jobs request JSON so an attestation failure includes npm’s reason. Check the error code, package, version and integrity against the lockfile and a fresh install on the same Node and npm versions. Missing signatures or invalid attestations still fail the job. Keep the original failure log when comparing results.
 
@@ -162,7 +174,7 @@ On Linux x64 or Apple silicon, run the [pinned scanners](scripts/security-scan.s
 - `bash scripts/security-scan.sh zizmor` checks workflows and Dependabot configuration offline after download. Medium and high findings in the auditor profile fail the desktop quality job.
 - `bash scripts/security-scan.sh osv` checks `package-lock.json` and `scripts/installers/requirements.txt` against OSV. The [OSV workflow](.github/workflows/osv.yml) runs nightly at 08:37 UTC, on demand and on PRs changing those files, the scanner or its workflow. Review the job log for affected versions and rerun after updating the dependency.
 
-Dependabot security updates are enabled in repository settings. The seven-day cooldown in [dependabot.yml](.github/dependabot.yml) applies to routine version updates. Follow the [maintainer review process](CONTRIBUTING.md#commit-attribution) for both kinds of PR.
+Dependabot security updates are enabled in repository settings. The seven-day cooldown in [dependabot.yml](.github/dependabot.yml) applies to routine version updates except Electron, whose minor releases can carry Chromium security fixes without an advisory. Follow the [maintainer review process](CONTRIBUTING.md#commit-attribution) for both kinds of PR.
 
 ## CI and native installation
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { click, getState, saveWindowCoverage } from './desktop-fixture.mjs';
+import { click, discardChanges, getState, saveWindowCoverage, dialogsClosed } from './desktop-fixture.mjs';
 
 // Use local dates so these remain overnight entries regardless of the OS time zone.
 export async function checkHistoricalEdits(page) {
@@ -9,7 +9,7 @@ export async function checkHistoricalEdits(page) {
       const api = window.clockstitch;
       return api.dispatch((await api.get()).revision, action);
     }, action);
-    assert.deepEqual(reply, {});
+    assert.equal(reply.error, undefined);
   };
   const [live] = (await getState(page)).entries;
   await act({ ...live, kind: 'save', start: Date.now() - 86400000 });
@@ -98,7 +98,7 @@ export async function checkHistoricalEdits(page) {
   await dialog.getByText('The end must be after the start.').waitFor();
   await go('Save');
   await dialog.getByText('The end must be after the start.').waitFor();
-  await go('Cancel');
+  await discardChanges(page);
   await go('List');
   await page.getByText('Overnight').waitFor();
   await go('Add time');
@@ -108,7 +108,7 @@ export async function checkHistoricalEdits(page) {
   await hours.fill('1');
   await dialog.locator('input[name=start]').fill('00:00');
   await dialog.getByText(/overlaps another entry/).waitFor();
-  await go('Cancel');
+  await discardChanges(page);
   assert.equal(await page.locator('.project.entry').count(), 3);
 
   await page.getByText('Late', { exact: true }).click();
@@ -143,7 +143,7 @@ export async function checkHistoricalEdits(page) {
     await end.fill('2024-03-10T03:45');
     await go('Save');
     await dialog.getByText('Choose a valid local time.').waitFor();
-    await go('Cancel');
+    await discardChanges(page);
     await go('Add time');
     await go('Set start time');
     await go('Change day');
@@ -151,7 +151,7 @@ export async function checkHistoricalEdits(page) {
     await hours.fill('1');
     await dialog.locator('input[name=start]').fill('02:15');
     await dialog.getByText('Choose a valid start time.').waitFor();
-    await go('Cancel');
+    await discardChanges(page);
   } finally {
     await timezone('');
     await session.detach();
@@ -159,12 +159,41 @@ export async function checkHistoricalEdits(page) {
 
   await page.getByText('Edited after stop').click();
   await dialog.waitFor();
-  await act({ ...saved, kind: 'save', end: saved.end - 1000 });
-  await dialog.waitFor({ state: 'hidden' });
-  await page.getByText('Edited after stop').click();
-  await dialog.waitFor();
+  // A change elsewhere is explained and must not replace or lose either version.
+  const note = dialog.getByLabel('Note (optional)');
+  await note.fill('My draft');
+  await act({ ...saved, kind: 'save', end: saved.end - 1000, note: 'Theirs' });
+  const change = dialog.getByRole('alert').filter({ hasText: 'changed while you were editing' });
+  await change.getByText('Theirs').waitFor();
+  await change.getByText('saving replaces the new note with yours').waitFor();
+  assert.ok(await saveEdit.isDisabled());
+  assert.equal((await getState(page)).entries.find((row) => row.id === saved.id).note, 'Theirs');
+  await go('Keep my edits');
+  await change.waitFor({ state: 'detached' });
+  assert.equal(await note.inputValue(), 'My draft');
+  await go('Save');
+  await dialogsClosed(page);
+  const merged = (await getState(page)).entries.find((row) => row.id === saved.id);
+  assert.deepEqual([merged.end, merged.note], [saved.end - 1000, 'My draft']);
+
+  await page.getByText('My draft').click();
+  await note.fill('Dropped');
+  await act({ ...merged, kind: 'save', note: 'Newest' });
+  await go('Load new values');
+  assert.equal(await note.inputValue(), 'Newest');
+  await change.waitFor({ state: 'detached' });
+  await go('Cancel');
+  await dialogsClosed(page);
+
+  await page.getByText('Newest').click();
+  await note.fill('Added back');
   await act({ kind: 'delete', id: saved.id });
-  await dialog.waitFor({ state: 'hidden' });
+  await dialog.getByRole('alert').filter({ hasText: 'was deleted while you were editing' }).waitFor();
+  await go('Save as new entry');
+  await dialogsClosed(page);
+  const added = (await getState(page)).entries.find((row) => row.note === 'Added back');
+  assert.notEqual(added.id, saved.id);
+  assert.deepEqual([added.start, added.end], [merged.start, merged.end]);
 }
 
 // Keep the real renderer, isolated preload, and window lifecycle. Substitute
@@ -205,7 +234,7 @@ export async function checkUnavailableServices(app, page) {
   await page.locator('input[name=day]').fill('2021-01-12');
   await page.getByLabel('Hours', { exact: true }).fill('1');
   await text(/Could not load that week/);
-  await go('Cancel');
+  await discardChanges(page);
   await go('Settings');
   await text('Could not load the backup destination.');
   await go('Integrations');
@@ -295,5 +324,21 @@ export async function checkUnavailableServices(app, page) {
   }
   await send('update-status', { stage: 'current', current: '0.6.0' });
   await page.locator('.update-banner').waitFor({ state: 'detached' });
+  // An available update waits for a click, and its banner stays through the download.
+  const offer = page.getByRole('region', { name: 'Clockstitch update' });
+  await send('update-status', { stage: 'available', current: '0.5.0', latest: '0.6.0' });
+  await offer.getByText('Clockstitch 0.6.0 is available.').waitFor();
+  await offer.getByRole('button', { name: 'Download update', disabled: false }).waitFor();
+  assert.equal(await page.locator('main').evaluate((el) => el.inert), false);
+  await send('update-status', { stage: 'downloading', current: '0.5.0', latest: '0.6.0', progress: 40 });
+  await offer.getByText('Downloading Clockstitch 0.6.0.').waitFor();
+  await offer.getByRole('button', { name: 'Downloading…', disabled: true }).waitFor();
+  // A withdrawn release is a note in Settings, never a failed update.
+  const notice = 'Clockstitch 0.6.0 is no longer the latest release.';
+  await send('update-status', { stage: 'withdrawn', current: '0.5.0', notice, manualDownload: true });
+  await offer.waitFor({ state: 'detached' });
+  await text(notice);
+  assert.equal(await page.getByRole('button', { name: 'Open releases' }).count(), 1);
+  assert.equal(await page.getByRole('button', { name: 'Check for updates' }).count(), 1);
   assert.equal(await page.locator('main').evaluate((el) => el.inert), false);
 }

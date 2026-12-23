@@ -38,7 +38,11 @@ case "${1:-}" in
   osv)
     download google/osv-scanner/releases/download/v2.7.1 "$osv_asset" "$osv_sha"
     chmod +x "$work/$osv_asset"
-    "$work/$osv_asset" scan source --lockfile package-lock.json --lockfile scripts/installers/requirements.txt
+    status=0
+    "$work/$osv_asset" scan source --format json --output-file "$work/osv.json" \
+      --lockfile package-lock.json --lockfile scripts/installers/requirements.txt || status=$?
+    # The gate applies scripts/advisory-exceptions.json and rejects any status but 0 and 1.
+    node scripts/audit-gate.mjs osv "$work/osv.json" "$status"
     ;;
   *) echo 'Usage: bash scripts/security-scan.sh zizmor|osv' >&2; exit 2 ;;
 esac

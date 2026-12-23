@@ -16,11 +16,49 @@ Starting with Clockstitch 0.5.0, you can go straight to the latest release. When
 
 Find the copy in [**Settings → Manage backups**](../screenshots/backups.png). It contains the same time data and preferences as a manual backup. Connection credentials stay out of backups. If you restore a backup, reconnect your assistants. Older builds of Clockstitch cannot open a database with a newer schema.
 
+## Correct a running timer
+
+Select the pencil beside a running timer to change its project, start or note. If you forgot to stop it, enter the time under **Stopped at** to finish it there. **Discard timer** removes it after telling you how much time you’ll lose. You can’t move it to a project that already has a running timer.
+
+To add a note without opening the editor, select **Add note** under the project in Timers or the mini timer. Press Enter to save or Escape to cancel. Stopping the timer in the same window saves the note. An unsaved note stays while you visit other pages.
+
+If you close a form with unsaved changes, or archive a project while editing it, Clockstitch asks before discarding them. If an entry changes elsewhere while you’re editing it, choose **Keep my edits** or **Load new values**.
+
+### Time away from the computer
+
+When you return after 30 minutes locked or asleep with a timer running, Clockstitch asks what to do with that time.
+
+- **Keep time** leaves the timer as it is.
+- **Remove away time** ends the entry when you left and starts a new one from when you returned.
+- **Stop when I left** ends the timer at the time you left.
+
+**Settings → Ask about idle time** starts off. Choose 5 minutes to an hour to be asked after that long without keyboard or mouse input. A shorter setting also applies when the computer is locked or asleep. Calls and videos can count as idle. Clockstitch reads only how long ago the last input was.
+
+### Undo a change
+
+After you start, stop, switch, add, edit, delete or discard, the message offers **Undo** for about 10 seconds. Undoing a stop runs the timer again from its original start, so the time since counts. If you already marked the entry as billed, its charge stays and the time since is unbilled. Only your last change can be undone, and the offer ends when you quit or restore a backup. Assistant changes have [their own undo](#choose-what-each-assistant-can-do).
+
+## Find past work
+
+Choose **Search** in **Time entries**. Every word you type must appear in the note or project name. Capital letters and accents don’t matter. You can also choose a project, including an archived one, and dates. The dates use the day each entry started. The count and total cover every match.
+
+**Start again** on a past entry starts a timer with the same project and note.
+
+## Set your clock and shortcuts
+
+**Settings → Clock** follows your computer or uses a 12-hour or 24-hour clock in the app. In **Add time**, choose **Set end time** to enter when you finished. With a start time, it fills in the duration. With a duration, it moves the suggested start. An end earlier than the start means the next day.
+
+**Settings → Mini timer shortcut** opens the mini timer from any app. It starts off and needs at least two modifier keys and another key. If another app already uses the keys, Clockstitch asks you to choose different ones. **Help → Keyboard shortcuts** lists every shortcut.
+
+## Delete a project
+
+Open a project in **Projects** and choose **Delete**. You can delete only a project without time entries. Its rates, budget and billed work are deleted too, and this cannot be undone. Archive a project with time entries to keep its history.
+
 ## Project billing and hour budgets
 
-Clockstitch shows tracked time only when no active project is billable today. You can set tracked budgets, receive alerts and review extra time. Rates, billing comparisons, earnings and billing exports stay hidden, even when you look at older reports.
+Clockstitch shows tracked time only until you make a project billable. You can set tracked budgets, receive alerts and review extra time without billing.
 
-To start billing, select a project’s name in **Projects**, open [**Billing**](../screenshots/project-billing.png) and turn on **Billable project**. Save your changes. When the effective date arrives, the **Billing** column in Projects and **Settings → Billing** appear automatically. Turning off billing for the last billable project or archiving it hides these views. Your time entries and saved rules stay intact.
+To start billing, select a project’s name in **Projects**, open [**Billing**](../screenshots/project-billing.png) and turn on **Billable project**. Save your changes. When the effective date arrives, the **Billing** column in Projects and **Settings → Billing** appear automatically. Turning off billing for the last billable project or archiving it hides the column. Reports still show billing for dates when a project was billable, including archived projects.
 
 Select the budget meter or **Set budget** to open [**Budget**](../screenshots/project-budget.png). Edit the project name in **Details**. Billing and Budget show the name in the title. You can switch sections and save all changes at once.
 
@@ -41,11 +79,21 @@ Choose a preset or a whole number of minutes from 1 to 1,440. Nearest rounds tie
 | Project day | Add the 26 minutes, then round once to 30 minutes. |
 | Time entry | Round each call separately, for 90 minutes in total. |
 
-Tracked time splits at local midnight. With per-entry rounding, a call from 11:55 PM to 12:05 AM counts as five tracked minutes each day and one 30-minute charge on the start date, at that date’s rate. Project-day rounding groups each day’s share separately. Weeks and months add up the calculated charges without rounding them again.
+Tracked time splits at midnight in the billing time zone. With per-entry rounding, a call from 11:55 PM to 12:05 AM counts as five tracked minutes each day and one 30-minute charge on the start date, at that date’s rate. Project-day rounding groups each day’s share separately. Weeks and months add up the calculated charges without rounding them again. **Mark as billed** includes the whole charge with its start date, so a billed period can end the next day.
 
 When adding or editing time, choose **Override** and enter whole billable minutes, including zero. **Reset to automatic** removes the exception. With project-day rounding, overrides appear separately as **Manual**. The other entries are rounded together.
 
 In **Time entries**, select **By day** in the **Billable** column to see the calculation. When several entries share a charge, the most recent one shows the **day total** and the entry count. Earlier rows say **Included in daily total**. Select the count or that label to see the same calculation. For entries under a minute, the duration editor shows the recorded seconds even when the hours and minutes are zero. The list, timeline and editors show time only. Open **Reports** to see earnings and amounts pending review.
+
+### Keep past amounts unchanged
+
+**Mark as billed** on a report saves its charges as they are, for the projects you choose. Later changes to entries, rates, rounding or reviews won’t change those amounts. Stop running timers and review overages first. If you mark a period that includes today, time you track afterward stays unbilled, even if you extend an entry you already billed. Manual billable time counts once, even when an entry is partly in a billed period.
+
+A row shows **Billed**, **Partly billed** or **Changed**. **Changed** means the entries inside the billed time differ from what you billed. Time added outside it shows as unbilled. Select **Show changes** above the list to see the difference. **Unmark** removes the saved charges and calculates them again from your current entries. If an assistant wants to add time to a billed day, Clockstitch asks you first and says why.
+
+Billing dates use the **Billing time zone** in **Settings**. Clockstitch saves your computer’s time zone when you first set up billing or a budget, so travel doesn’t move work to another day or change past amounts. If your computer has only a fixed offset, Clockstitch saves that offset, such as UTC−3. If you change it, unbilled work is calculated again. When it differs from your computer’s time zone, Reports names it.
+
+Changing **Start weeks on Sunday** affects weekly budgets from the next new week. Past weeks keep their dates. The shortened week in between keeps its full allowance.
 
 ### Watch a budget
 
@@ -57,7 +105,7 @@ While a timer runs, the meter previews what stopping now would use and can warn 
 
 Changing the limit starts a new set of alerts. If you’ve passed several thresholds, Clockstitch sends the most urgent alert once, then watches for later crossings. Editing a rate or reopening the app keeps the alert history for that period.
 
-Turn on **Send desktop alerts** to receive warnings while Clockstitch is running in the background. Select **Test alert** to check delivery without changing tracked time or using up a budget warning. If the alert doesn’t appear, check the app’s notification permission and your system’s focus settings.
+**Send desktop alerts** is on for new budgets, so you receive warnings while Clockstitch runs in the background. Alerts inside the app stay until you dismiss them. Select **Test alert** to check delivery without changing tracked time or using up a budget warning. If the alert doesn’t appear, check the app’s notification permission and your system’s focus settings.
 
 - **Warn only** keeps the whole bill.
 - **Flag for review** on a tracked budget highlights the extra time. Choose **Mark reviewed** to acknowledge it. Charges stay the same.
@@ -68,13 +116,17 @@ For example, 19 hours plus three six-minute calls gives 19h 18m tracked. Roundin
 
 ### Read and share a report
 
-Choose **Day**, **Week** or **Month** in **Reports**, then pick a date. When a project has billing or a budget, Reports opens on **Month** by default. With billing active, use **Tracked**, **Billable** or **Estimated** under **Hours compared** to sort projects. Select the same heading again to reverse the order.
+Choose **Day**, **Week**, **Month** or **Custom** in **Reports**, then pick a date. When a project has billing or a budget, Reports opens on **Month** by default. With billing active, use **Tracked**, **Billable** or **Estimated** under **Hours compared** to sort projects. Select the same heading again to reverse the order.
+
+**Custom** starts on last month. Click the dates to choose a range such as **Last 14 days** or **This quarter**, or fill in **From** and **To** and choose **Show dates**. Both dates are included, for up to 366 days. The arrows move by the same number of days, or by whole months when the range is whole months. Custom dates show totals and the project list without a chart.
+
+Open **Report options** beside the export button to choose **Projects**. With none selected, the report includes them all. Archived projects appear when they have work in those dates. The choice applies to every period, the CSV and **Mark as billed**, and stays until you close the app.
 
 **Tracked hours** adds up all projects. When timers overlap, a note shows how much time the overlap added. If the elapsed and tracked totals differ at minute precision, the note also shows the elapsed time. For example, two projects running from 9 to 10 give you two tracked hours and one hour elapsed.
 
 Open a project row to inspect its details. Opening another project closes the first one. On narrow screens, expand a project to see its billing details. When billing is on, each budget bar says whether it counts tracked or billable hours. It shows the full amount over the limit. The review banner shows only the time still awaiting a decision.
 
-- **Day** lists the individual time entries with their times, notes and durations. An overnight entry shows only the time worked on the selected day. The budget bar shows how much of the project’s allowance remains.
+- **Day** lists the individual time entries with their times, notes and durations. Select an entry to edit it. An overnight entry shows only the time worked on the selected day. The budget bar shows how much of the project’s allowance remains.
 - **Week** and **Month** show the budget chart and alert thresholds inside the project row. Use **Daily breakdown** to open a day. Projects with budgets but no time in the report appear below the tracked projects.
 - A budget follows its own reset dates. A weekly budget can include work from the previous month. The chart counts completed work through today or the end of the selected report, whichever came first. It includes time beyond a billing cap. The dates beside the thresholds show when usage reached each percentage of the displayed limit.
 
@@ -90,9 +142,11 @@ On **Month**, choose **Project mix** beside **6-month trend** to see each projec
 
 Earnings charts compare one currency at a time. Running timers contribute tracked time. Unpriced work and pending billable overages stay out of earnings. Estimates do not record payments. For the current month, the projection uses each active project’s average calculated hours per calendar day through today, then applies scheduled rates and available billable allowances to the remaining days. There is no currency conversion.
 
-When billing is inactive, **Export time CSV** saves tracked hours by project and local date for the selected day, week or month. Overnight work splits at midnight. This summary leaves out notes. Use **Settings → Data & backups → Export CSV** for all entries with timestamps and notes.
+When billing is inactive, **Export time CSV** saves tracked hours by project and local date for the selected dates. Overnight work splits at midnight. This summary leaves out notes unless you include them. Use **Settings → Data & backups → Export CSV** for all entries with timestamps and notes.
 
-**Export billing CSV** uses the same calculations as the selected report. Calculated hours show time before a hard cap. Eligible hours are the portion included after caps, exclusions and pending billable reviews. Daily rounding produces a project-day row. Notes stay out of this export.
+**Export billing CSV** uses the same calculations as the selected report. Calculated hours show time before a hard cap. Eligible hours are the portion included after caps, exclusions and pending billable reviews. Daily rounding produces a project-day row. **Billed status** says whether the work is billed, changed since billing or unbilled.
+
+Notes stay out of report exports unless you turn on **Report options → Include notes in the CSV**. Check them before you share the file. A project-day row lists the different notes behind it. Notes turn off again when you leave Reports.
 
 Select **Hide amounts** on Reports before screen sharing. This also turns on **Settings → Billing → Hide financial amounts**. Rates and earnings disappear, and you can still compare hours and budgets. **Export hours CSV** omits rates, currencies and monetary values. Turn amounts back on for a priced file. Full backups still contain rates. The ordinary [transfer CSV](#move-projects-and-entries-with-csv) keeps original timestamps and notes and omits billing details. Connected assistants do not receive rates, estimates or billing overrides.
 
@@ -100,13 +154,13 @@ Select **Hide amounts** on Reports before screen sharing. This also turns on **S
 
 Open **Settings → Manage backups**. Clockstitch saves your work immediately in SQLite. It checks for changes at launch, every 30 seconds while running and when you quit. While a timer is active, it also makes an hourly backup. Backups require no account, network or background service. Each computer has its own history.
 
-- **Back up now** saves a separate, verified SQLite file even while timers are running. It includes projects, archived projects, project order, time entries, notes, rates, billing rules, hour budgets, manual overrides, review decisions and display preferences.
-- **Open folder** opens the `Backups` folder beside the local database. Clockstitch keeps the 10 newest automatic files plus the latest one from each of the most recent 30 days with backups. Manual, **Before update**, **Before import** and **Before restore** copies stay until you confirm deletion. Automatic copies are managed by retention.
+- **Back up now** saves a separate, verified SQLite file even while timers are running. It includes projects, archived projects, project order, time entries, notes, rates, billing rules, hour budgets, manual overrides, review decisions, billed charges and display preferences. After you set up a rate or budget, older versions of Clockstitch can’t open new backups.
+- **Open folder** opens the `Backups` folder beside the local database. Clockstitch keeps the 10 newest automatic files, the latest one from each of the last 48 hours and the latest one from each of the most recent 30 days with backups. Manual, **Before update**, **Before import** and **Before restore** copies stay until you confirm deletion. Automatic copies are managed by retention.
 - **Restore** previews a saved file. **Restore from file** opens a copy you moved elsewhere, including a backup from your other computer. Restoring replaces the local history. It does not merge two histories.
 
 Check the date, project and time entry counts, and running timers before choosing **Restore backup**. A timer that was running in the backup ends at the backup time by default. Choose **Keep running** only if you want all the elapsed time since then counted. Restoring turns off local connector access. You can enable it again in **Settings → Integrations**.
 
-Clockstitch verifies the backup again and saves a **Before restore** copy of your current work before making changes. If either check fails, it leaves your current records alone. To undo a restore, select the corresponding **Before restore** copy and review it. If the live database is unreadable and SQLite reports corruption at startup, choose **Choose a backup…**. After confirmation Clockstitch puts the damaged files in a separate `Recovery-` folder in the data directory and starts from the selected backup.
+Clockstitch verifies the backup again and saves a **Before restore** copy of your current work before making changes. If either check fails, it leaves your current records alone. To undo a restore, select the corresponding **Before restore** copy and review it. If some of your saved data is damaged, Clockstitch says so. Choose **Review latest backup**, or **Choose a backup…** if the app cannot open. After confirmation Clockstitch puts the damaged files in a separate `Recovery-` folder in the data directory and starts from the selected backup.
 
 **Protect against drive failure.** The automatic files share the drive with the database. Use **Back up now → Open folder** and copy the new manual `.sqlite` file to a separate private drive periodically. The files include notes and any rates and have no separate encryption. Only restore files you trust.
 
@@ -114,7 +168,7 @@ Clockstitch verifies the backup again and saves a **Before restore** copy of you
 
 1. Set up your sync app and create a private folder on this computer. Use a separate folder for each computer. Backup files include notes and any rates and have no separate encryption.
 2. In **Settings → Backup destination → Choose folder**, select that folder. Review the path and cleanup choice, then select **Save copies**. Clockstitch makes a manual backup immediately and copies new verified snapshots there. Earlier backups stay local.
-3. Check **Last copied to folder** in Settings. This confirms a local file copy. Check OneDrive or Google Drive for upload progress. If the folder is unavailable, Clockstitch keeps working locally and retries on its regular checks while the source files are retained.
+3. Check **Last copied to folder** in Settings. This confirms a local file copy. Check OneDrive or Google Drive for upload progress. If the folder is unavailable or stops responding, Clockstitch keeps working locally and retries on its regular checks while the source files are retained.
 4. To recover data, use **Settings → Manage backups → Restore from file**. The picker starts in the selected folder. Make the file available offline if needed. Check the preview before restoring.
 
 Recommended cleanup keeps the five newest automatic copies and the last copy from each of seven previous active days, up to 12 per configuration. Only verified automatic copies tracked by this computer are eligible. Manual, before-import and before-restore copies stay until you remove them. With cleanup off, copies accumulate. **Stop copying** or switching to another folder ends retries and cleanup for the previous folder without deleting its files. The live database and local backup schedule stay on this computer.
@@ -125,9 +179,9 @@ Recommended cleanup keeps the five newest automatic copies and the last copy fro
 
 **Settings → Export CSV** saves all projects, including archived and empty ones, and their time entries. It includes notes. Running timers export through the time of export. Exports preserve instant stops and timers started in the same millisecond as the export. Keep the `Running` column to import zero-length snapshots. Manually added entries need a positive duration. The file uses UTF-8, quoted fields and UTC timestamps. Protect it like a backup.
 
-**Settings → Import CSV** lets you pick a file up to 64 MB and review counts before merging. Clockstitch matches projects by name, preserves existing settings, skips duplicate entries and imports sessions as stopped. It rejects invalid dates, future entries and conflicts within a project. A failed import leaves the history intact. To undo a merge, open **Manage backups** and restore the **Before import** copy. Use a full backup to move preferences and active timers.
+**Settings → Import CSV** lets you pick a file up to 64 MB and review counts before merging. Clockstitch matches projects by name, preserves existing settings, skips duplicate entries and imports sessions as stopped. A row exported from a running timer matches the entry with the same project, start and note, even if you have stopped it since. It rejects invalid dates, future entries and conflicts within a project, and names the record and dates that overlap. A failed import leaves the history intact. To undo a merge, open **Manage backups** and restore the **Before import** copy. Use a full backup to move preferences and active timers.
 
-For a project list, use only the `Project` column. For time entries include both `Start` and `End` in ISO 8601 with a time zone. Blank dates and notes add a project without any time. Optional columns are `Note`, `Color` (0–6), `Icon` (0–7), `Pinned`, `Archived` and `Running` (flags use 0 or 1). Imported projects join the bottom of the list. `Pinned` is kept for older files and no longer changes the order. Example file
+For a project list, use only the `Project` column. For time entries include both `Start` and `End` in ISO 8601 with a time zone. Blank dates and notes add a project without any time. Optional columns are `Note`, `Color` (0–11), `Icon` (0–23), `Pinned`, `Archived` and `Running` (flags use 0 or 1). Imported projects join the bottom of the list. `Pinned` is kept for older files and no longer changes the order. Example file
 
 ```csv
 Project,Start,End,Note
@@ -154,21 +208,25 @@ Keep the setup for each connection private. Its profile selects a credential sto
 
 | Permission | What happens |
 | --- | --- |
-| Read only | The assistant can list active projects, check running timers and read totals and hour budgets. |
-| Ask every time | Clockstitch asks you to approve each change within 45 seconds. |
-| Allow routine changes | The assistant can add completed time with a note, start and stop timers and create stopped projects automatically. Clockstitch asks before overlaps, edits, deletions and CSV transfers. |
+| Read only | The assistant can list active projects, check running timers, list time entries and read totals and hour budgets. It can see that an entry has a note, but not what the note says. |
+| Ask every time | Clockstitch asks you to approve each change within three minutes. |
+| Allow routine changes | The assistant can add completed time and notes, start and stop timers and create stopped projects automatically. Clockstitch asks before overlaps, edits, deletions, CSV transfers and time added more than 14 days back. It also asks about each change after 100 in an hour or 300 in a day. |
 
 Try “Add two hours to Studio for yesterday.” Clockstitch finds a free interval for that project, using the same rules as **Add time**. It asks before counting time that overlaps another project. Two entries on the same project cannot overlap. Your assistant may also ask for its own permissions.
 
-Ask for a note to record what you did, such as “Stop Studio and note that the login fix is done.” The note appears in the approval request. Clockstitch adds it below any note already on the timer and removes line breaks and invisible characters. Notes hold up to 500 characters. Assistants can write notes but can’t read them back.
+Ask for a note to record what you did, such as “Stop Studio and note that the login fix is done.” The note appears in the approval request. When a timer stops, the note goes below any note already on it. Clockstitch removes line breaks and invisible characters. Notes hold up to 500 characters. Assistants can write notes but can’t read them back.
 
 For totals, try “How many hours did I spend on each project in March?” or “How much of the Studio budget is left?” Assistants see project names, tracked hours and hour budgets. They never see rates or earnings.
 
-**Recent activity** shows the last 30 project and time changes from local clients. Use **Undo** for an automatic change while the affected records are still unchanged. Undoing a start removes the running session. Undoing a stop counts all time since the stop and removes the note that came with it. If that would count time for two projects at once, Clockstitch asks you to confirm. Undo is unavailable if the same project has a later entry or a timer started since the stop is still running. A new project must be empty to undo its creation.
+When a request arrives while you’re working in another app, Clockstitch sends a notification without taking the keyboard. Select it to review the request.
+
+**Recent activity** shows recent project and time changes from local clients. Choose **Show more** for older ones. Use **Undo** for an automatic change from the last 7 days while the affected records are still unchanged. Undoing a start removes the running session. Undoing a stop counts all time since the stop and removes the note that came with it. If that would count time for two projects at once, Clockstitch asks you to confirm. Undo is unavailable if the same project has a later entry or a timer started since the stop is still running. A new project must be empty to undo its creation.
+
+To reverse a batch, choose **Undo several**. It removes one assistant’s automatic changes since a time you choose. It shows the counts first and leaves out records that have changed since. Timers that the assistant only stopped stay stopped.
 
 **Disconnect** revokes one connection. If you have several, **Disconnect all assistants** revokes them together. Disconnecting the last assistant turns local access off. Your projects and time entries stay in place.
 
-If an assistant retries an add-time request with the same ID on the same connection, Clockstitch prevents a duplicate even after you undo it or it leaves Recent activity. Restoring a backup clears local activity and the record of previous requests.
+If an assistant retries an add-time request with the same ID on the same connection, Clockstitch returns the original entry and adds nothing. If you deleted or undid that entry, it says so and still adds nothing. Restoring a backup clears local activity and the record of previous requests.
 
 **Having trouble?** Open **Set up** beside the assistant, expand **Can’t connect?** or **Local commands and permissions**, then choose **Test local helper**. This checks the connection on your computer without reading project data. Your assistant still needs to send its own request to show **Connected this session**.
 
@@ -178,7 +236,7 @@ If an assistant retries an add-time request with the same ID on the same connect
 
 Turn on **Settings → Time tracking → Long timer reminders** to hear about a timer you may have forgotten. The limit starts at 2 hours and goes from 30 minutes to 12 hours. Reminders are off until you turn them on.
 
-- **On your computer.** A notification asks “Still working on Studio?” when a timer passes the limit. Select it to open Clockstitch. Use **Test alert** to check delivery. Notifications wait while the computer is locked or asleep. After 30 minutes or more away, Clockstitch asks about the time you were away instead.
+- **On your computer.** A notification asks “Still working on Studio?” when a timer passes the limit. Select it to open Clockstitch. Use **Test alert** to check delivery. Notifications wait while the computer is locked or asleep. After 30 minutes or more away, or the shorter time you chose for **Ask about idle time**, Clockstitch asks about the time you were away instead.
 - **In your assistant.** Every connected assistant gets the reminder with its next successful reply. An idle Codex or Gemini CLI session can’t be woken.
 - **In Claude Code.** An optional hook wakes Claude at the limit, even when the session is idle.
 
@@ -199,29 +257,42 @@ The hook runs a small background helper of about 50 MB in each open session and 
 
 For [Codex](https://learn.chatgpt.com/docs/extend/mcp), [Claude Code](https://code.claude.com/docs/en/mcp) and [Gemini CLI](https://geminicli.com/docs/tools/mcp-server/), choose the corresponding assistant and **Copy install command**. Run it in PowerShell on Windows or Terminal on Mac with the matching CLI installed. It registers a separate local server in the user's configuration. Keep the command private. Restart the client and ask it to check your Clockstitch timers.
 
+For Claude Desktop, Cursor and VS Code, choose the assistant, then **Open in** that app. The app shows what it will add and asks first. If nothing opens, use **Advanced setup with MCP**.
+
 For other local clients, choose **Other assistant**, then **Set up → Advanced setup with MCP → Copy MCP config**. Add the `clockstitch` server to the client’s existing `mcpServers` object, keeping other servers. For separate fields, use the exact command, arguments and environment from the configuration, including `CLOCKSTITCH_PROFILE`. If the server name is already taken, use a different server name in the client. Restart the client and call `running_timers`. The client must support local stdio servers on the same computer. Clockstitch has no remote endpoint.
 
 | MCP tool | Helper arguments | What it returns |
 | --- | --- | --- |
 | Helper only | `ping` | Confirms the named profile works without reading data or marking the assistant connected. |
-| Helper only | `check` | Current access, today, yesterday and local time zone. Excludes project and timer data. |
+| `get_context` | `check` | Current access, today, yesterday, local time zone and first day of the week. Excludes project and timer data. |
 | Helper only | `remind` | Used by the [Claude Code hook](#wake-claude-code). Waits until a timer passes your limit, prints the reminder to stderr and exits with code 2. |
 | `list_projects` | `projects` | Active project names, IDs and timer status |
 | `running_timers` | `status` | Running projects and UTC start times |
-| `time_report` with `period` set to `today`, `week` or `month`, or with `from` and `to` dates | `report today`, `report week`, `report month` or `report YYYY-MM-DD YYYY-MM-DD` | Start and end instants, elapsed milliseconds, project milliseconds and per-project totals. Local dates include both ends and cover up to 366 days. Weeks start on Monday unless **Start weeks on Sunday** is enabled in Settings. |
+| `time_report` with `period` set to `today`, `week` or `month`, or with `from` and `to` dates | `report today`, `report week`, `report month` or `report FROM TO` | Start and end instants, elapsed milliseconds, project milliseconds and per-project totals. Local dates include both ends and cover up to 366 days. Weeks start on Monday unless **Start weeks on Sunday** is enabled in Settings. |
 | `project_budgets` | `budgets` | Current hour budgets for active projects, with the period, whether it counts tracked or billable time, and limit, used and remaining milliseconds. Excludes rates and earnings. |
+| `list_entries` with `from`, `to` and optional `projectId` and `limit` | `entries FROM TO [PROJECT_ID]` | Entries from up to 31 days, newest first, with IDs, UTC times and whether each has a note. Returns 100 by default and 200 at most, and says how many it left out. Includes archived projects. |
 | `create_project` with `name` | `create "Project name"` | New project ID and stopped status |
-| `add_time` with `projectId`, `date`, `minutes`, `requestId` and an optional `note` | `add ID YYYY-MM-DD MINUTES REQUEST_ID --note "Text"` | Chosen UTC start, end, project ID and entry ID. Use whole minutes and a new alphanumeric request ID per addition. Reuse it on retries to prevent duplicates. |
-| `edit_time` with `entryId` and `minutes` | `edit ENTRY_ID MINUTES` | After approval, changes a completed entry’s duration. Keeps its start and note. |
+| `add_time` with `projectId`, `date`, `minutes`, `requestId` | `add ID YYYY-MM-DD MINUTES REQUEST_ID` | Chosen UTC start, end, project ID and entry ID. Use whole minutes and a new alphanumeric request ID per addition. Reuse it on retries to get the original entry back. Accepts a note. |
+| `edit_time` with `entryId` and `minutes`, `note` or both | `edit ENTRY_ID [MINUTES]` | After approval, changes a completed entry’s duration or replaces its note. Keeps its start. An empty note removes the current one. |
 | `delete_time` with `entryId` | `delete ENTRY_ID` | After approval, removes the completed entry and its note. |
 | `export_csv` | `export` | Counts after you choose a destination or a cancellation result |
 | `import_csv` | `import` | Counts after local review or a cancellation result |
-| `start_timer` with numeric `projectId` | `start ID` | Result of the start or an unchanged status |
-| `stop_timer` with numeric `projectId` and an optional `note` | `stop ID --note "Text"` | Result of the stop or an unchanged status |
+| `start_timer` with numeric `projectId` | `start ID` | The new entry and any timer stopped by a switch, or an unchanged status. Accepts a note. |
+| `stop_timer` with numeric `projectId` | `stop ID` | The completed entry or an unchanged status. Accepts a note, which goes below any existing one. |
+
+Add `--note "TEXT"` to the end of `add`, `edit`, `start` or `stop` to include a note of up to 500 characters.
 
 While long timer reminders are on, a successful result can also include `reminder`, a short text with the project names, IDs and running time.
 
-**Copy test command** gives a shell command for macOS or PowerShell on Windows. Replace the final `status` with the appropriate helper arguments. The MCP server and the command use the same local service. No client can choose the overlap policy on your behalf. Approval is single-use and expires after 45 seconds. Requests are canceled on disconnect, rejection, revocation or a conflicting local change.
+**Copy test command** gives a shell command for macOS or PowerShell on Windows. Replace the final `status` with the appropriate helper arguments. The MCP server and the command use the same local service. No client can choose the overlap policy on your behalf. Approval is single-use and expires after three minutes. Requests are canceled on disconnect, rejection, revocation or a local change that affects them.
+
+## If your computer’s clock changes
+
+Timers use your computer’s date and time. If the clock is set back while a timer runs and Clockstitch has been open since it started, stopping the timer keeps the time it counted and moves the start earlier. A message asks you to check the entry. If Clockstitch can’t tell how long the timer ran, it asks you to correct the clock or edit the entry. When your time zone changes, day and week totals update within a minute.
+
+## Copy diagnostics for a bug report
+
+**Settings → Copy diagnostics** copies the app version, your operating system and recent crash and storage errors. It leaves out error messages, project names, notes and folder paths. Nothing is sent. Read the text before you paste it into a report.
 
 ## Storage and access
 
@@ -230,4 +301,4 @@ Each computer has its own SQLite database. Only backup copies can be synced thro
 - Windows uses `%LOCALAPPDATA%\Clockstitch Time Tracker\clockstitch.sqlite`.
 - macOS uses `~/Library/Application Support/Clockstitch Time Tracker/clockstitch.sqlite`.
 
-Keep the data directory private. The app uses the permissions of your OS account. The local helper starts accepting requests only after you confirm a connection. Each request needs a valid profile to read project names, timers, totals and hour budgets or request changes. The helper omits notes and offers no backup or restore commands. Other programs running as you may already have direct access to your files. The helper communicates through a per-launch local socket or named pipe.
+Keep the data directory private. The app uses the permissions of your OS account. The local helper starts accepting requests only after you confirm a connection. Each request needs a valid profile to read project names, timers, time entries, totals and hour budgets or request changes. The helper never returns the text of a note and offers no backup or restore commands. Other programs running as you may already have direct access to your files. The helper communicates through a per-launch local socket or named pipe.

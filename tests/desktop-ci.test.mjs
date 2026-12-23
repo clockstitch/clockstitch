@@ -66,6 +66,7 @@ test('pull requests run the installer tier only when labeled or when packaging c
     'scripts/installers/mac.mjs',
     'src/install-update.ts',
     'src/updates.ts',
+    'src/main/updater.ts',
     'tests/windows-lifecycle.mjs',
     '.github/workflows/desktop.yml',
   ]) {

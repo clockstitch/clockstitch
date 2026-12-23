@@ -4,7 +4,7 @@
 
 - Clockstitch must be open on the same computer as the assistant. It has a local stdio MCP server and a command-line helper, with no remote endpoint.
 - The user connects each assistant in Settings → Integrations and gives it one permission: Read only, Ask every time (the default) or Allow routine changes.
-- Overlaps, edits, deletions and CSV transfers always need the user’s approval. Requests expire after 45 seconds.
+- Overlaps, edits, deletions and CSV transfers always need the user’s approval. A request expires if the user doesn’t answer in time.
 - MCP tools: list_projects, running_timers, time_report, create_project, add_time, edit_time, delete_time, start_timer, stop_timer, import_csv and export_csv.
 - Clockstitch doesn’t monitor apps or agent sessions. The user or a connected assistant starts and stops each timer. Tool responses leave out notes.
 
@@ -14,5 +14,6 @@
 - [Connect a local MCP client](https://github.com/clockstitch/clockstitch/blob/main/docs/guide.md#connect-a-local-mcp-client): Tools, arguments and results.
 - [Assistant skill](https://github.com/clockstitch/clockstitch/blob/main/skills/clockstitch/SKILL.md): Instructions an assistant can follow to log time safely.
 - [User guide](https://github.com/clockstitch/clockstitch/blob/main/docs/guide.md): Local backups, CSV transfers, billing and budgets.
+- [Billing and hour budgets](https://github.com/clockstitch/clockstitch/blob/main/docs/guide.md#project-billing-and-hour-budgets): Rates, rounding, currencies, budget alerts, overage review and month reports.
 - [How it works](https://clockstitch.com/#assistants): What to ask and how overlapping timers affect daily totals.
 - [Frequently asked questions](https://clockstitch.com/#faq): Supported assistants, running timers, correcting entries and working offline.

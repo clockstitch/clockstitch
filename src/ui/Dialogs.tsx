@@ -1,11 +1,20 @@
 import { colors, symbolNames, projectDefaults } from '../project-style';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type FormEvent } from 'react';
-import { X, Clock3, CalendarDays, NotebookPen, TriangleAlert, ArrowRightLeft, Play } from 'lucide-react';
-import { type Choice, type Entry, type Project, dayStart, weekStart, ordered } from '../model';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  Clock3,
+  ClockCheck,
+  CalendarDays,
+  NotebookPen,
+  TriangleAlert,
+  ArrowRightLeft,
+  Play,
+} from 'lucide-react';
+import { type Choice, type Entry, type Project, dayStart, weekStart, ordered, routineLimits } from '../model';
 import {
   minute,
   splitDuration,
   durationMs,
+  endAfter,
   suggestRange,
   editBounds,
   planDurationEdit,
@@ -14,13 +23,16 @@ import {
 } from '../duration';
 import { readLocal } from '../time-format';
 import { BillingFields } from './BillingSettings';
+import { Dialog, ErrorLine, useUnsaved } from './Dialog';
+import { EntryChanged, type EntryPart } from './EntryChanged';
+import { LiveEditor } from './LiveEditor';
 import { BillableField, invalidMinutes } from './Billing';
+import { billedDuring } from '../billing';
 import type { BillingChange } from '../billing-model';
 import {
   type UI,
   type Editor,
   api,
-  compact,
   style,
   symbols,
   local,
@@ -28,62 +40,30 @@ import {
   running,
   clock,
   dateLabel,
+  dateTime,
   span,
 } from './shared';
+import { DeleteProject } from './DeleteProject';
+import { ProjectFilter, useProjectFilter } from './ProjectFilter';
+import { ShortcutsDialog } from './Shortcuts';
+import { DateTimeInput, TimeInput } from './TimeInput';
+export { Dialog } from './Dialog';
 
-export function Dialog({
-  title,
-  close,
-  children,
-  warning = false,
-}: {
-  title: string;
-  close: () => void;
-  children: ReactNode;
-  warning?: boolean;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    const previous = document.activeElement;
-    const el = ref.current!;
-    el.showModal();
-    el.querySelector<HTMLElement>('[data-initial]')?.focus();
-    return () => {
-      el.close();
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
-      queueMicrotask(() => {
-        if (document.activeElement === document.body && !document.querySelector('dialog[open]')) {
-          const fallback = compact ? 'main .runinfo' : 'main h1';
-          document.querySelector<HTMLElement>(fallback)?.focus({ preventScroll: true });
-        }
-      });
-    };
+// One request can replace another at any moment. Ignore a click that was meant for
+// whatever was here before. Denying always works at once.
+function useSettled() {
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(true), 800);
+    return () => clearTimeout(timer);
   }, []);
-  return (
-    <dialog
-      aria-label={title}
-      ref={ref}
-      className={'panel ' + (warning ? 'warning' : '')}
-      onCancel={(e) => {
-        e.stopPropagation();
-        e.preventDefault();
-        close();
-      }}
-    >
-      <div className="heading">
-        <h2>{title}</h2>
-        <button className="iconbutton" title="Close" onClick={close}>
-          <X />
-        </button>
-      </div>
-      {children}
-    </dialog>
-  );
+  return settled;
 }
 export function ConfirmStart({
   ui,
   name,
   source,
+  note,
   choose,
   cancel,
   disconnect,
@@ -91,10 +71,14 @@ export function ConfirmStart({
   ui: UI;
   name: string;
   source?: string;
-  choose: (choice: Choice) => void;
+  note?: string;
+  choose: (choice: Choice, remember: boolean) => void;
   cancel: () => void;
   disconnect?: () => void;
 }) {
+  const [remember, setRemember] = useState(false);
+  const settled = useSettled();
+  const waiting = !!source && !settled;
   const active = running(ui.state);
   const names = useMemo(() => new Map(ui.state.projects.map((p) => [p.id, p.name])), [ui.state.projects]);
   return (
@@ -123,12 +107,22 @@ export function ConfirmStart({
         {source ? '.' : '?'}{' '}
         {active.length > 1 ? 'Switching stops all running timers.' : 'Switching stops the current timer.'}
       </p>
+      {note && <ProposedNote text={note} />}
+      {!source && (
+        <label className="check remember">
+          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+          <span>
+            Remember my choice
+            <small>Change it anytime in Settings → Time tracking.</small>
+          </span>
+        </label>
+      )}
       <div className="choices">
-        <button className="primary" onClick={() => choose('parallel')}>
+        <button className="primary" disabled={waiting} onClick={() => choose('parallel', remember)}>
           <Play />
           {active.length > 1 ? 'Run all together' : 'Run both'}
         </button>
-        <button className="outline" onClick={() => choose('switch')}>
+        <button className="outline" disabled={waiting} onClick={() => choose('switch', remember)}>
           <ArrowRightLeft />
           {active.length > 1 ? 'Stop all & switch' : 'Switch projects'}
         </button>
@@ -144,26 +138,53 @@ export function ConfirmStart({
     </Dialog>
   );
 }
+function ProposedNote({ text }: { text: string }) {
+  return (
+    <div className="request-note">
+      <small>Note</small>
+      <p>
+        <bdi>{text}</bdi>
+      </p>
+    </div>
+  );
+}
+function remaining(ms: number) {
+  const seconds = Math.max(0, Math.ceil(ms / 1000));
+  return seconds < 60 ? seconds + 's' : Math.floor(seconds / 60) + 'm ' + (seconds % 60) + 's';
+}
 export function RequestDialog({ ui }: { ui: UI }) {
   const r = ui.state.pending!;
+  const settled = useSettled();
   const name = 'projectId' in r ? ui.state.projects.find((x) => x.id === r.projectId)!.name : '';
-  const time = (ms: number) => new Date(ms).toLocaleString();
-  const note = r.op === 'add' || r.op === 'stop' ? r.note : undefined;
-  const hasNote =
-    r.op === 'stop' && !!ui.state.entries.find((e) => e.end === null && e.projectId === r.projectId)?.note;
+  const time = dateTime;
   const answer = (decision: Choice | 'allow' | 'deny' | 'disconnect') =>
-    ui.act({ kind: 'answer', request: r.id, decision });
+    void ui.act({ kind: 'answer', request: r.id, decision });
   if (r.op === 'start' && running(ui.state).length)
     return (
       <ConfirmStart
         ui={ui}
         name={name}
         source={r.source}
+        note={r.note}
         choose={answer}
         cancel={() => answer('deny')}
         disconnect={() => answer('disconnect')}
       />
     );
+  const note = 'note' in r ? r.note : undefined;
+  const addsNote =
+    r.op === 'stop' &&
+    !!note &&
+    !!ui.state.entries.find((e) => e.end === null && e.projectId === r.projectId)?.note;
+  const billed =
+    r.op === 'add' || r.op === 'delete' || (r.op === 'edit' && r.end !== r.previousEnd)
+      ? billedDuring(
+          ui.state.billing,
+          r.projectId,
+          r.start,
+          r.op === 'add' ? r.end : Math.max(r.end, r.previousEnd),
+        )
+      : undefined;
   return (
     <Dialog
       title={
@@ -199,7 +220,7 @@ export function RequestDialog({ ui }: { ui: UI }) {
             </b>
             .<br />
             {time(r.start)} – {time(r.end)} ({span(r.end - r.start)}).
-            {r.op === 'add' && r.overlap && (
+            {r.op !== 'delete' && r.overlap && (
               <>
                 <br />
                 This overlaps another project. Both projects will count the shared time.
@@ -208,7 +229,18 @@ export function RequestDialog({ ui }: { ui: UI }) {
             {r.op === 'edit' && (
               <>
                 <br />
-                Current end time is {time(r.previousEnd)}. The note stays unchanged.
+                {r.end === r.previousEnd
+                  ? 'The time stays unchanged.'
+                  : `Current end time is ${time(r.previousEnd)}.`}{' '}
+                {note === undefined
+                  ? 'The note stays unchanged.'
+                  : r.replacesNote
+                    ? note
+                      ? 'The note below replaces the current note.'
+                      : 'This removes the current note.'
+                    : note
+                      ? 'The note is set to the text below.'
+                      : 'There is no note to remove.'}
               </>
             )}
             {r.op === 'delete' && (
@@ -234,15 +266,29 @@ export function RequestDialog({ ui }: { ui: UI }) {
             The helper only receives a summary.
           </>
         )}
-        {note && (
+        {addsNote && (
           <>
             <br />
-            {hasNote ? 'Adds to the current note:' : 'Note:'} <bdi>{note}</bdi>
+            The note below is added to the current note.
           </>
         )}
       </p>
+      {note && <ProposedNote text={note} />}
+      {billed && (
+        <p className="dialogcopy">
+          {billed === 'time'
+            ? 'You already marked this period as billed. The billed charges stay the same, and Reports will show that its entries changed.'
+            : 'You already marked another part of this day as billed. The billed charges stay the same.'}
+        </p>
+      )}
+      {r.limited && (
+        <p className="dialogcopy">
+          This assistant reached its limit of {routineLimits.hour} automatic changes an hour or{' '}
+          {routineLimits.day} a day, so Clockstitch is asking you.
+        </p>
+      )}
       <div className="toolbar">
-        <small>Expires in {Math.max(0, Math.ceil((r.expires - ui.now) / 1000))}s</small>
+        <small>Expires in {remaining(r.expires - ui.now)}</small>
         <div className="right">
           <button className="ghost danger" onClick={() => answer('disconnect')}>
             Deny &amp; disconnect
@@ -250,7 +296,7 @@ export function RequestDialog({ ui }: { ui: UI }) {
           <button className="ghost" data-initial onClick={() => answer('deny')}>
             Deny
           </button>
-          <button className="primary" onClick={() => answer('allow')}>
+          <button className="primary" disabled={!settled} onClick={() => answer('allow')}>
             {r.op === 'delete' ? 'Delete entry' : 'Allow once'}
           </button>
         </div>
@@ -259,13 +305,6 @@ export function RequestDialog({ ui }: { ui: UI }) {
   );
 }
 type Props = { ui: UI; close: () => void; error: string };
-function ErrorLine({ error }: { error: string }) {
-  return (
-    <div role="alert" className="error">
-      {error}
-    </div>
-  );
-}
 function ProjectEditor({
   ui,
   close,
@@ -275,15 +314,28 @@ function ProjectEditor({
 }: Props & Extract<Editor, { kind: 'project' }>) {
   const [section, setSection] = useState(initial);
   const [archiving, confirmArchive] = useState(false);
+  const [deleting, confirmDelete] = useState(false);
   const [name, setName] = useState(p?.name ?? '');
   const nameInput = useRef<HTMLInputElement>(null);
   const [billing, setBilling] = useState<BillingChange | null>();
   const [initialStyle] = useState(
     () => p ?? projectDefaults(ui.state.projects).next(ui.state.projects.length),
   );
+  // A first project is almost always work about to start.
+  const [startFirst] = useState(!p && !ui.state.projects.length);
   const [color, setColor] = useState(initialStyle.color);
   const [icon, setIcon] = useState(initialStyle.icon);
   const Preview = symbols[icon];
+  const form = useRef<HTMLFormElement>(null);
+  const unsaved = useUnsaved(
+    close,
+    () =>
+      name !== (p?.name ?? '') ||
+      color !== initialStyle.color ||
+      icon !== initialStyle.icon ||
+      billing !== undefined ||
+      new FormData(form.current!).has('start') !== startFirst,
+  );
   function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (billing === null) return;
@@ -299,16 +351,16 @@ function ProjectEditor({
       name: name.trim(),
       ...(billing && { billing }),
     };
-    ui.act(
+    void ui.act(
       p ? { kind: 'update', id: p.id, ...details } : { kind: 'create', start: data.has('start'), ...details },
     );
   }
   return (
     <Dialog
       title={section !== 'details' && name.trim() ? name.trim() : p ? 'Edit project' : 'New project'}
-      close={close}
+      close={unsaved.close}
     >
-      <form className="project-editor" onSubmit={save}>
+      <form ref={form} className="project-editor" onSubmit={save}>
         <BillingFields ui={ui} project={p} section={section} setSection={setSection} onChange={setBilling}>
           <div className="project project-preview" style={style(color)}>
             <span className="tile" aria-hidden="true">
@@ -333,7 +385,7 @@ function ProjectEditor({
           </div>
           {!p && (
             <label className="check">
-              <input type="checkbox" name="start" />
+              <input type="checkbox" name="start" defaultChecked={startFirst} />
               Start timer now
             </label>
           )}
@@ -382,18 +434,28 @@ function ProjectEditor({
         <ErrorLine error={error} />
         <div className="toolbar">
           {p && (
-            <button
-              type="button"
-              className="ghost danger"
-              onClick={() =>
-                p.archived ? ui.act({ kind: 'archive', id: p.id, archived: false }) : confirmArchive(true)
-              }
-            >
-              {p.archived ? 'Restore' : 'Archive'}
-            </button>
+            <>
+              <button
+                type="button"
+                className="ghost danger"
+                // Neither saves the other edits, so ask about them first.
+                onClick={() =>
+                  unsaved.leave(() =>
+                    p.archived
+                      ? void ui.act({ kind: 'archive', id: p.id, archived: false })
+                      : confirmArchive(true),
+                  )
+                }
+              >
+                {p.archived ? 'Restore' : 'Archive'}
+              </button>
+              <button type="button" className="ghost danger" onClick={() => confirmDelete(true)}>
+                Delete
+              </button>
+            </>
           )}
           <div className="right">
-            <button type="button" className="ghost" onClick={close}>
+            <button type="button" className="ghost" onClick={unsaved.close}>
               Cancel
             </button>
             <button type="submit" className="primary" disabled={billing === null}>
@@ -402,11 +464,24 @@ function ProjectEditor({
           </div>
         </div>
       </form>
+      {unsaved.confirm}
       {archiving && p && (
         <EditorDialog
           editor={{ kind: 'archive', project: p }}
           ui={ui}
           close={() => confirmArchive(false)}
+          error={error}
+        />
+      )}
+      {deleting && p && (
+        <DeleteProject
+          project={p}
+          ui={ui}
+          close={() => confirmDelete(false)}
+          archive={() => {
+            confirmDelete(false);
+            unsaved.leave(() => confirmArchive(true));
+          }}
           error={error}
         />
       )}
@@ -467,14 +542,29 @@ function projectOptions(projects: Project[]) {
 
 function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor, { kind: 'add' }>) {
   const projects = useMemo(() => ordered(ui.state.projects), [ui.state.projects]);
-  const options = useMemo(() => projectOptions(projects), [projects]);
-  const [project, select] = useState(projectId ?? projects[0]?.id);
-  const [hours, setHours] = useState('');
-  const [minutes, setMinutes] = useState('');
+  const [picked, select] = useState(projectId ?? projects[0]?.id);
+  const filter = useProjectFilter(projects);
+  const { matches } = filter;
+  // Typing a name chooses the first match. With no match the choice stays put.
+  const project =
+    !filter.active || matches.some((p) => p.id === picked) ? picked : (matches[0]?.id ?? picked);
+  const options = useMemo(
+    () => projectOptions(matches.length ? matches : projects.filter((p) => p.id === picked)),
+    [matches, projects, picked],
+  );
+  const hoursInput = useRef<HTMLInputElement>(null);
+  const [typed, setTyped] = useState({ hours: '', minutes: '' });
   const [billable, setBillable] = useState<string | null>(null);
   const [openedAt] = useState(ui.now);
   const [day, setDay] = useState(date);
-  const [startTime, setStart] = useState<string | null>(null);
+  // The text in the Day field while it isn't a day that can be used.
+  const [badDay, setBadDay] = useState<string>();
+  const [typedStart, setStart] = useState<string | null>(null);
+  const [typedEnd, setEnd] = useState('');
+  // Two of these are typed and decide the third. Work it out while rendering, so
+  // that half-typed times never change the values that someone chose.
+  const [derived, derive] = useState<'start' | 'end' | 'duration'>('end');
+  const [focusEnd, setFocusEnd] = useState(false);
   const [changeDay, setChangeDay] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
@@ -501,9 +591,55 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
   }, [week, revision, past]);
   const prior = older?.week === week && older.revision === revision ? older : undefined;
   const entries = past ? [...ui.state.entries, ...(prior?.entries ?? [])] : ui.state.entries;
+  const readTime = (time: string) => readLocal(local(day).slice(0, 10) + 'T' + time);
+  const timeOf = (t: number) => (Number.isFinite(t) ? local(t).slice(11, 16) : '');
+  // An end before the start is on the next day.
+  function between(from: string | null, until: string) {
+    const start = from && until ? readTime(from) : NaN;
+    const end = endAfter(start, until);
+    return end > start ? splitDuration(end - start) : { hours: '', minutes: '' };
+  }
+  const { hours, minutes } = derived === 'duration' ? between(typedStart, typedEnd) : typed;
   const parts = /^(\d+):([0-5]\d)$/.exec(hours.trim());
   const amount = durationMs({ hours: parts?.[1] ?? hours, minutes: parts?.[2] ?? minutes });
-  const start = startTime ? readLocal(local(day).slice(0, 10) + 'T' + startTime) : undefined;
+  const startTime =
+    derived === 'start' ? (amount && typedEnd ? timeOf(readTime(typedEnd) - amount) : '') : typedStart;
+  const start = startTime ? readTime(startTime) : undefined;
+  const endTime = derived !== 'end' ? typedEnd : start !== undefined && amount ? timeOf(start + amount) : '';
+  // The field being typed is never the derived one. The other typed values stay.
+  function changeDuration(field: 'hours' | 'minutes', value: string) {
+    if (derived === 'duration') derive(typedStart || !typedEnd ? 'end' : 'start');
+    setTyped({
+      hours,
+      minutes,
+      ...(field === 'hours' && /[.,:]/.test(value) && { minutes: '' }),
+      [field]: value,
+    });
+  }
+  function changeStart(time: string) {
+    if (derived === 'start') derive('duration');
+    setStart(time);
+  }
+  function changeEnd(time: string) {
+    if (derived === 'end') derive(typedStart || !amount ? 'duration' : 'start');
+    setEnd(time);
+  }
+  function openTimes(end: boolean) {
+    setFocusEnd(end);
+    const free = range && !issue ? range : undefined;
+    // The suggested start was not typed. A new end moves it and keeps the duration.
+    if (end && free) {
+      setEnd(timeOf(free.end));
+      derive('start');
+    }
+    setStart(free ? timeOf(free.start) : '');
+  }
+  function closeTimes() {
+    setTyped({ hours, minutes });
+    setStart(null);
+    setEnd('');
+    derive('end');
+  }
   const range =
     amount && start !== undefined
       ? { start, end: start + amount }
@@ -513,31 +649,48 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
   const dayText = day === dayStart(openedAt) ? 'Today' : dateLabel(day, true);
   const issue = !projects.some((p) => p.id === project)
     ? 'Choose an active project.'
-    : parts && Number(minutes)
-      ? 'Use hours and minutes or a single duration like 1:30.'
-      : past && !prior?.entries
-        ? prior
-          ? 'Could not load that week. Choose another day or reopen Add time.'
-          : 'Checking this week…'
-        : !amount
-          ? 'Enter hours like 1.5 or 1:30, or fill in minutes.'
-          : start !== undefined && !Number.isFinite(start)
-            ? 'Choose a valid start time.'
-            : !range
-              ? 'No free time fits. Try fewer hours or change the day.'
-              : range.end > Date.now()
-                ? 'This would end in the future. Choose an earlier start or change the day.'
-                : entries.some(
-                      (e) =>
-                        e.projectId === project && e.start < range.end && (e.end ?? Infinity) > range.start,
-                    )
-                  ? 'This overlaps another entry for the same project.'
-                  : '';
+    : badDay !== undefined
+      ? 'Choose a day from 1970 through today.'
+      : parts && Number(minutes)
+        ? 'Use hours and minutes or a single duration like 1:30.'
+        : past && !prior?.entries
+          ? prior
+            ? 'Could not load that week. Choose another day or reopen Add time.'
+            : 'Checking this week…'
+          : !amount
+            ? startTime && endTime
+              ? 'The end time must be after the start time.'
+              : startTime === null
+                ? 'Enter hours like 1.5 or 1:30, or fill in minutes.'
+                : endTime
+                  ? 'Enter a start time or a duration.'
+                  : 'Enter hours, minutes or an end time.'
+            : start !== undefined && !Number.isFinite(start)
+              ? 'Choose a valid start time.'
+              : !range
+                ? 'No free time fits. Try fewer hours or change the day.'
+                : range.end > Date.now()
+                  ? 'This would end in the future. Choose an earlier start or change the day.'
+                  : entries.some(
+                        (e) =>
+                          e.projectId === project && e.start < range.end && (e.end ?? Infinity) > range.start,
+                      )
+                    ? 'This overlaps another entry for the same project.'
+                    : '';
+  const unsaved = useUnsaved(
+    close,
+    () =>
+      !!(hours || minutes || startTime || endTime || note) ||
+      billable !== null ||
+      day !== date ||
+      badDay !== undefined ||
+      project !== (projectId ?? projects[0]?.id),
+  );
   function submit(event: FormEvent) {
     event.preventDefault();
     setSubmitted(true);
     if (!issue && range && !invalidMinutes(billable))
-      ui.act({
+      void ui.act({
         kind: 'save',
         projectId: project,
         ...range,
@@ -546,8 +699,9 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
       });
   }
   return (
-    <Dialog title="Add time" close={close}>
+    <Dialog title="Add time" close={unsaved.close}>
       <form className="time-editor" onSubmit={submit}>
+        <ProjectFilter filter={filter} onEnter={() => hoursInput.current?.focus()} />
         <label>
           Project
           <select
@@ -561,16 +715,7 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
             {options}
           </select>
         </label>
-        <DurationInputs
-          hours={hours}
-          minutes={minutes}
-          change={(field, value) => {
-            if (field === 'hours') {
-              setHours(value);
-              if (/[.,:]/.test(value)) setMinutes('');
-            } else setMinutes(value);
-          }}
-        />
+        <DurationInputs input={hoursInput} hours={hours} minutes={minutes} change={changeDuration} />
         <div className="time-summary" aria-live="polite">
           <b>{dayText}</b>
           {range && !issue
@@ -588,13 +733,17 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
             className="tlink"
             type="button"
             aria-expanded={startTime !== null}
-            onClick={() =>
-              setStart(startTime === null ? (range && !issue ? local(range.start).slice(11, 16) : '') : null)
-            }
+            onClick={() => (startTime === null ? openTimes(false) : closeTimes())}
           >
             <Clock3 />
             {startTime === null ? 'Set start time' : 'Auto start time'}
           </button>
+          {startTime === null && (
+            <button className="tlink" type="button" onClick={() => openTimes(true)}>
+              <ClockCheck />
+              Set end time
+            </button>
+          )}
           <button
             className="tlink"
             type="button"
@@ -617,20 +766,24 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
             <input
               type="date"
               name="day"
-              value={local(day).slice(0, 10)}
+              value={badDay ?? local(day).slice(0, 10)}
+              min="1970-01-01"
               max={local(openedAt).slice(0, 10)}
               onChange={(e) => {
                 const value = Date.parse(e.target.value + 'T00:00');
-                if (Number.isFinite(value) && value <= openedAt) setDay(dayStart(value));
+                const valid = value >= 0 && value <= openedAt;
+                setBadDay(valid ? undefined : e.target.value);
+                if (valid) setDay(dayStart(value));
               }}
+              onBlur={() => badDay === '' && setBadDay(undefined)}
             />
           </label>
         )}
         {startTime !== null && (
-          <label>
-            Start time
-            <input type="time" name="start" value={startTime} onChange={(e) => setStart(e.target.value)} />
-          </label>
+          <div className="time-pair">
+            <TimeInput label="Start time" name="start" value={startTime} change={changeStart} />
+            <TimeInput label="End time" name="end" value={endTime} change={changeEnd} autoFocus={focusEnd} />
+          </div>
         )}
         <BillableField
           ui={ui}
@@ -658,7 +811,7 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
         </div>
         <ErrorLine error={error} />
         <div className="right">
-          <button type="button" className="ghost" onClick={close}>
+          <button type="button" className="ghost" onClick={unsaved.close}>
             Cancel
           </button>
           <button type="submit" className="primary" disabled={invalidMinutes(billable)}>
@@ -666,6 +819,7 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
           </button>
         </div>
       </form>
+      {unsaved.confirm}
     </Dialog>
   );
 }
@@ -711,36 +865,14 @@ function useSessionBounds(ui: UI, project: number, id: number, fixed?: TimeRange
 function SessionEditor({
   ui,
   entry: e,
-  externallyStopped,
+  latest,
   date,
+  version,
   close,
   error,
 }: Props & Extract<Editor, { kind: 'session' }>) {
-  const live = e.end === null;
   const [draft, setDraft] = useState(e.note);
   const [deleteRevision, confirmDelete] = useState<number>();
-  const stoppedDialog = externallyStopped ? (
-    <Dialog key="stopped" title="Timer stopped" close={close}>
-      <p role="alert">
-        Your timer stopped while you were editing. Save your note to the finished entry? Its recorded times
-        will stay unchanged.
-      </p>
-      <label>
-        Note (optional)
-        <textarea data-initial value={draft} maxLength={500} onChange={(ev) => setDraft(ev.target.value)} />
-      </label>
-      <ErrorLine error={error} />
-      <div className="right">
-        <button className="ghost" onClick={close}>
-          Discard
-        </button>
-        <button className="primary" onClick={() => ui.act({ kind: 'save', ...e, note: draft })}>
-          Save note
-        </button>
-      </div>
-    </Dialog>
-  ) : null;
-  const [openedAt] = useState(ui.now);
   const [project, setProject] = useState(e.projectId);
   const options = useMemo(
     () => projectOptions(ui.state.projects.filter((p) => !p.archived || p.id === e.projectId)),
@@ -749,7 +881,7 @@ function SessionEditor({
   const [billable, setBillable] = useState<string | null>(e.billableMinutes?.toString() ?? null);
   const [explicit, setExplicit] = useState<TimeRange | null>();
   const invalidBillable = invalidMinutes(billable);
-  const [exact, setExact] = useState(live);
+  const [exact, setExact] = useState(false);
   const [fixed, setFixed] = useState<TimeRange | undefined>(() =>
     e.end !== null ? { start: e.start, end: e.end } : undefined,
   );
@@ -780,7 +912,6 @@ function SessionEditor({
   const validRange = edited ? plan?.range : fixed;
   const maximum = plan?.maximum ?? 0;
   const unavailable = !!ui.historyStatus || checking || !!retry;
-  const initialExact = live ? { start: e.start, end: openedAt } : fixed;
   const short = validRange && validRange.end - validRange.start < minute;
   // Timer endpoints can include fractions of a second. Preserve them when
   // the hour and minute fields are both zero.
@@ -795,6 +926,34 @@ function SessionEditor({
     : dateLabel(date, true);
   const mixed = !Number.isInteger(Number(fields.hours.replace(',', '.'))) && Number(fields.minutes) > 0;
   const warning = durationWarning();
+  // Unsaved edits, compared with the entry they started from.
+  const range = exact && explicit !== undefined ? explicit : fixed;
+  const original = splitDuration((e.end ?? e.start) - e.start);
+  const edits: EntryPart[] = [];
+  if (project !== e.projectId) edits.push('project');
+  if (
+    range?.start !== e.start ||
+    range.end !== e.end ||
+    (!exact && (fields.hours !== original.hours || fields.minutes !== original.minutes))
+  )
+    edits.push('time');
+  if (draft !== e.note) edits.push('note');
+  if (billable !== (e.billableMinutes?.toString() ?? null)) edits.push('billable time');
+  const unsaved = useUnsaved(close, () => edits.length > 0);
+  // Keep every edited part and take the new values for the rest.
+  function keep(next: Entry) {
+    if (!edits.includes('project')) setProject(next.projectId);
+    if (!edits.includes('note')) setDraft(next.note);
+    if (!edits.includes('billable time')) setBillable(next.billableMinutes?.toString() ?? null);
+    if (!edits.includes('time')) {
+      setFixed({ start: next.start, end: next.end! });
+      setFields(splitDuration(next.end! - next.start));
+      setExplicit(undefined);
+      setEditedAt(undefined);
+    }
+    setError('');
+    ui.open({ kind: 'session', entry: next, date, version });
+  }
   function durationWarning() {
     if (mixed) return 'Use decimal hours or whole hours and minutes, not both.';
     if (overflow) return 'No open time fits. Shorten the entry or adjust the times.';
@@ -814,14 +973,11 @@ function SessionEditor({
   }
   function validate({ start, end }: TimeRange) {
     const now = Date.now();
-    if (start > now || (!live && end > now)) return 'Times cannot be in the future.';
+    if (start > now || end > now) return 'Times cannot be in the future.';
     if (
       ui.state.entries.some(
         (row) =>
-          row.id !== e.id &&
-          row.projectId === project &&
-          row.start < (live ? Infinity : end) &&
-          (row.end ?? Infinity) > start,
+          row.id !== e.id && row.projectId === project && row.start < end && (row.end ?? Infinity) > start,
       )
     )
       return 'This overlaps another entry for this project. Adjust the times.';
@@ -832,20 +988,19 @@ function SessionEditor({
   }
   function changeExact() {
     setError('');
-    if (live) return;
     const form = formRef.current!;
-    const start = read(form, 'start', initialExact!.start);
-    const end = read(form, 'end', initialExact!.end);
+    const start = read(form, 'start', fixed!.start);
+    const end = read(form, 'end', fixed!.end);
     setExplicit(start >= 0 && end > start ? { start, end } : null);
   }
   function readExact(form: HTMLFormElement) {
-    const start = read(form, 'start', initialExact!.start);
-    const end = live ? openedAt : read(form, 'end', initialExact!.end);
+    const start = read(form, 'start', fixed!.start);
+    const end = read(form, 'end', fixed!.end);
     if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < 0) {
       setError('Choose a valid local time.');
       return;
     }
-    if (!live && end <= start && !(e.end === end && e.start === start && end === start)) {
+    if (end <= start && !(e.end === end && e.start === start && end === start)) {
       setError('The end must be after the start.');
       return;
     }
@@ -871,8 +1026,8 @@ function SessionEditor({
     setExact(!exact);
     requestAnimationFrame(() => (exact ? hoursInput : startInput).current?.focus());
   }
-  function save(form: HTMLFormElement, stop = false) {
-    if (unavailable || invalidBillable || !form.reportValidity()) return;
+  function save(form: HTMLFormElement) {
+    if (latest || unavailable || invalidBillable || !form.reportValidity()) return;
     const times = exact ? readExact(form) : validRange;
     if (!times) {
       if (!exact && !warning) setError('Enter a duration, like 1.5 hours or 45 minutes.');
@@ -886,17 +1041,17 @@ function SessionEditor({
       }
     }
     setError('');
-    ui.act({
+    void ui.act({
       kind: 'save',
-      id: e.id,
+      // A deleted entry has no row to update. Saving adds it again.
+      ...(latest === undefined && { id: e.id }),
       projectId: project,
       note: String(new FormData(form).get('note')),
       start: times.start,
-      end: live ? (stop ? 'now' : null) : times.end,
-      ...(!live &&
-        (billable !== null || e.billableMinutes !== undefined) && {
-          billableMinutes: billable === null ? null : Number(billable),
-        }),
+      end: times.end,
+      ...((billable !== null || e.billableMinutes !== undefined) && {
+        billableMinutes: billable === null ? null : Number(billable),
+      }),
     });
   }
   function change(field: 'hours' | 'minutes', value: string) {
@@ -908,9 +1063,8 @@ function SessionEditor({
       ...(field === 'hours' && /[.,]/.test(value) ? { minutes: '' } : {}),
     }));
   }
-  if (stoppedDialog) return stoppedDialog;
   return (
-    <Dialog title="Edit time entry" close={close}>
+    <Dialog title="Edit time entry" close={unsaved.close}>
       <form
         className="time-editor"
         ref={formRef}
@@ -919,12 +1073,28 @@ function SessionEditor({
           save(ev.currentTarget);
         }}
       >
+        {latest && (
+          <EntryChanged
+            ui={ui}
+            before={e}
+            after={latest}
+            // A timer that runs again needs its own editor.
+            edited={latest.end === null ? [] : edits}
+            keep={() => keep(latest)}
+            load={() => ui.open({ kind: 'session', entry: latest, date, version: (version ?? 0) + 1 })}
+          />
+        )}
+        {latest === null && (
+          <p role="alert" className="entry-changed">
+            This time entry was deleted while you were editing. Save it as a new entry, or cancel to leave it
+            deleted.
+          </p>
+        )}
         <label>
           Project
           <select
             name="project"
             required
-            disabled={live}
             value={project}
             onChange={(ev) => {
               setProject(Number(ev.target.value));
@@ -937,39 +1107,25 @@ function SessionEditor({
         </label>
         {exact ? (
           <>
-            <label>
-              Start
-              <input
-                data-initial
-                ref={startInput}
-                required
-                type="datetime-local"
-                name="start"
-                step="1"
-                defaultValue={local(initialExact!.start)}
-                onChange={changeExact}
-              />
-            </label>
-            {live ? (
-              <div className="on">Timer running</div>
-            ) : (
-              <>
-                <label>
-                  End
-                  <input
-                    required
-                    type="datetime-local"
-                    name="end"
-                    step="1"
-                    defaultValue={local(initialExact!.end)}
-                    onChange={changeExact}
-                  />
-                </label>
-                <button type="button" className="tlink time-mode" onClick={changeMode}>
-                  Use hours and minutes
-                </button>
-              </>
-            )}
+            <DateTimeInput
+              label="Start"
+              name="start"
+              initial
+              input={startInput}
+              key={'start' + fixed!.start}
+              defaultValue={local(fixed!.start)}
+              change={changeExact}
+            />
+            <DateTimeInput
+              label="End"
+              name="end"
+              key={'end' + fixed!.end}
+              defaultValue={local(fixed!.end)}
+              change={changeExact}
+            />
+            <button type="button" className="tlink time-mode" onClick={changeMode}>
+              Use hours and minutes
+            </button>
           </>
         ) : (
           <div className="duration-editor">
@@ -1027,16 +1183,14 @@ function SessionEditor({
           </div>
         )}
 
-        {!live && (
-          <BillableField
-            ui={ui}
-            day={e.start}
-            project={project}
-            draft={billable}
-            setDraft={setBillable}
-            range={exact && explicit !== undefined ? (explicit ?? undefined) : validRange}
-          />
-        )}
+        <BillableField
+          ui={ui}
+          day={e.start}
+          project={project}
+          draft={billable}
+          setDraft={setBillable}
+          range={exact && explicit !== undefined ? (explicit ?? undefined) : validRange}
+        />
         <label>
           Note (optional)
           <textarea
@@ -1063,36 +1217,27 @@ function SessionEditor({
         )}
         <ErrorLine error={localError || error} />
         <div className="toolbar">
-          {!live && (
+          {latest === undefined && (
             <button type="button" className="ghost danger" onClick={() => confirmDelete(ui.state.revision)}>
               Delete
             </button>
           )}
           <div className="right">
-            {live && (
-              <button
-                type="button"
-                className="outline"
-                disabled={unavailable}
-                onClick={(ev) => save(ev.currentTarget.form!, true)}
-              >
-                Save & stop
-              </button>
-            )}
-            <button type="button" className="ghost" onClick={close}>
+            <button type="button" className="ghost" onClick={unsaved.close}>
               Cancel
             </button>
             <button
               ref={saveButton}
               type="submit"
               className="primary"
-              disabled={unavailable || invalidBillable || (!exact && !!warning)}
+              disabled={!!latest || unavailable || invalidBillable || (!exact && !!warning)}
             >
-              Save
+              {latest === null ? 'Save as new entry' : 'Save'}
             </button>
           </div>
         </div>
       </form>
+      {unsaved.confirm}
       {deleteRevision === ui.state.revision && (
         <EditorDialog
           editor={{ kind: 'delete', id: e.id }}
@@ -1108,7 +1253,10 @@ export function EditorDialog(props: Props & { editor: Editor }) {
   const { editor, close, ui, error } = props;
   if (editor.kind === 'project') return <ProjectEditor {...props} {...editor} />;
   if (editor.kind === 'add') return <AddEntry {...props} {...editor} />;
-  if (editor.kind === 'session') return <SessionEditor {...props} {...editor} />;
+  if (editor.kind === 'session') {
+    const Editor = editor.entry.end === null || editor.externallyStopped ? LiveEditor : SessionEditor;
+    return <Editor key={editor.version} {...props} {...editor} />;
+  }
   if (editor.kind === 'archive') {
     const { project } = editor;
     return (
@@ -1124,7 +1272,7 @@ export function EditorDialog(props: Props & { editor: Editor }) {
           </button>
           <button
             className="primary"
-            onClick={() => ui.act({ kind: 'archive', id: project.id, archived: true })}
+            onClick={() => void ui.act({ kind: 'archive', id: project.id, archived: true })}
           >
             Archive
           </button>
@@ -1132,12 +1280,23 @@ export function EditorDialog(props: Props & { editor: Editor }) {
       </Dialog>
     );
   }
+  if (editor.kind === 'shortcuts') return <ShortcutsDialog ui={ui} close={close} />;
+  if (editor.kind === 'deleteProject')
+    return (
+      <DeleteProject
+        project={editor.project}
+        ui={ui}
+        close={close}
+        archive={() => ui.open({ kind: 'archive', project: editor.project })}
+        error={error}
+      />
+    );
   const stop = editor.kind === 'stopAll';
   return (
     <Dialog title={stop ? 'Stop all timers?' : 'Delete time entry?'} close={close}>
       <p className="dialogcopy">
         {stop
-          ? `Finish and save ${running(ui.state).length === 1 ? 'the running timer' : 'all ' + running(ui.state).length + ' running timers'}.`
+          ? `Finish and save ${running(ui.state).length === 1 ? 'the running timer' : running(ui.state).length + ' running timers'}.`
           : 'This removes this time entry from your list and reports.'}
       </p>
       <ErrorLine error={error} />
@@ -1145,7 +1304,7 @@ export function EditorDialog(props: Props & { editor: Editor }) {
         <button className="ghost" data-initial onClick={close}>
           Cancel
         </button>
-        <button className={stop ? 'primary' : 'primary destructive'} onClick={() => ui.act(editor)}>
+        <button className={stop ? 'primary' : 'primary destructive'} onClick={() => void ui.act(editor)}>
           {stop ? 'Stop all' : 'Delete'}
         </button>
       </div>

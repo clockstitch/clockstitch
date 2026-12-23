@@ -2,7 +2,12 @@ import type { Action, ResumeOverlap } from './validation';
 export type { Action, Tool } from './validation';
 import type { BillingQuery, BillingReport } from './billing-report';
 import type { AlertDelivery, AlertPermission, BudgetUpdate } from './budget';
-import type { BillingData } from './billing-model';
+import type { BillingData, ReportExport } from './billing-model';
+import type { DeviceSettings } from './device-settings';
+import type { SearchPage, SearchQuery } from './entry-search';
+import type { UndoOffer } from './history-undo';
+export type { DeviceSettings } from './device-settings';
+export type { UndoOffer } from './history-undo';
 
 export type Project = {
   id: number;
@@ -41,8 +46,11 @@ export type ClientAccess = 'read' | 'ask' | 'routine';
 export const assistants = {
   grok: 'Grok Bot',
   claude: 'Claude Code',
+  claudeDesktop: 'Claude Desktop',
   codex: 'Codex',
+  cursor: 'Cursor',
   gemini: 'Gemini CLI',
+  vscode: 'VS Code',
   other: 'Other assistant',
 } as const;
 export type Assistant = keyof typeof assistants;
@@ -53,8 +61,12 @@ export type Client = {
   access: ClientAccess;
   connected?: boolean;
 };
+// Automatic changes per connection. Past either limit Clockstitch asks again.
+export const routineLimits = { hour: 100, day: 300 } as const;
 export type Activity = {
   overlap?: ResumeOverlap;
+  // Missing on changes recorded before connections were tracked by ID.
+  clientId?: number | null;
   id: number;
   at: number;
   source: string;
@@ -66,13 +78,30 @@ export type Activity = {
   undone: boolean;
   canUndo: boolean;
 };
+export type ActivityPage = { rows: Activity[]; more: boolean };
+// The changes one assistant made automatically since a point in time.
+export type UndoScope = { source: string; client: number | null; since: number };
+export type UndoPlan = {
+  add: number;
+  // A start and its stop, undone together by removing the entry.
+  timers: number;
+  // Timers that are still running and would lose their time.
+  running: number;
+  create: number;
+  // Timers the assistant stopped but did not start. Resuming them would count
+  // all time since, so that stays a separate decision.
+  stopped: number;
+  changed: number;
+};
 export type Source = 'Local MCP' | 'Desktop helper';
 export type Proposal = {
   id: string;
   source: string;
   expires: number;
+  // Asked only because the connection used up its automatic changes.
+  limited?: boolean;
 } & (
-  | { op: 'start'; projectId: number }
+  | { op: 'start'; projectId: number; note?: string }
   | { op: 'stop'; projectId: number; note?: string }
   | { op: 'create'; name: string }
   | { op: 'add'; projectId: number; start: number; end: number; overlap: boolean; note?: string }
@@ -83,6 +112,10 @@ export type Proposal = {
       start: number;
       end: number;
       previousEnd: number;
+      overlap?: boolean;
+      note?: string;
+      // Says that a note is there, never what it contains.
+      replacesNote?: boolean;
     }
   | { op: 'import' }
   | { op: 'export' }
@@ -92,16 +125,21 @@ export type State = Data & {
   pending: Proposal | null;
   clients?: Client[];
   activity?: Activity[];
+  // The user's last change to time entries, while it can still be undone.
+  undo?: UndoOffer;
+  // Something the user should check about the latest change.
+  notice?: string;
 };
 export type DataPatch = {
   changed: Entry[];
   removed?: number;
-  project?: Project;
   // A reorder replaces every project's position at once.
   projects?: Project[];
   setting?: Extract<Action, { kind: 'settings' }>;
+  // Something the user should check about this change.
+  notice?: string;
 };
-export type StateUpdate = State | (Pick<State, 'revision' | 'pending' | 'activity'> & DataPatch);
+export type StateUpdate = State | (Pick<State, 'revision' | 'pending' | 'activity' | 'undo'> & DataPatch);
 
 // Preserve the live window and the same newest-first order as SQLite. A
 // saved entry can move into or out of the window when its dates change.
@@ -118,11 +156,11 @@ function mergeEntries({ entries, since }: Data, { changed, removed }: DataPatch)
     const at = rest.findIndex((e) => e.start < row.start || (e.start === row.start && e.id < row.id));
     return rest.toSpliced(at < 0 ? rest.length : at, 0, row);
   }
-  // A switch or Stop all can close several timers in one transaction.
+  // A switch or Stop all can close several timers in one transaction. Removing
+  // time away can end one of them before the live window.
   const ids = new Set(changed.map((e) => e.id));
-  return [...changed, ...entries.filter((e) => !ids.has(e.id))].sort(
-    (a, b) => b.start - a.start || b.id - a.id,
-  );
+  const live = changed.filter((e) => e.end === null || since === undefined || e.end >= since);
+  return [...live, ...entries.filter((e) => !ids.has(e.id))].sort((a, b) => b.start - a.start || b.id - a.id);
 }
 // Reuse unchanged project objects so memoized rows skip rendering.
 function keepUnchanged(old: Project[], next: Project[]) {
@@ -136,17 +174,11 @@ function keepUnchanged(old: Project[], next: Project[]) {
   });
 }
 export function applyPatch<T extends Data>(data: T, patch: DataPatch): T {
-  const { project, setting } = patch;
-  let projects = patch.projects ? keepUnchanged(data.projects, patch.projects) : data.projects;
-  if (project) {
-    // New ids are allocated by AUTOINCREMENT and belong at the end.
-    const index = projects.findIndex((p) => p.id === project.id);
-    projects = index < 0 ? [...projects, project] : projects.with(index, project);
-  }
+  const { setting } = patch;
   return {
     ...data,
     entries: mergeEntries(data, patch),
-    projects,
+    projects: patch.projects ? keepUnchanged(data.projects, patch.projects) : data.projects,
     settings: setting ? { ...data.settings, [setting.key]: setting.value } : data.settings,
   };
 }
@@ -154,13 +186,16 @@ export function receiveUpdate(state: State, update: StateUpdate): State | undefi
   if (update.revision <= state.revision) return state;
   if (!('changed' in update)) return update;
   if (update.revision !== state.revision + 1) return undefined;
-  const { revision, pending } = update;
-  return {
+  const { revision, pending, undo } = update;
+  const next: State = {
     ...applyPatch(state, update),
     revision,
     pending,
     ...(update.activity ? { activity: update.activity } : {}),
   };
+  if (undo) next.undo = undo;
+  else delete next.undo;
+  return next;
 }
 export type Theme = 'system' | 'light' | 'dark';
 export type Setup = {
@@ -169,12 +204,20 @@ export type Setup = {
   installed?: boolean;
   moveToApplications?: boolean;
   theme: Theme;
+  // Values at launch. The renderer keeps the current ones in ui.device.
+  device: DeviceSettings;
   path: string;
 };
 export type BackupKind = 'auto' | 'manual' | 'safety' | 'import' | 'upgrade';
 export type BackupItem = { file: string; created: number; kind: BackupKind; size: number };
 export type CopyStatus = { folder: string; cleanup: boolean; copiedAt?: number; warning: string };
-export type BackupStatus = { items: BackupItem[]; warning: string; destination?: CopyStatus };
+export type BackupStatus = {
+  items: BackupItem[];
+  warning: string;
+  destination?: CopyStatus;
+  // SQLite reported damage in the live database.
+  damaged?: boolean;
+};
 export type RestorePreview = {
   token: string;
   created: number;
@@ -193,7 +236,11 @@ export type BackupReply = {
   preview?: RestorePreview;
   error?: string;
   restored?: boolean;
+  // The live database is damaged, so restoring has to replace its files.
+  damaged?: boolean;
+  notice?: string;
 };
+export type ShortcutStatus = { keys: string | null; active: boolean; error?: string };
 export type TransferCounts = { projects: number; sessions: number; skipped: number };
 export type TransferResult = { counts?: TransferCounts; error?: string; canceled?: boolean };
 export type UpdateStatus = {
@@ -202,9 +249,22 @@ export type UpdateStatus = {
   manualDownload?: boolean;
   restartFailed?: boolean;
   error?: string;
+  notice?: string;
   progress?: number;
-  stage: 'idle' | 'checking' | 'current' | 'ready' | 'downloading' | 'installing' | 'restarting' | 'error';
+  stage:
+    | 'idle'
+    | 'checking'
+    | 'current'
+    | 'available'
+    | 'withdrawn'
+    | 'downloading'
+    | 'ready'
+    | 'installing'
+    | 'restarting'
+    | 'error';
 };
+// Opened the other app, showed the file in its folder, or neither.
+export type InstallResult = 'opened' | 'folder' | 'failed';
 type HistoryReply = Entry[] | { blocks: string[] };
 
 export function unpackWeek(reply: HistoryReply) {
@@ -214,15 +274,17 @@ export function unpackWeek(reply: HistoryReply) {
   return entries;
 }
 
+// Billed periods can remain after their entries are deleted.
+export type ProjectUse = { entries: boolean; billed: number; billedMs: number };
 export type Bridge = {
   billingReport: (query: BillingQuery, revision: number) => Promise<BillingReport>;
-  billingCsv: (query: BillingQuery & { trackingOnly: boolean }, revision: number) => Promise<TransferResult>;
+  billingCsv: (query: ReportExport, revision: number) => Promise<TransferResult>;
   budgets: () => Promise<BudgetUpdate | undefined>;
   checkAlertPermission: () => Promise<AlertPermission>;
   openNotificationSettings: () => Promise<boolean>;
   testBudgetAlert: () => Promise<AlertDelivery>;
   onBudgets: (listener: (update: BudgetUpdate) => void) => () => void;
-  updates: (op: 'status' | 'check' | 'install' | 'releases') => Promise<UpdateStatus>;
+  updates: (op: 'status' | 'check' | 'download' | 'install' | 'releases') => Promise<UpdateStatus>;
   onUpdate: (listener: (status: UpdateStatus) => void) => () => void;
   transfer: (op: 'import' | 'export') => Promise<TransferResult>;
   get: {
@@ -240,15 +302,28 @@ export type Bridge = {
     end: number,
     revision: number,
   ) => Promise<{ earliest: number; latest: number }>;
+  // Undefined when a newer search or a change to the data replaced this one.
+  search: (query: SearchQuery, revision: number) => Promise<SearchPage | undefined>;
+  projectUse: (projectId: number) => Promise<ProjectUse>;
+  // The current row, or undefined after it was deleted.
+  entry: (id: number) => Promise<Entry | undefined>;
   setup: () => Promise<Setup>;
   openDataFolder: () => Promise<boolean>;
+  copyDiagnostics: () => Promise<void>;
   setLogin: (enabled: boolean) => Promise<boolean>;
   moveToApplications: () => Promise<boolean>;
   setTheme: (theme: Theme) => Promise<void>;
+  setDevice: (patch: Partial<DeviceSettings>) => Promise<DeviceSettings>;
+  // Read the global shortcut, or change it. Null turns it off.
+  miniShortcut: (keys?: string | null) => Promise<ShortcutStatus>;
+  onDevice: (listener: (device: DeviceSettings) => void) => () => void;
   checkHelper: (client: number) => Promise<void>;
   backup: (task: BackupTask) => Promise<BackupReply>;
   onBackup: (listener: (status: BackupStatus) => void) => () => void;
-  dispatch: (revision: number, action: Action) => Promise<{ error?: string }>;
+  activity: (limit: number) => Promise<ActivityPage>;
+  previewUndo: (scope: UndoScope, revision: number) => Promise<UndoPlan>;
+  installAssistant: (client: number) => Promise<InstallResult>;
+  dispatch: (revision: number, action: Action) => Promise<{ error?: string; undo?: UndoOffer }>;
   subscribe: (listener: (update: StateUpdate) => void) => () => void;
   show: (view: string) => void;
   onShow: (listener: (view: string) => void) => () => void;
@@ -265,6 +340,10 @@ export function projectKey(name: string) {
 // Strip control, bidi/format and Unicode line-separator characters from plain-text labels.
 export function sanitizeLabel(text: string) {
   return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').trim();
+}
+// Text from an assistant becomes one plain line, the same as a project name.
+export function sanitizeNote(text: string) {
+  return sanitizeLabel(text.replace(/\p{Cs}/gu, ''));
 }
 // Profiles and backups from before drag-and-drop order fall back to pins, then creation order.
 export function ordered(projects: Project[]) {

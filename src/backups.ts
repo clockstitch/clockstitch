@@ -32,10 +32,21 @@ import {
   type RestorePreview,
   type State,
 } from './model';
+import { advice, classify, plainMessage, type FailureKind } from './failures';
 import type { Tracker } from './store';
 import { hasProjectOrder, naturalOrder, snapshotRows } from './rows';
-import { billingSchema, overrideSchema } from './billing-model';
-import { billingTables, hasBillingTables } from './billing-store';
+import { billingSchema, overrideSchema, type BillingLock } from './billing-model';
+import {
+  hasBillingTables,
+  hasLockTables,
+  isId,
+  isInstant,
+  lockTableColumns,
+  lockTables,
+  termTables,
+  validCharge,
+  type ChargeRow,
+} from './billing-store';
 
 const filePattern = /^Clockstitch-(\d{13})-(auto|manual|safety|import|upgrade)-[a-f0-9]{8}\.sqlite$/;
 const baseTables = ['clockstitch_backup', 'preferences', 'projects', 'sessions'];
@@ -51,6 +62,7 @@ const tableColumns: Record<string, readonly string[]> = {
   billing_overrides: ['entryId', 'minutes'],
   billing_policies: ['projectId', 'effective', 'terms'],
   billing_reviews: ['projectId', 'key', 'decision'],
+  ...lockTableColumns,
 };
 const allowedIndexes = new Set([
   'CREATE UNIQUE INDEX one_running ON sessions(projectId) WHERE end IS NULL',
@@ -58,13 +70,30 @@ const allowedIndexes = new Set([
   'CREATE INDEX by_end ON sessions(end,start)',
   'CREATE INDEX by_project_end ON sessions(projectId,end)',
 ]);
-const safeChecks =
-  /\bCHECK\s*\(\s*(?:end\s+IS\s+NULL\s+OR\s+end\s*>=\s*start|minutes\s+BETWEEN\s+0\s+AND\s+60000000|decision\s+IN\s*\(\s*'bill'\s*,\s*'exclude'\s*\))\s*\)/gi;
+const safeChecks = new RegExp(
+  String.raw`\bCHECK\s*\(\s*(?:${[
+    'end IS NULL OR end>=start',
+    'minutes BETWEEN 0 AND 60000000',
+    "decision IN ('bill','exclude')",
+    'id=1',
+    'sunday IN (0,1)',
+    'spans IN (0,1)',
+    'closes>opens',
+    "method IN ('daily','entry','override','continued','nonbillable')",
+    "basis IN ('tracked','billable')",
+    "status IN ('warn','capped','bill','exclude','reviewed')",
+  ]
+    .map((check) =>
+      check
+        .replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
+        .replace(/ /g, '\\s+')
+        .replace(/(>=|=|>|,)/g, '\\s*$1\\s*'),
+    )
+    .join('|')})\s*\)`,
+  'gi',
+);
 const noFollow = process.platform === 'win32' ? 0 : constants.O_NOFOLLOW;
 const hour = 3600000;
-const isId = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
-const isInstant = (n: unknown) =>
-  typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= 8640000000000000;
 const id = z.custom<number>(isId);
 const instant = z.custom<number>(isInstant);
 const content = z.strictObject({
@@ -90,40 +119,50 @@ const invalid = 'Choose an intact Clockstitch backup. This file is damaged or ha
 type Rows = ReturnType<typeof snapshotRows>;
 
 function hashRows(
-  { data, entries, hasOverrides }: Rows,
+  { data, entries, hasOverrides, charges }: Rows,
   created: number,
   kind: BackupKind,
   visit?: (entry: Entry) => void,
+  visitCharge?: (charge: ChargeRow) => void,
 ) {
   // Plain profiles keep working with older builds. Never drop billing
   // history or an explicit override, including a zero-minute override.
-  // Format 3 adds a custom project order to format 2.
+  // Format 3 adds a custom project order to format 2. Format 4 adds the billing
+  // time zone, dated week starts and billed work, with either project order.
+  const { billing } = data;
   const ordered = data.projects.some((p) => p.position !== undefined);
-  const version = ordered ? 3 : data.billing || hasOverrides ? 2 : 1;
+  const version =
+    billing?.zone || billing?.weeks || billing?.locks ? 4 : ordered ? 3 : billing || hasOverrides ? 2 : 1;
   // Preserve the format-1 and format-2 JSON byte stream, including the order and brackets
   // of its entries array, without allocating one string for the whole history.
   const hash = createHash('sha256');
   hash.update(JSON.stringify([version, created, kind, data.projects]).slice(0, -1));
   hash.update(',[');
-  const batch: Entry[] = [];
-  let first = true;
-  function flush() {
-    if (!first) hash.update(',');
-    hash.update(JSON.stringify(batch).slice(1, -1));
-    first = false;
-    batch.length = 0;
+  function update<T>(rows: Iterable<T>, visit?: (row: T) => void) {
+    const batch: T[] = [];
+    let first = true;
+    function flush() {
+      if (!first) hash.update(',');
+      hash.update(JSON.stringify(batch).slice(1, -1));
+      first = false;
+      batch.length = 0;
+    }
+    for (const row of rows) {
+      visit?.(row);
+      batch.push(row);
+      if (batch.length === 1024) flush();
+    }
+    if (batch.length) flush();
   }
-  for (const entry of entries) {
-    visit?.(entry);
-    batch.push(entry);
-    if (batch.length === 1024) flush();
-  }
-  if (batch.length) flush();
+  update(entries, visit);
   const { seconds, shortcuts, sundayStart } = data.settings;
   hash.update('],');
-  hash.update(
-    JSON.stringify([seconds, shortcuts, sundayStart, ...(data.billing ? [data.billing] : [])]).slice(1),
-  );
+  const rest = JSON.stringify([seconds, shortcuts, sundayStart, ...(billing ? [billing] : [])]).slice(1);
+  if (charges) {
+    hash.update(rest.slice(0, -1) + ',[');
+    update(charges, visitCharge);
+    hash.update(']]');
+  } else hash.update(rest);
   return { version, checksum: hash.digest('hex') };
 }
 
@@ -138,13 +177,19 @@ function validator(data: Omit<Data, 'entries'>) {
   const positions = data.projects.filter((p) => p.position !== undefined).length;
   if (positions && positions !== data.projects.length) throw Error(invalid);
   if (data.billing) {
-    const { defaults, policies, reviews } = data.billing;
+    const { defaults, policies, reviews, weeks = [], locks = [] } = data.billing;
     if (
       new Set(defaults.map((d) => d.effective)).size !== defaults.length ||
       new Set(policies.map((p) => p.projectId + ':' + p.effective)).size !== policies.length ||
       new Set(reviews.map((r) => r.projectId + ':' + r.key)).size !== reviews.length ||
       policies.some((p) => !projects.has(p.projectId)) ||
-      reviews.some((r) => !projects.has(r.projectId))
+      reviews.some((r) => !projects.has(r.projectId)) ||
+      weeks.some((w, i) => i > 0 && w.effective <= weeks[i - 1].effective) ||
+      // Billed work and dated weeks only exist in a recorded time zone.
+      ((weeks.length || locks.length) && !data.billing.zone) ||
+      new Set(locks.map((lock) => lock.id)).size !== locks.length ||
+      locks.some((lock) => !projects.has(lock.projectId)) ||
+      overlapping(locks)
     )
       throw Error(invalid);
   }
@@ -179,6 +224,33 @@ function validator(data: Omit<Data, 'entries'>) {
   };
 }
 
+function overlapping(locks: BillingLock[]) {
+  const sorted = locks.toSorted((a, b) => a.projectId - b.projectId || a.from - b.from);
+  return sorted.some((lock, i) => {
+    const last = sorted[i - 1];
+    return last?.projectId === lock.projectId && last.until > lock.from;
+  });
+}
+// Every charge must belong to its lock, in order.
+function chargeValidator(locks: BillingLock[]) {
+  const byId = new Map(locks.map((lock) => [lock.id, lock]));
+  let current = 0,
+    count = 0,
+    seen = 0;
+  return {
+    visit(c: ChargeRow) {
+      const lock = byId.get(c.lockId);
+      if (c.lockId !== current) {
+        seen++;
+        count = 0;
+      }
+      if (!lock || c.lockId < current || c.n !== ++count || !validCharge(c, lock)) throw Error(invalid);
+      current = c.lockId;
+    },
+    complete: () => seen === locks.length,
+  };
+}
+
 // Validate the exact rows being hashed. A preview only counts sessions and
 // running projects. Only a full read needs to keep the session list.
 function scanBackup(db: DatabaseSync, created: number, kind: BackupKind, visit?: (entry: Entry) => void) {
@@ -191,13 +263,20 @@ function scanBackup(db: DatabaseSync, created: number, kind: BackupKind, visit?:
   const distinctIds = Number(db.prepare('SELECT COUNT(DISTINCT id) AS n FROM sessions NOT INDEXED').get()!.n);
   let sessions = 0;
   let override = false;
-  const { version, checksum } = hashRows(rows, created, kind, (entry) => {
-    if (++sessions > distinctIds) throw Error(invalid);
-    validate(entry);
-    if (entry.billableMinutes !== undefined) override = true;
-    visit?.(entry);
-  });
-  if (sessions !== distinctIds || hasOverrides !== override) throw Error(invalid);
+  const charges = chargeValidator(data.billing?.locks ?? []);
+  const { version, checksum } = hashRows(
+    rows,
+    created,
+    kind,
+    (entry) => {
+      if (++sessions > distinctIds) throw Error(invalid);
+      validate(entry);
+      if (entry.billableMinutes !== undefined) override = true;
+      visit?.(entry);
+    },
+    charges.visit,
+  );
+  if (sessions !== distinctIds || hasOverrides !== override || !charges.complete()) throw Error(invalid);
   return { data, version, checksum, sessions };
 }
 
@@ -238,8 +317,12 @@ function readBackupHeader(file: string) {
     });
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN;');
     const version = Number(db.prepare('PRAGMA user_version').get()?.user_version) || 1;
-    if (version !== 1 && version !== 2 && version !== 3) throw Error(invalid);
-    const expected = version === 1 ? baseTables : [...billingTables, ...baseTables];
+    if (version !== 1 && version !== 2 && version !== 3 && version !== 4) throw Error(invalid);
+    const expected = [
+      ...(version === 1 ? [] : version === 4 ? [...termTables, ...lockTables].sort() : termTables),
+      ...baseTables,
+    ];
+    const orderedProjects = version === 3 || (version === 4 && hasProjectOrder(db));
     const listed = db
       .prepare(
         "SELECT name, type FROM pragma_table_list WHERE schema='main' AND name NOT LIKE 'sqlite_%' ORDER BY name",
@@ -261,7 +344,7 @@ function readBackupHeader(file: string) {
       }) ||
       expected.some((table) => {
         const cols = db!.prepare('PRAGMA table_xinfo(' + table + ')').all();
-        const want = tableColumns[table === 'projects' && version === 3 ? 'orderedProjects' : table];
+        const want = tableColumns[table === 'projects' && orderedProjects ? 'orderedProjects' : table];
         return cols.length !== want.length || cols.some((c, i) => c.name !== want[i] || c.hidden !== 0);
       }) ||
       db.prepare("SELECT 1 FROM preferences WHERE key IN ('connector','control') AND value<>0").get() ||
@@ -276,6 +359,16 @@ function readBackupHeader(file: string) {
             .get() ||
           db.prepare('SELECT 1 FROM billing_defaults WHERE length(rounding)>2048 LIMIT 1').get() ||
           db.prepare('SELECT 1 FROM billing_policies WHERE length(terms)>4096 LIMIT 1').get())) ||
+      // Read back exactly one valid time zone row, and no charge without a lock.
+      (version === 4 &&
+        (db.prepare('SELECT 1 FROM billing_zone WHERE id IS NOT 1 OR zone IS NULL').get() ||
+          db.prepare('SELECT 1 FROM billing_weeks WHERE sunday IS NOT 0 AND sunday IS NOT 1').get() ||
+          db
+            .prepare(
+              `SELECT 1 FROM billing_charges c LEFT JOIN billing_locks l ON l.id=c.lockId
+               WHERE l.id IS NULL LIMIT 1`,
+            )
+            .get())) ||
       db.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok' ||
       db.prepare('PRAGMA foreign_key_check').get()
     )
@@ -359,8 +452,8 @@ export function restoreBackup(
       if (choice === 'cancel') return false;
       // Validate newest first. Insert in primary key order to avoid a
       // second sort and random writes to the destination.
-      const { entries } = snapshotRows(db, 'id');
-      store.replace({ ...source.data, entries }, source.created, choice === 'resume');
+      const { entries, charges } = snapshotRows(db, 'id');
+      store.replace({ ...source.data, entries, charges }, source.created, choice === 'resume');
       return true;
     } finally {
       db.close();
@@ -370,22 +463,53 @@ export function restoreBackup(
   }
 }
 
-export function expiredAutos(items: BackupItem[]) {
+// Keep the newest 10, the last of each hour for 48 hours and the last of each
+// day for 30 active days. A busy day alone must not use up every older copy.
+export function expiredAutos(items: BackupItem[], now?: number) {
   const autos = items.filter((i) => i.kind === 'auto').sort((a, b) => b.created - a.created);
+  const latest = now ?? autos.at(0)?.created ?? 0;
+  const hours = new Set<number>();
   const days = new Set<number>();
   return autos.filter((item, i) => {
+    const slot = Math.floor(item.created / hour);
+    const hourly = !hours.has(slot) && latest - item.created < 48 * hour;
+    hours.add(slot);
     const day = dayStart(item.created);
     const daily = !days.has(day) && days.size < 30;
     days.add(day);
-    return i >= 10 && !daily;
+    return i >= 10 && !hourly && !daily;
   });
 }
+
+const automaticFailure: Record<FailureKind, string> = {
+  damaged:
+    'Part of your saved data is damaged, so automatic backups have stopped. Restore a backup to fix this.',
+  full: 'Automatic backup failed because the disk is full. Free up some space. Clockstitch will retry.',
+  denied:
+    'Automatic backup failed because Clockstitch can’t write to the Backups folder. Check its permissions. Clockstitch will retry.',
+  unavailable:
+    'Automatic backup failed because the Backups folder is unavailable. Check that it still exists. Clockstitch will retry.',
+  busy: 'Automatic backup failed because another app is using the files. Clockstitch will retry.',
+  disk: 'Automatic backup failed because the disk could not be read or written. Check the drive. Clockstitch will retry.',
+  other:
+    'Automatic backup failed. Clockstitch will retry. If this continues, choose Copy diagnostics in Settings and report the problem.',
+};
+const copyFailure: Record<FailureKind, string> = {
+  damaged: '',
+  full: 'The backup folder is full. Free up some space there. Clockstitch will retry.',
+  denied: 'Clockstitch can’t write to the backup folder. Check its permissions. Clockstitch will retry.',
+  unavailable:
+    'The backup folder is unavailable. Reconnect its drive or check that it still exists. Clockstitch will retry.',
+  busy: 'Another app is using the backup folder. Clockstitch will retry.',
+  disk: 'The backup folder could not be read or written. Check its drive. Clockstitch will retry.',
+  other: '',
+};
 
 const copyRecord = z.strictObject({
   file: z.string().regex(filePattern),
   checksum: z.string().regex(/^[a-f0-9]{64}$/),
 });
-type CopyRecord = z.infer<typeof copyRecord>;
+export type CopyRecord = z.infer<typeof copyRecord>;
 const copySettings = z.strictObject({
   folder: z.string().refine(isAbsolute),
   copiedAt: instant.optional(),
@@ -402,8 +526,16 @@ function canonicalPath(path: string) {
   }
 }
 
+// Where Backups sends finished files. The database worker only reports them, so
+// an unresponsive folder can never hold up reports, imports or restores.
+export type Copies = {
+  readonly status: BackupStatus['destination'];
+  select: (path: string | null, cleanup: boolean) => void;
+  flush: (newCopy?: CopyRecord) => boolean;
+};
+
 // Device-only preferences and retry queue. Never include these in a restored database.
-class BackupCopies {
+export class BackupCopies implements Copies {
   private settings?: z.infer<typeof copySettings>;
   private warning = '';
   private queueDirty = false;
@@ -476,12 +608,19 @@ class BackupCopies {
       if (verifyBackup(target).checksum !== checksum) throw Error('Backup name conflict.');
       return;
     }
-    const temp = join(folder, '.Clockstitch-' + randomUUID() + '.partial');
+    // An unresponsive folder can interrupt a copy without any cleanup. A fixed
+    // name lets the retry replace its own leftover. The backup name is random,
+    // so other devices sharing the folder never use the same one.
+    const temp = join(
+      folder,
+      '.Clockstitch-' + createHash('sha256').update(file).digest('hex').slice(0, 32) + '.partial',
+    );
     // A retry may happen after the source was edited or replaced. Validate it
     // before any bytes enter the selected sync folder.
     if (verifyBackup(source).checksum !== checksum) throw Error(invalid);
     try {
       this.verifyFolder(destination);
+      rmSync(temp, { force: true });
       copyFileSync(source, temp, constants.COPYFILE_EXCL);
       if (verifyBackup(temp).checksum !== checksum) throw Error(invalid);
       const fd = openSync(temp, process.platform === 'win32' ? 'r+' : constants.O_RDWR | noFollow);
@@ -542,6 +681,17 @@ class BackupCopies {
       .map(({ record }) => record);
     return { kept, failed };
   }
+  // Remember new files without touching the destination.
+  queue(copies: CopyRecord[]) {
+    if (!this.settings || !copies.length) return;
+    this.settings.pending.push(...copies);
+    this.queueDirty = true;
+    try {
+      this.save(this.settings);
+    } catch {
+      /* The next flush reports the problem and saves the queue first. */
+    }
+  }
   // Copy failures must not turn a successful local backup, restore or import into a failure.
   flush(newCopy?: CopyRecord) {
     const settings = this.settings;
@@ -556,8 +706,11 @@ class BackupCopies {
       this.queueDirty = true;
     }
     let next = settings;
+    // A failure to save the queue is a local problem, not the folder's.
+    let saving = true;
     try {
       if (this.queueDirty) this.save(settings);
+      saving = false;
       const pending = next.pending.filter(({ file }) =>
         lstatSync(join(this.local, file), { throwIfNoEntry: false })?.isFile(),
       );
@@ -567,12 +720,14 @@ class BackupCopies {
       const remaining: CopyRecord[] = [];
       const managed = new Map(next.managed.map((record) => [record.file, record]));
       let copiedAt = next.copiedAt;
+      let cause: FailureKind = 'other';
       for (const item of pending) {
         try {
           this.publish(destination, item.file, item.checksum);
           if (next.cleanup && item.file.includes('-auto-')) managed.set(item.file, item);
           copiedAt = this.clock();
-        } catch {
+        } catch (error) {
+          cause = classify(error).kind;
           remaining.push(item);
         }
       }
@@ -581,14 +736,17 @@ class BackupCopies {
         ? this.prune(destination, [...managed.values()])
         : { kept: next.managed, failed: false };
       next = { ...next, copiedAt, pending: remaining, managed: kept };
+      saving = true;
       if (JSON.stringify(next) !== JSON.stringify(this.settings)) this.save(next);
       this.warning = remaining.length
-        ? 'Some backups could not be copied. Check space and permissions. Clockstitch will retry.'
+        ? copyFailure[cause] ||
+          'Some backups could not be copied. Check space and permissions. Clockstitch will retry.'
         : failed
           ? 'Could not clean up older automatic copies. Check the backup destination.'
           : '';
-    } catch {
+    } catch (error) {
       this.warning =
+        (!saving && copyFailure[classify(error).kind]) ||
         'Cannot save backup copies. Check the folder and its permissions. Clockstitch will retry.';
     }
     return JSON.stringify(this.settings) !== previousJson || this.warning !== previousWarning;
@@ -597,7 +755,8 @@ class BackupCopies {
 
 function ensureFolder(folder: string) {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
-  if (!lstatSync(folder).isDirectory()) throw Error('The backup folder is unavailable.');
+  if (!lstatSync(folder).isDirectory())
+    throw Object.assign(Error('The backup folder is unavailable.'), { code: 'ENOTDIR' });
 }
 
 // Connection credentials, history and desktop alert receipts are local to this device.
@@ -631,9 +790,11 @@ export function saveLocalBackup(
       // the exact standalone snapshot we are about to publish.
       const snapshot = scanBackup(copy, created, kind);
       const { version } = snapshot;
-      if (version === 1 && hasBillingTables(copy)) {
-        for (const table of billingTables) copy.exec('DROP TABLE ' + table);
-      }
+      const unused = [
+        ...(version < 4 && hasLockTables(copy) ? lockTables : []),
+        ...(version === 1 && hasBillingTables(copy) ? termTables : []),
+      ];
+      for (const table of unused) copy.exec('DROP TABLE ' + table);
       copy.exec('PRAGMA user_version=' + version);
       checksum = snapshot.checksum;
       copy.prepare('INSERT INTO clockstitch_backup VALUES(?,?,?,?)').run(version, created, kind, checksum);
@@ -657,9 +818,11 @@ export function saveLocalBackup(
 }
 
 export class Backups {
-  private copies: BackupCopies;
+  private copies: Copies;
   readonly folder: string;
   private warning = '';
+  private damaged = false;
+  private reported = '';
   private last?: {
     created: number;
     checksum: string;
@@ -668,13 +831,18 @@ export class Backups {
     data?: Data;
   };
   private selection?: { preview: RestorePreview; file: string; checksum: string };
+  // A reviewed backup that could not replace the damaged database in place.
+  damagedRestore?: { file: string; checksum: string; resume: boolean };
+  // Called once for each new kind of failure, not on every retry.
+  onFailure?: (error: unknown) => void;
   constructor(
     dir: string,
     private store: Tracker,
     private clock: () => number = Date.now,
+    copies?: Copies,
   ) {
     this.folder = join(dir, 'Backups');
-    this.copies = new BackupCopies(this.folder, clock);
+    this.copies = copies ?? new BackupCopies(this.folder, clock);
   }
   setDestination(path: string | null, cleanup = true) {
     if (path) this.ensure();
@@ -717,21 +885,30 @@ export class Backups {
     return items.sort((a, b) => b.created - a.created);
   }
   failure(error: unknown): BackupReply {
-    return { error: error instanceof Error ? error.message : 'Backup failed.', status: this.status() };
+    this.noteDamage(error);
+    return { error: error instanceof Error ? plainMessage(error) : 'Backup failed.', status: this.status() };
+  }
+  // Damage can sit in old history that only a report or a full copy reads.
+  noteDamage(error: unknown) {
+    if (classify(error).kind !== 'damaged') return;
+    this.damaged = true;
+    this.warning = automaticFailure.damaged;
   }
   status(): BackupStatus {
+    const damaged = this.damaged ? { damaged: true } : {};
     try {
-      return { items: this.list(), warning: this.warning, destination: this.copies.status };
+      return { items: this.list(), warning: this.warning, destination: this.copies.status, ...damaged };
     } catch {
       return {
         items: [],
         warning: 'Cannot open the local Backups folder. Check its permissions and available space.',
         destination: this.copies.status,
+        ...damaged,
       };
     }
   }
   private prune() {
-    for (const item of expiredAutos(this.list())) {
+    for (const item of expiredAutos(this.list(), this.clock())) {
       const path = join(this.folder, item.file);
       // Only clean up verified, app-generated automatic files. Leave user files and damaged copies alone.
       let header;
@@ -755,6 +932,8 @@ export class Backups {
   }
   private finishAutomatic() {
     this.warning = '';
+    this.damaged = false;
+    this.reported = '';
     try {
       this.prune();
     } catch {
@@ -774,7 +953,7 @@ export class Backups {
   }
   private automaticChecksum(data: Data, created: number) {
     const sum = (rows: Rows) => hashRows(rows, created, 'auto').checksum;
-    if (data.since !== undefined) return this.store.readSnapshot(sum);
+    if (data.since !== undefined || data.billing?.locks) return this.store.readSnapshot(sum);
     const hasOverrides = data.entries.some((e) => e.billableMinutes !== undefined);
     return sum({ data, entries: data.entries, hasOverrides });
   }
@@ -832,9 +1011,15 @@ export class Backups {
         data,
       };
       return true;
-    } catch {
-      this.warning =
-        'Automatic backup failed. Check disk space and folder permissions. Clockstitch will retry.';
+    } catch (error) {
+      const { kind, code } = classify(error);
+      this.warning = automaticFailure[kind];
+      this.damaged = kind === 'damaged';
+      const failure = kind + ' ' + code;
+      if (failure !== this.reported) {
+        this.reported = failure;
+        this.onFailure?.(error);
+      }
       return true;
     }
   }
@@ -856,9 +1041,11 @@ export class Backups {
     this.selection = { preview, file, checksum };
     return preview;
   }
-  restore(token: string, resume: boolean, state: Pick<State, 'revision' | 'pending'>) {
+  // Calls ready once the file is checked and only this computer's database is left to change.
+  restore(token: string, resume: boolean, state: Pick<State, 'revision' | 'pending'>, ready?: () => void) {
     const selected = this.selection;
     this.selection = undefined;
+    this.damagedRestore = undefined;
     if (
       !selected ||
       selected.preview.token !== token ||
@@ -867,16 +1054,28 @@ export class Backups {
       state.pending
     )
       throw Error('Clockstitch changed. Review the backup again before restoring.');
-    restoreBackup(dirname(this.folder), selected.file, this.store, (source) => {
-      if (source.checksum !== selected.checksum) throw Error('The file changed. Choose the backup again.');
-      try {
-        this.create('safety');
-      } catch {
-        throw Error(
-          'Unable to save a safety copy. Your current data is unchanged. Check disk space and permissions.',
-        );
-      }
-      return resume ? 'resume' : 'stop';
-    });
+    try {
+      restoreBackup(dirname(this.folder), selected.file, this.store, (source) => {
+        if (source.checksum !== selected.checksum) throw Error('The file changed. Choose the backup again.');
+        ready?.();
+        try {
+          this.create('safety');
+        } catch (cause) {
+          const { kind } = classify(cause);
+          throw Error(
+            'Unable to save a safety copy. Your current data is unchanged. ' +
+              (kind === 'other' ? 'Check disk space and permissions.' : advice[kind]),
+            { cause },
+          );
+        }
+        return resume ? 'resume' : 'stop';
+      });
+    } catch (error) {
+      // Damaged pages can be neither copied nor deleted. Recovery sets the
+      // original files aside and installs the same reviewed backup instead.
+      if (classify(error).kind === 'damaged')
+        this.damagedRestore = { file: selected.file, checksum: selected.checksum, resume };
+      throw error;
+    }
   }
 }

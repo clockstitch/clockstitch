@@ -12,6 +12,7 @@ import { loadPeriod, report } from '../src/billing-report';
 import { reportCsv } from '../src/billing-csv';
 import { type Action, type Tool } from '../src/model';
 import { Service } from '../src/service';
+import { systemZone } from '../src/billing-calendar';
 import { Tracker } from '../src/store';
 import { exportCSV } from '../src/transfers';
 
@@ -89,6 +90,7 @@ test('billing histories replace only the selected effective date and retain each
     ],
     reviews: [{ projectId: 1, key: review.key, decision: 'exclude' }],
     hideAmounts: true,
+    zone: systemZone(),
   });
   store.apply({ kind: 'start', id: 1 });
   const before = store.snapshot();
@@ -624,7 +626,8 @@ test('schema 4 upgrades preserve historical undo fingerprints and the pre-billin
   old.close();
   const db = new DatabaseSync(file);
   db.exec(`DROP TABLE billing_overrides; DROP TABLE billing_policies; DROP TABLE billing_defaults;
-    DROP TABLE billing_reviews; DROP TABLE budget_alerts; PRAGMA user_version=4;`);
+    DROP TABLE billing_reviews; DROP TABLE budget_alerts; DROP TABLE billing_charges;
+    DROP TABLE billing_locks; DROP TABLE billing_weeks; DROP TABLE billing_zone; PRAGMA user_version=4;`);
   db.close();
   const upgraded = new Tracker(file, () => now);
   try {
@@ -711,8 +714,15 @@ test('a damaged live profile can never produce a misleading plain backup', (t) =
   }
 });
 
+// Formats 2 and 3 only hold billing terms from before the time zone was saved.
+function forgetZone(path: string) {
+  const db = new DatabaseSync(path);
+  db.exec('DELETE FROM billing_zone');
+  db.close();
+}
+
 test('format 2 checksums match an explicit zero with and without project terms', (t) => {
-  const { store, backups } = profile(t);
+  const { store, backups, path } = profile(t);
   store.apply(create);
   store.apply({ ...entry, billableMinutes: 0 });
   const check = () => {
@@ -734,18 +744,22 @@ test('format 2 checksums match an explicit zero with and without project terms',
   assert.equal(store.snapshot().billing, undefined);
   check();
   store.apply({ ...update, billing });
+  forgetZone(path);
   assert.equal(store.snapshot().billing?.policies.length, 1);
   check();
 });
 
 test('format 2 rejects damaged, orphaned, duplicate and invalid billing data even under a forged checksum', (t) => {
-  const { store, backups } = profile(t);
+  const { store, backups, path } = profile(t);
   store.apply({ ...create, billing });
   store.apply({ ...entry, billableMinutes: 0 });
   store.apply({ kind: 'start', id: 1 });
   store.apply(review);
   store.apply({ kind: 'rounding', rounding, effective });
+  forgetZone(path);
   const before = store.snapshot();
+  const intact = join(backups.folder, backups.create('manual').file);
+  assert.deepEqual(readBackup(intact).data, before);
   const tamper = (sql: string, forge = false) => {
     const original = backups.create('manual');
     const file = join(backups.folder, original.file);

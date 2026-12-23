@@ -1,12 +1,25 @@
 import { randomBytes, createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import type { Action, Activity, Client, Entry } from './model';
+import {
+  addDays,
+  assistants,
+  type Action,
+  type Activity,
+  type ActivityPage,
+  type Client,
+  type Entry,
+  type UndoPlan,
+  type UndoScope,
+} from './model';
 
 export type Change = {
   op: Activity['op'];
   source: string;
   automatic: boolean;
+  clientId?: number;
   request?: string;
+  // What the request asked for, to recognize an ID reused for something else.
+  details?: string;
   // How much text a stop added to the entry’s note, so undo can take it back.
   noteLength?: number;
 };
@@ -14,9 +27,13 @@ export type Change = {
 const shown = 30;
 const retainedPerSource = 60;
 const retainedTotal = 300;
+// Automatic changes can be undone, so keep a week of them. The daily limit
+// bounds each connection. The cap bounds the table with many connections.
+const automaticDays = 7;
+export const automaticTotal = 5000;
 export const requestDigest = (key: string) => createHash('sha256').update(key).digest();
 
-export function pruneActivity(db: DatabaseSync) {
+export function pruneActivity(db: DatabaseSync, now = Date.now()) {
   if (!db.prepare("SELECT 1 FROM pragma_table_info('activity') WHERE name='source'").get()) {
     db.prepare(
       'DELETE FROM activity WHERE id <= (SELECT id FROM activity ORDER BY id DESC LIMIT 1 OFFSET ?)',
@@ -29,8 +46,10 @@ export function pruneActivity(db: DatabaseSync) {
          SELECT id, ROW_NUMBER() OVER (PARTITION BY source ORDER BY id DESC) AS rn FROM activity
        ) WHERE rn <= ?
        ORDER BY id DESC LIMIT ?
+     ) AND id NOT IN (
+       SELECT id FROM activity WHERE automatic=1 AND at>=? ORDER BY id DESC LIMIT ?
      )`,
-  ).run(retainedPerSource, retainedTotal);
+  ).run(retainedPerSource, retainedTotal, addDays(now, -automaticDays), automaticTotal);
 }
 
 export class Connections {
@@ -39,7 +58,10 @@ export class Connections {
     private stmt = (sql: string) => db.prepare(sql),
   ) {}
   list() {
-    return this.stmt('SELECT id,name,access,assistant FROM clients ORDER BY id').all() as unknown as Client[];
+    const rows = this.stmt('SELECT id,name,access,assistant FROM clients ORDER BY id').all();
+    return (rows as unknown as Client[]).map((c) =>
+      Object.hasOwn(assistants, c.assistant ?? '') ? c : { ...c, assistant: 'other' as const },
+    );
   }
   manage(action: Extract<Action, { kind: 'connect' | 'disconnect' | 'permission' }>) {
     if (action.kind === 'connect') {
@@ -75,11 +97,11 @@ export class Connections {
 
   // Include the whole row in the comparison so undo never erases a subsequent
   // edit, including a private note. No copy of that note enters the log.
-  private fingerprint(projectId: number, entryId: number | null) {
+  private fingerprint(projectId: number, entryId: number | null, before?: { end: null; note: string }) {
     const project = this.stmt('SELECT * FROM projects WHERE id=?').get(projectId);
     const entry = entryId ? this.stmt('SELECT * FROM sessions WHERE id=?').get(entryId) : null;
     return createHash('sha256')
-      .update(JSON.stringify([project, entry]))
+      .update(JSON.stringify([project, before ? { ...entry, ...before } : entry]))
       .digest('hex');
   }
   record(change: Change, at: number, projectId: number, entry?: Entry) {
@@ -88,10 +110,14 @@ export class Connections {
     // The receipt and time entry commit together. Undo keeps the receipt so a
     // delayed retry cannot silently re-create an entry the user removed.
     if (change.request)
-      this.stmt('INSERT INTO time_requests(digest) VALUES(?)').run(requestDigest(change.request));
+      this.stmt('INSERT INTO time_requests(digest,entryId,details) VALUES(?,?,?)').run(
+        requestDigest(change.request),
+        entryId,
+        requestDigest(change.details ?? ''),
+      );
     this.stmt(
-      `INSERT INTO activity(at,source,op,projectId,project,entryId,start,end,automatic,fingerprint)
-       VALUES(?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO activity(at,source,op,projectId,project,entryId,start,end,automatic,fingerprint,clientId)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
     ).run(
       at,
       change.source,
@@ -106,12 +132,38 @@ export class Connections {
       change.automatic
         ? this.fingerprint(projectId, entryId) + (change.noteLength ? ':' + change.noteLength : '')
         : null,
+      change.clientId ?? null,
     );
-    pruneActivity(this.db);
+    pruneActivity(this.db, at);
   }
-  checkRequest(request: string) {
-    if (this.stmt('SELECT 1 FROM time_requests WHERE digest=?').get(requestDigest(request)))
+  // Returns the entry from an identical earlier request, so a client that
+  // missed the reply can recover it. Everything else about a used ID is an error.
+  checkRequest(request: string, details = ''): number | undefined {
+    const row = this.stmt('SELECT entryId, details FROM time_requests WHERE digest=?').get(
+      requestDigest(request),
+    );
+    if (!row) return;
+    // Recorded before Clockstitch kept the entry with the request.
+    if (row.entryId === null || row.details === null)
       throw Error('This request already added time. No additional time was recorded.');
+    if (!requestDigest(details).equals(row.details as Uint8Array))
+      throw Error(
+        'This request ID already added time with different details. No additional time was recorded. Use a new request ID for a different addition.',
+      );
+    if (!this.stmt('SELECT 1 FROM sessions WHERE id=?').get(row.entryId))
+      throw Error(
+        'This request already added time, but that entry was later deleted or undone. No additional time was recorded.',
+      );
+    return Number(row.entryId);
+  }
+  // Counted from the log, so restarting Clockstitch does not reset the limits.
+  automaticSince(clientId: number, at: number) {
+    return Number(
+      this.stmt('SELECT COUNT(*) AS n FROM activity WHERE clientId=? AND at>? AND automatic=1').get(
+        clientId,
+        at,
+      )!.n,
+    );
   }
   private available(row: ActivityRow, fingerprints?: Map<string, string>) {
     if (!row.automatic || row.undone) return false;
@@ -161,9 +213,13 @@ export class Connections {
     )
       return 'recorded';
   }
-  recent(): Activity[] {
+  page(limit: number): ActivityPage {
+    const rows = this.recent(limit + 1);
+    return { rows: rows.slice(0, limit), more: rows.length > limit };
+  }
+  recent(limit = shown): Activity[] {
     const rows = this.stmt('SELECT * FROM activity ORDER BY id DESC LIMIT ?').all(
-      shown,
+      limit,
     ) as unknown as ActivityRow[];
     const fingerprints = new Map<string, string>();
     return rows.map((row) => {
@@ -174,6 +230,7 @@ export class Connections {
         id: row.id,
         at: row.at,
         source: row.source,
+        clientId: row.clientId,
         op: row.op,
         project: row.project,
         start: row.start,
@@ -189,17 +246,59 @@ export class Connections {
     const row = this.stmt('SELECT * FROM activity WHERE id=?').get(id) as unknown as ActivityRow | undefined;
     if (!row || !this.available(row)) throw Error('This change can no longer be undone.');
     if (this.overlap(row) !== overlap) throw Error('Review the time overlap before resuming this timer.');
+    this.revert(row);
+  }
+  private revert(row: ActivityRow) {
     if (row.op === 'create') this.stmt('DELETE FROM projects WHERE id=?').run(row.projectId);
-    else if (row.op === 'stop') {
-      // The fingerprint matched, so the added text is still at the end of the note.
-      const added = Number(row.fingerprint!.split(':')[1] ?? 0);
-      const note = String(this.stmt('SELECT note FROM sessions WHERE id=?').get(row.entryId)!.note);
-      this.stmt('UPDATE sessions SET end=NULL,note=? WHERE id=?').run(
-        note.slice(0, note.length - added),
-        row.entryId,
-      );
-    } else this.stmt('DELETE FROM sessions WHERE id=?').run(row.entryId);
-    this.stmt('UPDATE activity SET undone=1 WHERE id=?').run(id);
+    else if (row.op === 'stop')
+      this.stmt('UPDATE sessions SET end=NULL,note=? WHERE id=?').run(this.beforeStop(row).note, row.entryId);
+    else this.stmt('DELETE FROM sessions WHERE id=?').run(row.entryId);
+    this.stmt('UPDATE activity SET undone=1 WHERE id=?').run(row.id);
+  }
+  // Only for an entry that still matches the stop, so the text it added is
+  // still at the end of the note.
+  private beforeStop(stop: ActivityRow) {
+    const added = Number(stop.fingerprint?.split(':')[1] ?? 0);
+    const note = String(this.stmt('SELECT note FROM sessions WHERE id=?').get(stop.entryId)?.note ?? '');
+    return { end: null, note: note.slice(0, note.length - added) };
+  }
+  // The entry is exactly as the stop left it, and reopening it would give back
+  // exactly what the start created. Nobody else has touched it in between.
+  private sameTimer(start: ActivityRow, stop: ActivityRow) {
+    return (
+      stop.fingerprint?.split(':')[0] === this.fingerprint(stop.projectId, stop.entryId) &&
+      start.fingerprint === this.fingerprint(start.projectId, start.entryId, this.beforeStop(stop)) &&
+      !this.stmt('SELECT 1 FROM billing_overrides WHERE entryId=?').get(stop.entryId)
+    );
+  }
+  // Runs inside one write transaction. Newest first, so a project is empty by
+  // the time its creation is considered. Skips whatever cannot be undone safely.
+  undoSince({ source, client, since }: UndoScope): UndoPlan {
+    const rows = this.stmt(
+      `SELECT * FROM activity WHERE source=? AND clientId IS ? AND at>=? AND automatic=1 AND undone=0
+       ORDER BY id DESC`,
+    ).all(source, client, since) as unknown as ActivityRow[];
+    const starts = new Map(rows.filter((r) => r.op === 'start').map((r) => [r.entryId, r]));
+    const plan: UndoPlan = { add: 0, timers: 0, running: 0, create: 0, stopped: 0, changed: 0 };
+    const handled = new Set<ActivityRow>();
+    for (const row of rows) {
+      if (handled.has(row)) continue;
+      // The user already deleted this project, so none of its changes remain.
+      if (!this.stmt('SELECT 1 FROM projects WHERE id=?').get(row.projectId)) continue;
+      if (row.op === 'stop') {
+        const start = starts.get(row.entryId);
+        if (start && this.sameTimer(start, row)) {
+          this.revert(start);
+          this.stmt('UPDATE activity SET undone=1 WHERE id=?').run(row.id);
+          handled.add(start);
+          plan.timers++;
+        } else plan[start ? 'changed' : 'stopped']++;
+      } else if (this.available(row)) {
+        this.revert(row);
+        plan[row.op === 'start' ? 'running' : row.op === 'create' ? 'create' : 'add']++;
+      } else plan.changed++;
+    }
+    return plan;
   }
 }
 type ActivityRow = Omit<Activity, 'canUndo' | 'automatic' | 'undone'> & {

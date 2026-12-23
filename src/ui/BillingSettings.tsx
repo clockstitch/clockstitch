@@ -1,13 +1,16 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight, History } from 'lucide-react';
-import { dateKey, defaultAt, rounded, termsAt } from '../billing';
+import { billingDate, defaultAt, rounded, termsAt } from '../billing';
+import { calendarFor, systemZone, zoneName } from '../billing-calendar';
 import type { AlertDelivery as Delivery, AlertPermission } from '../budget';
 import { defaultThresholds, ThresholdPicker } from './ThresholdPicker';
 import {
   billingChangeSchema,
+  currencies,
   exact,
   initialTerms,
   roundingSchema,
+  supportedCurrency,
   type BillingChange,
   type BillingTerms,
   type Budget,
@@ -16,10 +19,10 @@ import {
 import { durationMs, minute, splitDuration, type DurationFields } from '../duration';
 import type { Project } from '../model';
 import { api, type ProjectSection, type UI } from './shared';
-import { Dialog } from './Dialogs';
+import { Dialog, useUnsaved } from './Dialog';
 
 const presets = [1, 5, 6, 10, 15, 30, 60];
-const currencyOptions = Intl.supportedValuesOf('currency').map((code) => <option key={code}>{code}</option>);
+const currencyOptions = currencies.map((code) => <option key={code}>{code}</option>);
 const modeNames = { off: 'Off', nearest: 'Nearest', up: 'Round up', down: 'Round down' };
 const sample = [5, 6, 15];
 const sampleTotal = sample.reduce((sum, n) => sum + n, 0);
@@ -290,31 +293,36 @@ function RoundingFields({
 
 function DefaultRounding({ ui, close }: { ui: UI; close: () => void }) {
   const data = ui.state.billing;
-  const [date, setDate] = useState(() => dateKey(ui.now));
+  const today = billingDate(data, ui.now);
+  const [date, setDate] = useState(today);
   const [draft, setDraft] = useState<RuleDraft>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const fields = draft ?? draftRule(defaultAt(data, date));
   const rounding = ruleValue(fields);
   const valid = !!draft && validDate(date) && roundingSchema.safeParse(rounding).success;
+  const unsaved = useUnsaved(close, () => !!draft || date !== today);
+  async function save() {
+    if (!valid || !rounding || busy) return;
+    setBusy(true);
+    const ok = await ui.act({ kind: 'rounding', effective: date, rounding });
+    if (ok) close();
+    else {
+      setBusy(false);
+      setFailed(true);
+    }
+  }
   return (
-    <Dialog title="Default rounding" close={close}>
+    <Dialog title="Default rounding" close={unsaved.close}>
       <form
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault();
-          if (!valid || !rounding || busy) return;
-          setBusy(true);
-          const ok = await ui.act({ kind: 'rounding', effective: date, rounding });
-          if (ok) close();
-          else {
-            setBusy(false);
-            setFailed(true);
-          }
+          void save();
         }}
       >
         <small>Applies to billable projects using the default. Tracked time stays exact.</small>
         <EffectiveDate
-          today={dateKey(ui.now)}
+          today={today}
           date={date}
           history={data?.defaults ?? []}
           onDate={setDate}
@@ -328,7 +336,7 @@ function DefaultRounding({ ui, close }: { ui: UI; close: () => void }) {
         )}
         <div className="toolbar">
           <div className="right">
-            <button className="ghost" type="button" onClick={close}>
+            <button className="ghost" type="button" onClick={unsaved.close}>
               Cancel
             </button>
             <button className="primary" disabled={!valid || busy}>
@@ -337,7 +345,103 @@ function DefaultRounding({ ui, close }: { ui: UI; close: () => void }) {
           </div>
         </div>
       </form>
+      {unsaved.confirm}
     </Dialog>
+  );
+}
+
+// Etc/GMT+3 is three hours behind UTC. Show the sign people expect.
+export const zoneLabel = (zone: string) =>
+  zone
+    .replace(/^Etc\/GMT([+-])(\d+)$/, (_, sign, hours) => 'UTC' + (sign === '+' ? '−' : '+') + hours)
+    .replaceAll('_', ' ');
+
+function BillingZone({ ui, zone, close }: { ui: UI; zone: string; close: () => void }) {
+  const [selected, select] = useState(zone);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const system = systemZone();
+  const zones = useMemo(
+    () => [...new Set([...Intl.supportedValuesOf('timeZone'), system, zone])].sort(),
+    [system, zone],
+  );
+  const unsaved = useUnsaved(close, () => selected !== zone);
+  async function save() {
+    setBusy(true);
+    if (await ui.act({ kind: 'billingZone', zone: selected })) return close();
+    setBusy(false);
+    setFailed(true);
+  }
+  return (
+    <Dialog title="Billing time zone" close={unsaved.close}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <label>
+          Time zone
+          <select data-initial value={selected} onChange={(e) => select(e.target.value)}>
+            {zones.map((name) => (
+              <option key={name} value={name}>
+                {zoneLabel(name)}
+              </option>
+            ))}
+          </select>
+        </label>
+        {selected !== system && (
+          <button type="button" className="tlink" onClick={() => select(system)}>
+            Use this computer’s time zone, {zoneLabel(system)}
+          </button>
+        )}
+        <small>
+          Unbilled work is recalculated when you save. Entries can move to another date, which can change
+          daily rounding, budget totals and overage reviews. Work marked as billed keeps its charges.
+        </small>
+        {failed && (
+          <p className="error" role="alert">
+            Couldn’t save the time zone. Try again.
+          </p>
+        )}
+        <div className="toolbar">
+          <div className="right">
+            <button className="ghost" type="button" onClick={unsaved.close}>
+              Cancel
+            </button>
+            <button className="primary" disabled={selected === zone || busy}>
+              Recalculate and save
+            </button>
+          </div>
+        </div>
+      </form>
+      {unsaved.confirm}
+    </Dialog>
+  );
+}
+
+// The dates that billing and budgets use, whatever this computer is set to.
+export function ZoneSetting({ ui }: { ui: UI }) {
+  const [editing, setEditing] = useState(false);
+  const zone = ui.state.billing?.zone;
+  if (!zone) return null;
+  const differs = calendarFor(zone).zoned || zoneName(zone) === undefined;
+  return (
+    <>
+      <div className="setting">
+        <div className="stack">
+          <strong>Billing time zone</strong>
+          <p>
+            {zoneLabel(zone)}. Billing dates and budget periods stay the same when you travel.
+            {differs && ' This computer uses ' + zoneLabel(systemZone()) + '.'}
+          </p>
+        </div>
+        <button className="outline" aria-label="Change billing time zone" onClick={() => setEditing(true)}>
+          Change <ChevronRight />
+        </button>
+      </div>
+      {editing && <BillingZone ui={ui} zone={zone} close={() => setEditing(false)} />}
+    </>
   );
 }
 
@@ -349,7 +453,9 @@ export function BillingSettings({ ui }: { ui: UI }) {
       <div className="setting">
         <div className="stack">
           <strong>Default rounding</strong>
-          <p>{describe(defaultAt(data, dateKey(ui.now)))}. Billable projects can use their own rules.</p>
+          <p>
+            {describe(defaultAt(data, billingDate(data, ui.now)))}. Billable projects can use their own rules.
+          </p>
         </div>
         <button className="outline" aria-label="Edit default rounding" onClick={() => setEditing(true)}>
           Edit <ChevronRight />
@@ -366,9 +472,10 @@ export function BillingSettings({ ui }: { ui: UI }) {
           className="toggle"
           aria-label="Hide financial amounts"
           checked={data?.hideAmounts ?? false}
-          onChange={(e) => ui.act({ kind: 'hideAmounts', value: e.target.checked })}
+          onChange={(e) => void ui.act({ kind: 'hideAmounts', value: e.target.checked })}
         />
       </div>
+      <ZoneSetting ui={ui} />
       {editing && <DefaultRounding ui={ui} close={() => setEditing(false)} />}
     </>
   );
@@ -401,7 +508,7 @@ function draftProject(saved: BillingTerms, fallback: Rounding): ProjectDraft {
           basis: billable ? 'billable' : 'tracked',
           overage: 'review',
           thresholds: defaultThresholds,
-          desktop: false,
+          desktop: true,
         },
   };
 }
@@ -464,9 +571,10 @@ export function AlertDelivery({ check, inApp = false }: { check: boolean; inApp?
     if (!opened && request.current === id) setResult('manual');
   }
   useEffect(() => {
+    const requests = request;
     if (check) void run(false);
     return () => {
-      request.current++;
+      requests.current++;
     };
   }, [check]);
   const busy = result === 'checking' || result === 'sending';
@@ -474,12 +582,12 @@ export function AlertDelivery({ check, inApp = false }: { check: boolean; inApp?
   const fallback = inApp && (result === 'disabled' || result === 'unavailable');
   return (
     <>
-      <button type="button" className="tlink" onClick={() => run(true)} disabled={busy}>
+      <button type="button" className="tlink" onClick={() => void run(true)} disabled={busy}>
         Test alert
       </button>
       {message && <small role="status">{message + (fallback ? ' In-app alerts still work.' : '')}</small>}
       {result && !busy && result !== 'allowed' && (
-        <button type="button" className="tlink" onClick={settings}>
+        <button type="button" className="tlink" onClick={() => void settings()}>
           Open notification settings
         </button>
       )}
@@ -487,9 +595,18 @@ export function AlertDelivery({ check, inApp = false }: { check: boolean; inApp?
   );
 }
 
-function DesktopAlerts({ enabled, change }: { enabled: boolean; change: (enabled: boolean) => void }) {
-  // Opening the editor stays quiet. Turning alerts on checks the permission.
-  const [turnedOn, setTurnedOn] = useState(false);
+function DesktopAlerts({
+  enabled,
+  fresh,
+  change,
+}: {
+  enabled: boolean;
+  fresh: boolean;
+  change: (enabled: boolean) => void;
+}) {
+  // Opening a saved budget stays quiet. Turning alerts on checks the permission.
+  // A new budget starts with alerts on, so it says right away if they can't appear.
+  const [turnedOn, setTurnedOn] = useState(fresh);
   return (
     <div className="desktop-alerts">
       <label className="check">
@@ -510,6 +627,7 @@ function DesktopAlerts({ enabled, change }: { enabled: boolean; change: (enabled
 
 function BudgetFields({
   billable,
+  fresh,
   effective,
   value,
   change,
@@ -517,6 +635,7 @@ function BudgetFields({
   onCustom,
 }: {
   billable: boolean;
+  fresh: boolean;
   effective: string;
   value: BudgetDraft;
   change: (value: BudgetDraft, pending?: string | null) => void;
@@ -654,7 +773,7 @@ function BudgetFields({
         onCustom={onCustom}
         onChange={(thresholds, pending) => change({ ...value, thresholds }, pending)}
       />
-      <DesktopAlerts enabled={value.desktop} change={(desktop) => update({ desktop })} />
+      <DesktopAlerts enabled={value.desktop} fresh={fresh} change={(desktop) => update({ desktop })} />
     </>
   );
 }
@@ -695,11 +814,18 @@ export function BillingFields({
   const data = ui.state.billing;
   const hidden = data?.hideAmounts ?? false;
   const rateError = useId();
-  const [date, setDate] = useState(() => dateKey(ui.now));
+  const today = billingDate(data, ui.now);
+  const [date, setDate] = useState(today);
   const [draft, setDraft] = useState<ProjectDraft>();
   // Keep an unconfirmed percentage across tabs without writing it into the budget.
   const [custom, setCustom] = useState<string | null>(null);
-  const savedAt = (day: string) => (project ? termsAt(data, project.id, day) : initialTerms);
+  const rules = data?.policies.filter((row) => row.projectId === project?.id) ?? [];
+  // Offer the last currency used on this computer until the project has its own.
+  const offered = !rules.some((row) => row.terms.billable) && ui.device.currency;
+  const savedAt = (day: string) => ({
+    ...(project ? termsAt(data, project.id, day) : initialTerms),
+    ...(offered && { currency: offered }),
+  });
   const saved = savedAt(date);
   const fallback = defaultAt(data, date);
   const fields = draft ?? draftProject(saved, fallback);
@@ -765,13 +891,13 @@ export function BillingFields({
       {section !== 'details' && (
         <div className="billing-fields" key={section}>
           <EffectiveDate
-            today={dateKey(ui.now)}
+            today={today}
             date={date}
-            history={data?.policies.filter((row) => row.projectId === project?.id) ?? []}
+            history={rules}
             onDate={(day) => edit(custom === null ? draft : fields, day)}
             reset={
               draft || custom !== null || !validDate(date)
-                ? () => edit(undefined, validDate(date) ? date : dateKey(ui.now), null)
+                ? () => edit(undefined, validDate(date) ? date : today, null)
                 : undefined
             }
           />
@@ -823,6 +949,7 @@ export function BillingFields({
                             onChange={(e) => edit({ ...fields, currency: e.target.value })}
                           >
                             {currencyOptions}
+                            {!supportedCurrency(saved.currency) && <option>{saved.currency}</option>}
                           </select>
                         </label>
                       </div>
@@ -872,6 +999,7 @@ export function BillingFields({
                   effective={date}
                   value={availableBudget(fields)}
                   billable={billable}
+                  fresh={!saved.budget}
                   custom={custom}
                   onCustom={(value) => edit(draft, date, value)}
                   change={(budget, pending) => edit({ ...fields, budget }, date, pending)}

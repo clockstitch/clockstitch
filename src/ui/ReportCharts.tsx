@@ -2,12 +2,12 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { ChartNoAxesCombined, ChartPie, ChevronDown, ChartColumn, ChartLine } from 'lucide-react';
 import { monthStart } from '../billing';
 import type { BillingReport, ProjectSummary } from '../billing-report';
-import { dayStart, type Project } from '../model';
+import { type Project } from '../model';
 import { moneyValue } from './Billing';
 import { SeriesLegend, type ProjectTrend } from './SeriesLegend';
 import { TrendPlot, type PlotPoint } from './TrendPlot';
 import { projectSeries, type GraphStyle, type Measure, type Metric, type Visibility } from '../report-graphs';
-import { dateLabel, dateFormatter, clockFormat, monthLabel, span, style, type UI } from './shared';
+import { dateLabel, dateFormatter, monthLabel, shortDate, span, style, type UI } from './shared';
 
 export type ReportRow = ProjectSummary & { project: Project; extra: number };
 type RankRow = Pick<ReportRow, 'project' | 'tracked' | 'billable' | 'earnings'>;
@@ -336,9 +336,8 @@ const views = [
 ] as const;
 
 function plotDates(props: Props): PlotPoint[] {
-  const now = props.ui.now;
+  const { today } = props.ui;
   if ('days' in props) {
-    const today = dayStart(now);
     return props.days.map((p) => ({
       ...p,
       date: p.day,
@@ -350,12 +349,12 @@ function plotDates(props: Props): PlotPoint[] {
     }));
   }
   return props.trend.map((p) => {
-    const current = p.month === monthStart(now);
+    const current = p.month === monthStart(today);
     return {
       ...p,
       date: p.month,
       label: monthName(p.month, true),
-      description: monthName(p.month) + (current ? ' through day ' + new Date(now).getDate() : ''),
+      description: monthName(p.month) + (current ? ' through day ' + new Date(today).getDate() : ''),
       disabled: p.month < 0,
       current,
     };
@@ -401,15 +400,11 @@ export function ReportCharts(props: Props) {
   const selected = weekly ? -1 : points.findIndex((p) => p.date === props.report.from);
   const index = preview ?? (weekly ? undefined : selected);
   const inspected = index === undefined ? undefined : points[index];
-  const range = useMemo(
-    () => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }),
-    [clockFormat],
-  );
   const caption = inspected
     ? !weekly && inspected.current
-      ? range.formatRange(inspected.date, ui.now)
+      ? shortDate().formatRange(inspected.date, ui.today)
       : inspected.label
-    : range.formatRange(points[0].date, Math.min(points.at(-1)!.date, ui.now));
+    : shortDate().formatRange(points[0].date, Math.min(points.at(-1)!.date, ui.today));
   const series = useMemo(
     () =>
       !hidden && view === 'trend' && !compare

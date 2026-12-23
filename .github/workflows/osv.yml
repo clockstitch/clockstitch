@@ -8,6 +8,8 @@ on:
     paths:
       - .github/workflows/osv.yml
       - scripts/security-scan.sh
+      - scripts/audit-gate.mjs
+      - scripts/advisory-exceptions.json
       - package-lock.json
       - scripts/installers/requirements.txt
 
@@ -22,6 +24,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24.6.0'
+          package-manager-cache: false
       - run: bash scripts/security-scan.sh osv
 
   update-expiry:
@@ -38,5 +44,5 @@ jobs:
           node-version: '24.6.0'
           package-manager-cache: false
       - run: npm ci --ignore-scripts --include=dev
-      - run: npm audit signatures --include=dev
+      - run: node scripts/verify-signatures.mjs
       - run: npm run release:verify -- --metadata-only

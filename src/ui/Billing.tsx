@@ -1,7 +1,7 @@
-import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef } from 'react';
 import { ChevronDown, TriangleAlert } from 'lucide-react';
-import { dateKey, currencyDigits, policyAt, rounded, type Money, type Period } from '../billing';
-import type { BillingReport } from '../billing-report';
+import { billingDate, dateKey, currencyDigits, policyAt, rounded, type Money } from '../billing';
+import type { BillingQuery, BillingReport } from '../billing-report';
 import { usage, budgetTime, type BudgetUpdate, type LiveMeter } from '../budget';
 import { billableHoursMs, type Charge, type Meter } from '../ledger';
 import { dayStart, sanitizeLabel, type Entry, type Project, type State } from '../model';
@@ -42,36 +42,45 @@ export function moneyList(amounts: Money) {
   );
 }
 // Each window owns a small set of completed reports. Replacing the loader
-// isolates in-flight work from a newer revision, local date or time zone.
+// isolates in-flight work from a newer revision, date or time zone.
 export function useReportLoader(state: State, today: number) {
-  const { revision } = state;
+  const { revision, billing } = state;
   const live = running(state).length > 0;
+  const date = billingDate(billing, Date.now());
+  const format = clockFormat;
   return useMemo<UI['loadReport']>(() => {
     const reports = new Map<string, BillingReport>();
     return async (query) => {
-      const key = query.period + ':' + query.day;
+      const key = JSON.stringify(query);
       const cached = reports.get(key);
       // Each visit gets a fresh identity for the expanded project and chart.
       if (cached) return { ...cached };
       const report = await api.billingReport(query, revision);
-      if ((!live || report.until <= today) && dayStart(report.at) === today) {
+      // The computer's time zone or locale changed while this was loading.
+      if (format !== clockFormat) return report;
+      const finished = !live || report.until <= (report.zone?.today ?? today);
+      if (finished && dayStart(report.at) === today && billingDate(billing, report.at) === date) {
         reports.set(key, report);
         if (reports.size > 5) reports.delete(reports.keys().next().value!);
       }
       return report;
     };
-  }, [revision, today, live, clockFormat]);
+  }, [revision, billing, today, date, live, format]);
 }
 
-export function useReport(ui: UI, period: Period, enabled = true) {
-  const { date: day, loadReport } = ui;
+export function useReport({ loadReport }: UI, query: BillingQuery, enabled = true) {
   const [attempt, retry] = useState(0);
-  const request = useMemo(() => ({ day, period }), [day, period, loadReport, attempt, enabled]);
+  const scope = JSON.stringify(query);
+  // A new object for each attempt, so that only its own reply is shown.
+  const request = useMemo(
+    () => ({ query: JSON.parse(scope) as BillingQuery, loadReport, attempt, enabled }),
+    [scope, loadReport, attempt, enabled],
+  );
   const [reply, setReply] = useState<{ request: typeof request; report?: BillingReport }>();
   useEffect(() => {
-    if (!enabled) return;
+    if (!request.enabled) return;
     let active = true;
-    void loadReport(request).then(
+    void request.loadReport(request.query).then(
       (report) => {
         if (active) setReply({ request, report });
       },
@@ -91,7 +100,12 @@ export function useReport(ui: UI, period: Period, enabled = true) {
   };
 }
 
-export function useBudgets(state: State, now: number, notify: (message: string) => void, page: UI['page']) {
+export function useBudgets(
+  state: State,
+  now: number,
+  notify: (alerts: BudgetUpdate['alerts']) => void,
+  page: UI['page'],
+) {
   const [value, setValue] = useState<BudgetUpdate>();
   const enabled = state.billing?.policies.some((p) => !!p.terms.budget);
   useEffect(() => {
@@ -116,8 +130,7 @@ export function useBudgets(state: State, now: number, notify: (message: string) 
   }, [enabled]);
   const current =
     enabled && value?.revision === state.revision && value.day === dayStart(now) ? value : undefined;
-  useEffect(() => {
-    if (compact || !current?.alerts.length) return;
+  const announce = useEffectEvent((current: BudgetUpdate) => {
     // Timers already shows the live warning with a choice to stop or continue.
     const alerts = current.alerts.filter(
       ({ projectId }) =>
@@ -128,18 +141,62 @@ export function useBudgets(state: State, now: number, notify: (message: string) 
           return progress.warning || progress.remaining <= 0;
         }),
     );
-    if (!alerts.length) return;
-    const projects = new Set(alerts.map((a) => a.projectId));
-    if (projects.size > 1) {
-      notify('Budget alerts for ' + projects.size + ' projects. See Projects for details.');
-    } else {
-      const alert = alerts[alerts.length - 1];
-      const name =
-        sanitizeLabel(state.projects.find((p) => p.id === alert.projectId)?.name ?? '') || 'Project';
-      notify(name + ' · ' + alert.message);
-    }
+    if (alerts.length) notify(alerts);
+  });
+  // Once for each update, whatever the clock or the page does afterwards.
+  useEffect(() => {
+    if (!compact && current?.alerts.length) announce(current);
   }, [current]);
   return current;
+}
+
+// A budget alert is only sent once, so it stays until someone dismisses it.
+// Wait for a visible window so a screen reader announces it there too.
+export function BudgetNotice({
+  alerts,
+  projects,
+  go,
+  dismiss,
+}: {
+  alerts: BudgetUpdate['alerts'];
+  projects: Project[];
+  go: UI['go'];
+  dismiss: () => void;
+}) {
+  const [visible, setVisible] = useState(!document.hidden);
+  useEffect(() => {
+    const update = () => setVisible(!document.hidden);
+    document.addEventListener('visibilitychange', update);
+    return () => document.removeEventListener('visibilitychange', update);
+  }, []);
+  // Keep the latest message for each project.
+  const latest = new Map(alerts.map((alert) => [alert.projectId, alert.message]));
+  const [[id, message] = [0, ''], ...others] = latest;
+  const name = sanitizeLabel(projects.find((p) => p.id === id)?.name ?? '') || 'Project';
+  return (
+    <div role="status">
+      {visible && latest.size > 0 && (
+        <div className="budget-notice">
+          <TriangleAlert aria-hidden />
+          <span>
+            {others.length ? 'Budget alerts for ' + latest.size + ' projects.' : name + ' · ' + message}
+          </span>
+          <button
+            className="tlink"
+            onClick={() => {
+              dismiss();
+              go('projects');
+            }}
+          >
+            View projects
+          </button>
+          <button className="ghost" aria-label="Dismiss budget alert" onClick={dismiss}>
+            Dismiss
+          </button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function periodName(m: Meter) {
@@ -378,8 +435,11 @@ export function EntryCharge({
   daily,
   running,
   loading,
+  elsewhere,
 }: {
   row?: Charge;
+  // The billing date of an entry that is outside this one.
+  elsewhere?: string;
   daily?: {
     charge: Charge;
     primary: boolean;
@@ -419,7 +479,15 @@ export function EntryCharge({
     );
   }
   if (!row || row.method === 'continued') {
-    const reason = running ? 'Running' : loading ? '…' : row ? 'Billed on start date' : 'Nonbillable';
+    const reason = running
+      ? 'Running'
+      : loading
+        ? '…'
+        : row
+          ? 'Billed on start date'
+          : elsewhere
+            ? 'Billing date ' + elsewhere
+            : 'Nonbillable';
     return (
       <span className="entry-charge">
         <small>{reason}</small>
@@ -446,7 +514,12 @@ function ChargeStatus({ row }: { row: Charge }) {
             ? 'Pending'
             : 'Flagged'
           : '';
-  return status ? <small className={row.status === 'pending' ? 'held' : ''}>{status}</small> : null;
+  return (
+    <>
+      {status && <small className={row.status === 'pending' ? 'held' : ''}>{status}</small>}
+      {row.billed !== undefined && <small>Billed</small>}
+    </>
+  );
 }
 
 export function DailyDetails({
@@ -510,13 +583,18 @@ export function BillableField({
   draft: string | null;
   setDraft: (value: string | null) => void;
 }) {
-  const { billable, rounding, budget } = policyAt(ui.state.billing, project, dateKey(range?.start ?? day));
+  const data = ui.state.billing;
+  const { billable, rounding, budget } = policyAt(
+    data,
+    project,
+    range ? billingDate(data, range.start) : dateKey(day),
+  );
   const manual = draft !== null;
   if (!ui.billingEnabled || (!billable && !manual)) return null;
   const daily = rounding.mode !== 'off' && rounding.scope === 'day';
   const amount = range && (manual ? Number(draft) * minute : rounded(range.end - range.start, rounding));
   const invalid = invalidMinutes(draft);
-  const overnight = range && dayStart(range.start) !== dayStart(range.end - 1);
+  const overnight = range && billingDate(data, range.start) !== billingDate(data, range.end - 1);
   const show =
     billable &&
     !invalid &&
@@ -579,6 +657,9 @@ export function BillableField({
                 (overnight && rounding.scope === 'entry' ? '. Billed once on the start date.' : '')}
         {show && budget?.basis === 'billable' && budget.overage !== 'warn' && ' · Before budget adjustments'}
       </small>
+      {data?.locks?.some(
+        (lock) => range && lock.projectId === project && lock.from < range.end && lock.until > range.start,
+      ) && <small>Some of this time is marked as billed. The billed charges stay the same.</small>}
     </div>
   );
 }

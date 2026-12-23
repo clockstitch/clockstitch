@@ -15,6 +15,21 @@ export type PlotPoint = ChartPoint & {
   current?: boolean;
 };
 
+// A tiny circle with a thick stroke has a hole when the GPU isn't drawing. A round line cap doesn't.
+function Point({ x, y, width }: { x: number; y: number; width: number }) {
+  return (
+    <line
+      x1={x}
+      x2={x}
+      y1={y}
+      y2={y}
+      vectorEffect="non-scaling-stroke"
+      strokeLinecap="round"
+      strokeWidth={width}
+    />
+  );
+}
+
 function ProjectTraces({
   lines,
   totals,
@@ -54,14 +69,7 @@ function ProjectTraces({
         />
         {values.map((value, i) =>
           value === undefined ? null : (
-            <circle
-              key={i}
-              cx={50 + i * 100}
-              cy={180 - (180 * value) / top}
-              r={0.5}
-              vectorEffect="non-scaling-stroke"
-              strokeWidth={width(value, i)}
-            />
+            <Point key={i} x={50 + i * 100} y={180 - (180 * value) / top} width={width(value, i)} />
           ),
         )}
       </g>
@@ -120,14 +128,7 @@ function CompareLines({ points, top }: { points: PlotPoint[]; top: number }) {
         />
         {values.map((n, i) =>
           n === undefined ? null : (
-            <circle
-              key={i}
-              cx={50 + i * 100}
-              cy={180 - (180 * n) / top}
-              r={0.5}
-              vectorEffect="non-scaling-stroke"
-              strokeWidth={key === 'tracked' ? 7 : 5}
-            />
+            <Point key={i} x={50 + i * 100} y={180 - (180 * n) / top} width={key === 'tracked' ? 7 : 5} />
           ),
         )}
       </g>
