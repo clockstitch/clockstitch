@@ -1,8 +1,18 @@
 import { dialog, ipcMain, shell } from 'electron';
-import { existsSync } from 'node:fs';
+import { BackupClient, folderResponds } from '../backup-client';
 import type { BackupReply, BackupTask } from '../model';
+import { restoreSelected } from '../restore';
 import type { Context } from './context';
 import { trusted } from './windows';
+
+export function createBackups(ctx: Context) {
+  ctx.backups = new BackupClient(ctx.dir);
+  ctx.backups.onStatus = (status) => {
+    if (!ctx.quitting && !ctx.main.isDestroyed()) ctx.main.webContents.send('backups', status);
+  };
+  ctx.backups.onFailure = ({ event, error, code }) =>
+    ctx.diagnostics.recordError('worker', event, error, code);
+}
 
 export async function checkBackups(ctx: Context) {
   const { status, error } = await ctx.backups
@@ -29,7 +39,7 @@ async function changeDestination(ctx: Context, stop: boolean): Promise<BackupRep
       const current = (await ctx.backups.run({ kind: 'list' })).status?.destination;
       const picked = await dialog.showOpenDialog(ctx.main, {
         title: 'Choose a private folder for backup copies',
-        defaultPath: current?.folder && existsSync(current.folder) ? current.folder : undefined,
+        defaultPath: (await folderResponds(current?.folder)) ? current!.folder : undefined,
         properties: ['openDirectory', 'createDirectory'],
       });
       if (picked.canceled || !picked.filePaths.length || ctx.quitting) return {};
@@ -114,7 +124,7 @@ async function handleBackup(ctx: Context, task: BackupTask): Promise<BackupReply
         const destination = (await ctx.backups.run({ kind: 'list' })).status?.destination?.folder;
         const result = await dialog.showOpenDialog(ctx.main, {
           title: 'Choose a Clockstitch backup',
-          defaultPath: destination && existsSync(destination) ? destination : ctx.backups.folder,
+          defaultPath: (await folderResponds(destination)) ? destination : ctx.backups.folder,
           properties: ['openFile'],
           filters: [{ name: 'Clockstitch backups', extensions: ['sqlite'] }],
         });
@@ -125,19 +135,8 @@ async function handleBackup(ctx: Context, task: BackupTask): Promise<BackupReply
           revision: ctx.service.snapshot().revision,
         });
       }
-      case 'restore': {
-        let result: BackupReply = {};
-        await ctx.service.restoreWith(async (revision) => {
-          result = await ctx.backups.run({
-            kind: 'restore',
-            revision,
-            token: task.token,
-            resume: task.resume,
-          });
-          if (!result.restored) throw Error(result.error || 'Restore failed.');
-        });
-        return result;
-      }
+      case 'restore':
+        return await restoreSelected(ctx.service, ctx.backups, ctx.dir, task);
       default:
         throw Error('Unsupported backup operation.');
     }
