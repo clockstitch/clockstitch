@@ -31,6 +31,7 @@ try {
     'skills',
     'assets',
     'package.json',
+    'package-lock.json',
     'tsconfig.json',
     'CHANGELOG.md',
   ])
