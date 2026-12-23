@@ -2,11 +2,44 @@
 
 ## Unreleased
 
+## 0.11.0
+
+### Added
+
+- Drag projects into any order in **Projects**, or focus a project’s handle and use the arrow keys. Timers, the mini timer and number shortcuts follow the same order. This replaces pinning: pinned projects stay at the top until you move them.
+
+### Changed
+
+- Archive a project from its row in **Projects**. Clockstitch asks you to confirm before archiving, and a restored project returns at the bottom of the list.
+- What’s new adds each minor release’s highlights to the current page. Only a major release starts a new page.
+
+### Other changes
+
+- Reorder projects by drag and drop, confirm archiving, keep What's New per major version (#55)
+
+[View all changes on GitHub](https://github.com/clockstitch/clockstitch/compare/50fa7c0fb460b9cbf8b481e502dbfda5a3979d59...9ccaf4d22c59c16d2f7641dde1351a5006d0c20b)
+
+## 0.10.1
+
 ### Added
 
 - Find project billing and assistant setup in What’s new. Browse the expanded 0.10.0 highlights alongside the newest changes.
 - Choose from 12 colors and 24 icons, preview your selection beside the project name and see it in the mini timer. New projects suggest a color unused by active projects when available. (#48)
-- Drag projects into any order in **Projects**, or focus a project’s handle and use the arrow keys. Timers, the mini timer and number shortcuts follow the same order. This replaces pinning: pinned projects stay at the top until you move them.
+
+### Other changes
+
+- Support two featured banners and restore Clockstitch 0.10.0 highlights (#53)
+- Save window state atomically during resize and move (#52)
+- Stream backups and CSV exports, narrow budget reads and speed up navigation (#47)
+- Check desktop alert permissions on macOS and Windows (#50)
+- Harden security across backups, assistants, updater, Windows CLI, and CI (#49)
+
+[View all changes on GitHub](https://github.com/clockstitch/clockstitch/compare/fe8f012c88cef0b372e9fcb136aa4bca04fbf67f...50fa7c0fb460b9cbf8b481e502dbfda5a3979d59)
+
+## 0.10.0
+
+### Added
+
 - See tracked hours, budgets and time exports without billing controls when no active project is billable. Enable billing in a project to reveal rates, earnings and billing exports.
 - Choose a rate, currency and rounding rule for each billable project. Set effective dates, preview billable time and override individual charges without changing your time entries.
 - Set an hour budget, see remaining time while a timer runs and choose whether to warn, flag extra hours for review or cap billable hours.
@@ -14,24 +47,50 @@
 - Expand a project in Day to see individual entries. In Week and Month, expand a project to see budget usage, alert thresholds and daily totals. (#45)
 - See six months of trends and check each project’s share. Export a billing CSV or hide financial amounts to share hours only.
 - Open **Settings → What’s new** to browse release history and go straight to assistant or backup setup. A small dot marks unread highlights. (#43)
-- Skip releases and keep your time entries. Clockstitch saves a verified **Before update** backup before upgrading the database and rolls back the changes if an upgrade fails. (#27)
 
 ### Changed
 
-- Archive a project from its row in **Projects**. Clockstitch asks you to confirm before archiving, and a restored project returns at the bottom of the list.
-- What’s new adds each minor release’s highlights to the current page. Only a major release starts a new page.
 - See one tracked total in Timers, Timeline and Reports. A note explains any overlapping time. **View today’s report** opens Day directly.
 - Use one project list in **Week** and **6-month trend**. Preview a date on the chart while keeping the list on the selected report. Choose **Top 5** to restore the default chart selection.
 - Select a slice in **Project mix** to expand that project in the list. The list now shows percentages alongside the hours and budgets.
 - Choose **Apply changes from** to date billing or budget edits. **View history** shows past, current and scheduled settings.
 - See recorded seconds when editing short entries. Time entries label shared billable hours as a day total and show how many entries contributed.
 - When a longer duration would end in the future or overlap another entry on that project, the editor previews an earlier start or offers the longest duration that fits.
+
+### Other changes
+
+- Speed up timers, reports, backups and CSV previews on large histories (#46)
+- Verify Clockstitch public downloads and warn before update expiry (#36)
+
+[View all changes on GitHub](https://github.com/clockstitch/clockstitch/compare/6667032c0cf825e3ec17da34865d28a501cae38e...fe8f012c88cef0b372e9fcb136aa4bca04fbf67f)
+
+## 0.9.0
+
+### Added
+
+- Skip releases and keep your time entries. Clockstitch saves a verified **Before update** backup before upgrading the database and rolls back the changes if an upgrade fails. (#27)
+
+### Changed
+
 - Choose an assistant and its permissions before enabling access. Older setups without a named connection need fresh instructions from **Settings → Integrations**. (#26)
-- Clockstitch downloads updates in the background. Choose **Restart to update** when you’re ready. Timers keep counting. (#25)
 
 ### Fixed
 
 - Windows now waits briefly if another program is using the Clockstitch executable during uninstall. If Windows still blocks removal, the app stays installed so you can try again. (#29)
+
+### Other changes
+
+- Expand Clockstitch test coverage and prevent duplicate backup restores (#23)
+
+[View all changes on GitHub](https://github.com/clockstitch/clockstitch/compare/9cd75335b4b7a9d588913c72bff4b5bcb1f49dc2...6667032c0cf825e3ec17da34865d28a501cae38e)
+
+## 0.8.0
+
+### Changed
+
+- Clockstitch downloads updates in the background. Choose **Restart to update** when you’re ready. Timers keep counting. (#25)
+
+[View all changes on GitHub](https://github.com/clockstitch/clockstitch/compare/3e14160dc19e82b0b1db11954690d2fdbd9391b7...9cd75335b4b7a9d588913c72bff4b5bcb1f49dc2)
 
 ## 0.7.0
 

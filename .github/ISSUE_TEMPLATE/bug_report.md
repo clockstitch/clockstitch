@@ -7,7 +7,9 @@ For security issues, use private reporting under Security.
 
 ## Environment
 
-Include Clockstitch version, OS, processor, time zone and appearance setting.
+Choose **Copy diagnostics** in Clockstitch Settings and paste the text here. It lists the app version, OS and recent crash records, with no project or time data. Read it before posting. If you can’t open Settings, include the version and OS yourself.
+
+Add your processor, time zone and appearance setting.
 
 ## Steps with sample data
 
