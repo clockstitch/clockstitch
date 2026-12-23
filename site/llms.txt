@@ -1,10 +1,18 @@
 # Clockstitch
 
-> Clockstitch is a free, open-source time tracker for Mac and Windows. It works offline without an account.
+> Clockstitch is a free, open-source time tracker for Mac and Windows that AI assistants can use. Claude Code, Codex, Gemini CLI, Grok Bot and other local MCP clients can start timers, log finished work and read totals. It works offline without an account.
+
+- Clockstitch must be open on the same computer as the assistant. It has a local stdio MCP server and a command-line helper, with no remote endpoint.
+- The user connects each assistant in Settings → Integrations and gives it one permission: Read only, Ask every time (the default) or Allow routine changes.
+- Overlaps, edits, deletions and CSV transfers always need the user’s approval. Requests expire after 45 seconds.
+- MCP tools: list_projects, running_timers, time_report, create_project, add_time, edit_time, delete_time, start_timer, stop_timer, import_csv and export_csv.
+- Clockstitch doesn’t monitor apps or agent sessions. The user or a connected assistant starts and stops each timer. Tool responses leave out notes.
 
 ## Documentation
 
-- [How it works](https://clockstitch.com/#tour): Review time entries and see how overlapping timers affect daily totals.
-- [Frequently asked questions](https://clockstitch.com/#faq): Running timers, correcting entries and working offline.
-- [User guide](https://github.com/clockstitch/clockstitch/blob/main/docs/guide.md): Local backups, CSV transfers and assistant permissions.
-- [Connect a local MCP client](https://github.com/clockstitch/clockstitch/blob/main/docs/guide.md#connect-a-local-mcp-client): Set up a connection and review approval requirements.
+- [Connect an assistant](https://github.com/clockstitch/clockstitch/blob/main/docs/guide.md#connect-an-assistant): Guided setup, permissions, recent activity and undo.
+- [Connect a local MCP client](https://github.com/clockstitch/clockstitch/blob/main/docs/guide.md#connect-a-local-mcp-client): Tools, arguments and results.
+- [Assistant skill](https://github.com/clockstitch/clockstitch/blob/main/skills/clockstitch/SKILL.md): Instructions an assistant can follow to log time safely.
+- [User guide](https://github.com/clockstitch/clockstitch/blob/main/docs/guide.md): Local backups, CSV transfers, billing and budgets.
+- [How it works](https://clockstitch.com/#assistants): What to ask and how overlapping timers affect daily totals.
+- [Frequently asked questions](https://clockstitch.com/#faq): Supported assistants, running timers, correcting entries and working offline.
