@@ -75,9 +75,9 @@ In **Projects**, open a project’s **Billing** cell. Choose **Round up**, **Nea
 Choose a preset or a whole number of minutes from 1 to 1,440. Nearest rounds ties up. Six minutes rounds to ten with nearest ten. Five minutes rounds to 30 with round up to 30, or zero with round down to 30. Your timeline keeps the actual interval in every case.
 
 | Rounding up to 30 minutes | Three calls of 5, 6 and 15 minutes on the same project and day |
-| ------------------------- | -------------------------------------------------------------- |
-| Project day               | Add the 26 minutes, then round once to 30 minutes.             |
-| Time entry                | Round each call separately, for 90 minutes in total.           |
+| --- | --- |
+| Project day | Add the 26 minutes, then round once to 30 minutes. |
+| Time entry | Round each call separately, for 90 minutes in total. |
 
 Tracked time splits at midnight in the billing time zone. With per-entry rounding, a call from 11:55 PM to 12:05 AM counts as five tracked minutes each day and one 30-minute charge on the start date, at that date’s rate. Project-day rounding groups each day’s share separately. Weeks and months add up the calculated charges without rounding them again. **Mark as billed** includes the whole charge with its start date, so a billed period can end the next day.
 
@@ -206,10 +206,10 @@ Keep the setup for each connection private. Its profile selects a credential sto
 
 ### Choose what each assistant can do
 
-| Permission            | What happens                                                                                                                                                                                                                                                                         |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Read only             | The assistant can list active projects, check running timers, list time entries and read totals. It can see that an entry has a note, but not what the note says.                                                                                                                    |
-| Ask every time        | Clockstitch asks you to approve each change within three minutes.                                                                                                                                                                                                                    |
+| Permission | What happens |
+| --- | --- |
+| Read only | The assistant can list active projects, check running timers, list time entries and read totals. It can see that an entry has a note, but not what the note says. |
+| Ask every time | Clockstitch asks you to approve each change within three minutes. |
 | Allow routine changes | The assistant can add completed time, start and stop timers and create stopped projects automatically. Clockstitch asks before overlaps, edits, deletions, CSV transfers and time added more than 14 days back. It also asks about each change after 100 in an hour or 300 in a day. |
 
 Try “Add two hours to Studio for yesterday.” Clockstitch finds a free interval for that project, using the same rules as **Add time**. It asks before counting time that overlaps another project. Two entries on the same project cannot overlap. Your assistant may also ask for its own permissions.
@@ -236,22 +236,22 @@ For Claude Desktop, Cursor and VS Code, choose the assistant, then **Open in** t
 
 For other local clients, choose **Other assistant**, then **Set up → Advanced setup with MCP → Copy MCP config**. Add the `clockstitch` server to the client’s existing `mcpServers` object, keeping other servers. For separate fields, use the exact command, arguments and environment from the configuration, including `CLOCKSTITCH_PROFILE`. If the server name is already taken, use a different server name in the client. Restart the client and call `running_timers`. The client must support local stdio servers on the same computer. Clockstitch has no remote endpoint.
 
-| MCP tool                                                                            | Helper arguments                                  | What it returns                                                                                                                                                                               |
-| ----------------------------------------------------------------------------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Helper only                                                                         | `ping`                                            | Confirms the named profile works without reading data or marking the assistant connected.                                                                                                     |
-| `get_context`                                                                       | `check`                                           | Current access, today, yesterday, local time zone and first day of the week. Excludes project and timer data.                                                                                 |
-| `list_projects`                                                                     | `projects`                                        | Active project names, IDs and timer status                                                                                                                                                    |
-| `running_timers`                                                                    | `status`                                          | Running projects and UTC start times                                                                                                                                                          |
-| `time_report` with `period` set to `today` or `week`, or with `from` and `to` dates | `report today`, `report week` or `report FROM TO` | Up to 366 days. Local period, elapsed milliseconds, project milliseconds and per-project totals. Weeks start on Monday unless **Start weeks on Sunday** is enabled in Settings.               |
-| `list_entries` with `from`, `to` and optional `projectId` and `limit`               | `entries FROM TO [PROJECT_ID]`                    | Entries from up to 31 days, newest first, with IDs, UTC times and whether each has a note. Returns 100 by default and 200 at most, and says how many it left out. Includes archived projects. |
-| `create_project` with `name`                                                        | `create "Project name"`                           | New project ID and stopped status                                                                                                                                                             |
-| `add_time` with `projectId`, `date`, `minutes`, `requestId`                         | `add ID YYYY-MM-DD MINUTES REQUEST_ID`            | Chosen UTC start, end, project ID and entry ID. Use whole minutes and a new alphanumeric request ID per addition. Reuse it on retries to get the original entry back. Accepts a note.         |
-| `edit_time` with `entryId` and `minutes`, `note` or both                            | `edit ENTRY_ID [MINUTES]`                         | After approval, changes a completed entry’s duration or replaces its note. Keeps its start. An empty note removes the current one.                                                            |
-| `delete_time` with `entryId`                                                        | `delete ENTRY_ID`                                 | After approval, removes the completed entry and its note.                                                                                                                                     |
-| `export_csv`                                                                        | `export`                                          | Counts after you choose a destination or a cancellation result                                                                                                                                |
-| `import_csv`                                                                        | `import`                                          | Counts after local review or a cancellation result                                                                                                                                            |
-| `start_timer` with numeric `projectId`                                              | `start ID`                                        | The new entry and any timer stopped by a switch, or an unchanged status. Accepts a note.                                                                                                      |
-| `stop_timer` with numeric `projectId`                                               | `stop ID`                                         | The completed entry or an unchanged status                                                                                                                                                    |
+| MCP tool | Helper arguments | What it returns |
+| --- | --- | --- |
+| Helper only | `ping` | Confirms the named profile works without reading data or marking the assistant connected. |
+| `get_context` | `check` | Current access, today, yesterday, local time zone and first day of the week. Excludes project and timer data. |
+| `list_projects` | `projects` | Active project names, IDs and timer status |
+| `running_timers` | `status` | Running projects and UTC start times |
+| `time_report` with `period` set to `today` or `week`, or with `from` and `to` dates | `report today`, `report week` or `report FROM TO` | Up to 366 days. Local period, elapsed milliseconds, project milliseconds and per-project totals. Weeks start on Monday unless **Start weeks on Sunday** is enabled in Settings. |
+| `list_entries` with `from`, `to` and optional `projectId` and `limit` | `entries FROM TO [PROJECT_ID]` | Entries from up to 31 days, newest first, with IDs, UTC times and whether each has a note. Returns 100 by default and 200 at most, and says how many it left out. Includes archived projects. |
+| `create_project` with `name` | `create "Project name"` | New project ID and stopped status |
+| `add_time` with `projectId`, `date`, `minutes`, `requestId` | `add ID YYYY-MM-DD MINUTES REQUEST_ID` | Chosen UTC start, end, project ID and entry ID. Use whole minutes and a new alphanumeric request ID per addition. Reuse it on retries to get the original entry back. Accepts a note. |
+| `edit_time` with `entryId` and `minutes`, `note` or both | `edit ENTRY_ID [MINUTES]` | After approval, changes a completed entry’s duration or replaces its note. Keeps its start. An empty note removes the current one. |
+| `delete_time` with `entryId` | `delete ENTRY_ID` | After approval, removes the completed entry and its note. |
+| `export_csv` | `export` | Counts after you choose a destination or a cancellation result |
+| `import_csv` | `import` | Counts after local review or a cancellation result |
+| `start_timer` with numeric `projectId` | `start ID` | The new entry and any timer stopped by a switch, or an unchanged status. Accepts a note. |
+| `stop_timer` with numeric `projectId` | `stop ID` | The completed entry or an unchanged status |
 
 Add `--note "TEXT"` to the end of `add`, `edit` or `start` to include a note of up to 500 characters.
 

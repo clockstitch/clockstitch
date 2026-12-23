@@ -362,12 +362,11 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
             {status.damaged
               ? 'Clockstitch will move the damaged database to a Recovery folder, then restore your projects, time entries and preferences from this backup. Changes made after the backup are only in the damaged files. '
               : 'Clockstitch will save a safety copy, then replace your projects, time entries and preferences. '}
-            Local access will turn off. {ui.state.clients?.length ? 'All assistants will disconnect.' : ''}
+            {ui.state.clients?.length ? 'All assistants will disconnect.' : ''}
           </p>
           {active > 0 && (
             <p className="danger">
-              This replaces{' '}
-              {active === 1 ? 'your current running timer' : 'all ' + active + ' current running timers'}.
+              This replaces {active === 1 ? 'your running timer' : 'your ' + active + ' running timers'}.
             </p>
           )}
           {!!preview.running.length && (

@@ -381,7 +381,7 @@ async function checkBackups(page, home) {
   }, file);
   await go('Restore from file');
   const dialog = page.getByRole('dialog');
-  await dialog.getByText(/your current running timer/).waitFor();
+  await dialog.getByText(/your running timer/).waitFor();
   await dialog.getByText(/1 project · 1 entry/).waitFor();
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });

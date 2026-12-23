@@ -1286,7 +1286,7 @@ export function EditorDialog(props: Props & { editor: Editor }) {
     <Dialog title={stop ? 'Stop all timers?' : 'Delete time entry?'} close={close}>
       <p className="dialogcopy">
         {stop
-          ? `Finish and save ${running(ui.state).length === 1 ? 'the running timer' : 'all ' + running(ui.state).length + ' running timers'}.`
+          ? `Finish and save ${running(ui.state).length === 1 ? 'the running timer' : running(ui.state).length + ' running timers'}.`
           : 'This removes this time entry from your list and reports.'}
       </p>
       <ErrorLine error={error} />

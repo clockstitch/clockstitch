@@ -1,6 +1,6 @@
 # Clockstitch desktop design
 
-Clockstitch brings the project list, mini timer and timeline together. Start work in **Timers**, make a quick change from the tray or menu bar, then review the day in **Time entries**. [Browse all dark-mode screenshots](screenshots/README.md).
+Clockstitch brings the project list, mini timer and timeline together. Start work in **Timers**, make a quick change from the tray or menu bar, then review the day in **Time entries**. [Browse all screenshots](screenshots/README.md).
 
 ## Clockstitch artwork
 

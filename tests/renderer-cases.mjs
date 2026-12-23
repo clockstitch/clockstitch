@@ -210,7 +210,7 @@ try {
     await reply('backups', {
       preview: { created: now, revision: state.revision, projects: 4, sessions: 5, running: [], token },
     });
-    await see('This replaces all 2 current running timers.');
+    await see('This replaces your 2 running timers.');
     await dialog.getByText(/All assistants will disconnect/).waitFor();
   };
   const restore = dialog.getByRole('button', { name: 'Restore backup' });
