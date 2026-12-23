@@ -87,6 +87,7 @@ try {
   run('tests/timer-corrections.mjs');
   run('tests/billing-desktop.mjs');
   run('tests/billing-periods.mjs');
+  run('tests/report-options.mjs');
   run('tests/tracking-only.mjs');
 
   for (const file of await readdir(raw)) map.merge(JSON.parse(await readFile(join(raw, file), 'utf8')));
