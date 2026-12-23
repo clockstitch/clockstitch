@@ -12,7 +12,7 @@ import { classify, plainMessage } from './failures';
 import { detectTimeZone } from './time-zone';
 import { loadPeriod, report } from './billing-report';
 import { loadMeters } from './budget';
-import { reportCsvBlocks } from './billing-csv';
+import { notedEntries, reportCsvBlocks } from './billing-csv';
 
 const { dir, role }: WorkerSetup = workerData;
 const port = parentPort!;
@@ -81,10 +81,12 @@ function runDatabase() {
       }
       case 'billing-csv': {
         const now = Date.now();
-        const data = store.readTransaction(() =>
-          loadPeriod(reports, job.query, job.trackingOnly ? 'tracking' : 'export', now),
-        );
-        transfers.writeCsv(job.file, reportCsvBlocks(data, job.query, now, job.hidden, job.trackingOnly));
+        const { query, hidden, trackingOnly } = job;
+        const { data, notes } = store.readTransaction(() => {
+          const data = loadPeriod(reports, query, trackingOnly ? 'tracking' : 'export', now);
+          return { data, notes: job.notes ? store.notes(notedEntries(data, query)) : undefined };
+        });
+        transfers.writeCsv(job.file, reportCsvBlocks(data, query, now, hidden, trackingOnly, notes));
         return {};
       }
       case 'csv-write':

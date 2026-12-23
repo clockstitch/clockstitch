@@ -176,6 +176,8 @@ jobs:
         run: node tests/billing-desktop.mjs
       - name: Check billed periods, the billing time zone and saved currencies
         run: node tests/billing-periods.mjs
+      - name: Check custom report dates, chosen projects and exported notes
+        run: node tests/report-options.mjs
       - name: Check time-only reports and switching billing on and off
         run: node tests/tracking-only.mjs
       - name: Check search, notes, clock formats and project deletion

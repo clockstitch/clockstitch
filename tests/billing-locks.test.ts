@@ -6,11 +6,11 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { Backups, readBackup } from '../src/backups';
-import { dateKey, hasBillableProject, hasBillingIn, hour, openToRoutine } from '../src/billing';
+import { dateKey, hasBillableProject, hasBillingIn, hour, openToRoutine, type Period } from '../src/billing';
 import { calendarFor, systemZone } from '../src/billing-calendar';
 import { reportCsv } from '../src/billing-csv';
 import { initialTerms, type BillingTerms, type Budget } from '../src/billing-model';
-import { loadPeriod, report, type BillingQuery } from '../src/billing-report';
+import { loadPeriod, report } from '../src/billing-report';
 import { claimAlerts, loadMeters, usage } from '../src/budget';
 import { BudgetMonitor } from '../src/budget-monitor';
 import { minute } from '../src/duration';
@@ -66,7 +66,7 @@ function profile(t: TestContext, values: Partial<BillingTerms> = {}, at = '2026-
       note: 'Private',
     })!.changed[0];
   };
-  const view = (date = '2026-05-10', period: BillingQuery['period'] = 'month') => {
+  const view = (date = '2026-05-10', period: Period = 'month') => {
     const query = { day: Date.parse(date + 'T00:00'), period };
     const data = loadPeriod(store, query, 'report', clock.now);
     return { ...report(data, query, clock.now), csv: reportCsv(data, query, clock.now, false) };
@@ -436,7 +436,7 @@ test('billed hours count toward a budget exactly as billed, and live timers cont
 test('reports and exports show billing for the dates it applied to', (t) => {
   const p = profile(t, { budget: null });
   work(p);
-  const shown = (day: string, period: BillingQuery['period'] = 'month') =>
+  const shown = (day: string, period: Period = 'month') =>
     hasBillingIn(p.store.snapshot(), { day: Date.parse(day + 'T00:00'), period });
   assert.match(p.view().csv, /Estimated amount/);
   const { csv } = p.view();

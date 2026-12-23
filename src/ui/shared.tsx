@@ -8,10 +8,12 @@ import {
   useMemo,
   useRef,
   useState,
+  type HTMLAttributes,
 } from 'react';
 import { colors, type symbolNames } from '../project-style';
 import { budgetTime, type BudgetUpdate } from '../budget';
-import type { Period } from '../billing';
+import type { ReportPeriod } from '../billing';
+import type { ReportScope } from './ReportOptions';
 import type { BillingQuery, BillingReport } from '../billing-report';
 import {
   type LucideIcon,
@@ -138,8 +140,9 @@ export type UI = {
   budgets?: BudgetUpdate;
   update?: UpdateStatus;
   updateBannerVisible: boolean;
-  period: Period;
-  setPeriod: (value: Period) => void;
+  period: ReportPeriod;
+  setPeriod: (value: ReportPeriod) => void;
+  reportScope: ReportScope;
   highlights: { unread: boolean; since?: string };
   backupConfigured: boolean;
   state: State;
@@ -398,10 +401,20 @@ export function AddTime({ ui }: { ui: UI }) {
 }
 
 export const shortDate = dateFormat({ month: 'short', day: 'numeric' });
-const shortDateWithYear = dateFormat({ month: 'short', day: 'numeric', year: 'numeric' });
+export const shortDateWithYear = dateFormat({ month: 'short', day: 'numeric', year: 'numeric' });
 const rangeTitle = (start: number) => dateLabel(start, true) + ' – ' + dateLabel(addDays(start, 6), true);
-function WeekRange({ ui, first, today }: { ui: UI; first: number; today: number }) {
+// Keep the contents until a popover has closed. The browser returns focus to its
+// button only while the focused control inside still exists.
+export function usePopover() {
   const [open, setOpen] = useState(false);
+  const popover: HTMLAttributes<HTMLElement> = {
+    onBeforeToggle: (event) => event.newState === 'open' && setOpen(true),
+    onToggle: (event) => event.newState === 'closed' && setOpen(false),
+  };
+  return { open, popover };
+}
+function WeekRange({ ui, first, today }: { ui: UI; first: number; today: number }) {
+  const { open, popover } = usePopover();
   const last = addDays(first, 6);
   const year = new Date(today).getFullYear();
   const showYear = new Date(first).getFullYear() !== year || new Date(last).getFullYear() !== year;
@@ -419,7 +432,7 @@ function WeekRange({ ui, first, today }: { ui: UI; first: number; today: number 
       </button>
       <div
         popover="auto"
-        onBeforeToggle={(event) => setOpen(event.newState === 'open')}
+        {...popover}
         id="report-weeks"
         className="weekmenu"
         role="group"

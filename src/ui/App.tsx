@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
-import { hasBillableProject, monthStart, type Period } from '../billing';
+import { dateKey, hasBillableProject, monthStart, type ReportPeriod } from '../billing';
 import { calendarFor } from '../billing-calendar';
 import type { BudgetUpdate } from '../budget';
 import { flushSync } from 'react-dom';
@@ -45,6 +45,7 @@ import { SearchEntries } from './Search';
 import { Timers } from './Timers';
 import { BudgetNotice, useBudgets, useReportLoader } from './Billing';
 import { Day, History, Reports, Projects, Settings } from './Views';
+import { useReportScope } from './ReportOptions';
 import { Bot } from './Integrations';
 import { Highlights, useHighlights } from './Highlights';
 import { ConfirmStart, EditorDialog, RequestDialog } from './Dialogs';
@@ -259,7 +260,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   const [login, setLogin] = useState(!!setup.login);
   const [csv, setCsv] = useState({ busy: false, failed: false, message: '' });
   const [preferencesVisit, visitPreferences] = useState(0);
-  const [selectedPeriod, setPeriod] = useState<Period>();
+  const [selectedPeriod, setPeriod] = useState<ReportPeriod>();
   const period = selectedPeriod ?? (state.billing?.policies.length ? 'month' : 'day');
   const weekly = period === 'week';
   const [picked, setPast] = useState<number | null>(null);
@@ -270,16 +271,20 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   const dateOn = (t: number) =>
     page === 'reports' && calendar.zoned ? calendar.toLocal(calendar.dayStart(t)) : dayStart(t);
   const past = picked !== null && picked < dateOn(Date.now()) ? picked : null;
+  const reportScope = useReportScope(state.projects, dateOn(Date.now()));
+  const customDates = page === 'reports' && period === 'custom';
   const visibleClock =
     page !== 'settings' &&
     page !== 'highlights' &&
     page !== 'bot' &&
-    (!past ||
-      (page === 'reports' &&
-        weekly &&
-        weekStart(past, sundayStart) === weekStart(dateOn(Date.now()), sundayStart)) ||
-      (page === 'reports' && period === 'month' && monthStart(past) === monthStart(dateOn(Date.now()))) ||
-      page === 'projects');
+    (customDates
+      ? reportScope.custom.to >= dateKey(dateOn(Date.now()))
+      : !past ||
+        (page === 'reports' &&
+          weekly &&
+          weekStart(past, sundayStart) === weekStart(dateOn(Date.now()), sundayStart)) ||
+        (page === 'reports' && period === 'month' && monthStart(past) === monthStart(dateOn(Date.now()))) ||
+        page === 'projects');
   const now = useClock(state, visibleClock, page === 'reports' && weekly),
     today = dateOn(now);
   // Effective terms can only change with the billing date.
@@ -290,7 +295,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   const since = state.since ?? -Infinity;
   const needsHistory =
     (calendar.zoned && page === 'reports' ? addDays(week, -1) : week) < since &&
-    (page === 'reports' ? period !== 'month' : page === 'day' || page === 'history');
+    (page === 'reports' ? period === 'day' || weekly : page === 'day' || page === 'history');
   type HistoryWeek = { week: number; revision: number; entries: Entry[]; failed?: boolean };
   const [history, setHistory] = useState<HistoryWeek[]>([]);
   const revision = state.revision;
@@ -642,6 +647,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     updateBannerVisible,
     period,
     setPeriod,
+    reportScope,
     backupConfigured,
     highlights,
     state: displayed,

@@ -65,6 +65,13 @@ test('billing worker reads historical terms and enforces export privacy at write
     readFileSync(file, 'utf8').trim(),
     '"Project","Local date","Tracked hours"\r\n"Client","2021-12-15",2',
   );
+  // Notes are added only when this export asked for them.
+  assert.deepEqual(await client.run({ ...timeJob, notes: true }), {});
+  assert.match(readFileSync(file, 'utf8'), /"Client","2021-12-15",2,"Private note"/);
+  assert.deepEqual(await client.run({ ...job, hidden: true, notes: true }), {});
+  const hoursOnly = readFileSync(file, 'utf8');
+  assert.match(hoursOnly, /"unbilled","Private note"/);
+  assert.doesNotMatch(hoursOnly, /135|USD|rate|amount/i);
   assert.match((await client.run({ ...timeJob, file: db })).error!, /Could not save the time CSV/);
   store.commit({ kind: 'hideAmounts', value: true });
   assert.deepEqual(await client.run(job), {});

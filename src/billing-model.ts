@@ -2,12 +2,39 @@ import * as z from 'zod';
 import { zoneName } from './billing-calendar';
 
 const id = z.number().int().positive();
-export const billingQuerySchema = z.strictObject({
+const date = z.iso.date().refine((v) => v >= '1970-01-01');
+// A year, including a leap year.
+export const maxReportDays = 366;
+// Explain a custom range that cannot be used. The dates come from date fields,
+// which are empty while a date is incomplete.
+export function rangeProblem(from: string, to: string, today = to) {
+  if (!from || !to) return 'Choose a start date and an end date.';
+  if (from < '1970-01-01' || to.length !== 10) return 'Choose dates from 1970 onward.';
+  if (to < from) return 'The end date must be on or after the start date.';
+  if (from > today) return 'The start date must not be in the future.';
+  if ((Date.parse(to) - Date.parse(from)) / 86_400_000 >= maxReportDays)
+    return 'Choose at most ' + maxReportDays + ' days.';
+}
+// Leaving out the projects means all of them.
+const reported = { projects: z.array(id).min(1).max(100_000).optional() };
+const periodQuery = {
   day: z.number().int().min(-86400000).max(253402214400000),
   period: z.enum(['day', 'week', 'month']),
-});
-export const reportExportSchema = billingQuerySchema.extend({ trackingOnly: z.boolean().optional() });
-const date = z.iso.date().refine((v) => v >= '1970-01-01');
+  ...reported,
+};
+const customQuery = { period: z.literal('custom'), from: date, to: date, ...reported };
+const validRange = ({ from, to }: { from: string; to: string }) => !rangeProblem(from, to);
+export const billingQuerySchema = z.discriminatedUnion('period', [
+  z.strictObject(periodQuery),
+  z.strictObject(customQuery).refine(validRange),
+]);
+export type BillingQuery = z.infer<typeof billingQuerySchema>;
+const exported = { trackingOnly: z.boolean().optional(), notes: z.boolean().optional() };
+export const reportExportSchema = z.discriminatedUnion('period', [
+  z.strictObject({ ...periodQuery, ...exported }),
+  z.strictObject({ ...customQuery, ...exported }).refine(validRange),
+]);
+export type ReportExport = z.infer<typeof reportExportSchema>;
 // The list depends on the app version. Offer it for new input, but always
 // accept any well-formed code that is already saved.
 export const currencies: readonly string[] = Intl.supportedValuesOf('currency');

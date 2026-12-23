@@ -1,6 +1,7 @@
-import { credit, interval, indexPolicies, price, type Money, type Period } from './billing';
+import { chosenBilling, credit, indexPolicies, price, queryInterval, type Money } from './billing';
 import { calendarFor, type Calendar } from './billing-calendar';
 import { loadBilled } from './billing-locks';
+import type { BillingQuery } from './billing-model';
 import {
   completed,
   ledger,
@@ -18,7 +19,7 @@ import {
 import { summary, type Data } from './model';
 import { minute } from './duration';
 
-export type BillingQuery = { day: number; period: Period };
+export type { BillingQuery };
 function blank() {
   return {
     tracked: 0,
@@ -149,14 +150,14 @@ function forecast(
 type Purpose = 'report' | 'export' | 'tracking';
 export function reportWindow(
   data: Pick<Data, 'settings' | 'billing' | 'since'>,
-  { day, period }: BillingQuery,
+  query: BillingQuery,
   purpose: Purpose = 'report',
   ranges?: HistoryRanges,
 ) {
   const calendar = calendarFor(data.billing?.zone);
-  const { from, until } = interval(calendar.fromLocal(day), period, data.settings.sundayStart, calendar);
+  const { from, until } = queryInterval(query, data.settings.sundayStart, calendar);
   // Only the on-screen monthly trend needs the preceding five months.
-  const chargeFrom = purpose === 'report' && period === 'month' ? calendar.monthStart(from, -5) : from;
+  const chargeFrom = purpose === 'report' && query.period === 'month' ? calendar.monthStart(from, -5) : from;
   return {
     from,
     until,
@@ -195,7 +196,22 @@ function localize(view: BillingReport, rows: Charge[], now: number, calendar: Ca
     })),
   };
 }
-export function report(data: LedgerData, query: BillingQuery, now: number): BillingReport {
+// Projects never share rounding or a budget, so leaving some out cannot change
+// the others.
+export function chosen(data: LedgerData, { projects }: BillingQuery): LedgerData {
+  if (!projects) return data;
+  const ids = new Set(projects);
+  const { billing, billed } = data;
+  return {
+    ...data,
+    projects: data.projects.filter((p) => ids.has(p.id)),
+    entries: data.entries.filter((e) => ids.has(e.projectId)),
+    ...(billing && { billing: chosenBilling(billing, projects) }),
+    ...(billed && { billed: { ...billed, charges: billed.charges.filter((c) => ids.has(c.projectId)) } }),
+  };
+}
+export function report(all: LedgerData, query: BillingQuery, now: number): BillingReport {
+  const data = chosen(all, query);
   const { from, until, rows, meter, usageByDay, calendar } = reportRows(data, query, now);
   const { addDays, monthStart, parse } = calendar;
   const { counts, elapsed } = summary(data.entries, from, until, now);
@@ -338,15 +354,20 @@ export function loadPeriod(
   now = Date.now(),
 ): LedgerData {
   const data = store.current();
-  const period = loadEntries(store, data, query, purpose);
+  const period = chosen(loadEntries(store, data, query, purpose), query);
   if (purpose === 'tracking' || !data.billing?.locks) return period;
-  const { from, until, first } = reportWindow(data, query, purpose);
+  const { from, until, first } = reportWindow(period, query, purpose);
   return { ...period, billed: loadBilled(store, period, first, until, now, { from, until }) };
 }
 function loadEntries(store: HistoryStore, data: Data, query: BillingQuery, purpose: Purpose): LedgerData {
   const starts = new Map<number, number>();
   const tracked = query.period === 'day' && store.trackedUsage ? new Map<number, number>() : undefined;
-  const { first, until, chargeFrom } = reportWindow(data, query, purpose, { starts, tracked });
+  // Only the chosen projects need earlier work for their budgets.
+  const billing = chosenBilling(data.billing, query.projects);
+  const { first, until, chargeFrom } = reportWindow({ ...data, billing }, query, purpose, {
+    starts,
+    tracked,
+  });
   let entries = historyEntries(store, data, {
     first,
     visible: chargeFrom,

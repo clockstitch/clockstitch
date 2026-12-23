@@ -1,7 +1,7 @@
 import { useState, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef } from 'react';
 import { ChevronDown, TriangleAlert } from 'lucide-react';
-import { billingDate, dateKey, currencyDigits, policyAt, rounded, type Money, type Period } from '../billing';
-import type { BillingReport } from '../billing-report';
+import { billingDate, dateKey, currencyDigits, policyAt, rounded, type Money } from '../billing';
+import type { BillingQuery, BillingReport } from '../billing-report';
 import { usage, budgetTime, type BudgetUpdate, type LiveMeter } from '../budget';
 import { billableHoursMs, type Charge, type Meter } from '../ledger';
 import { dayStart, sanitizeLabel, type Entry, type Project, type State } from '../model';
@@ -51,7 +51,7 @@ export function useReportLoader(state: State, today: number) {
   return useMemo<UI['loadReport']>(() => {
     const reports = new Map<string, BillingReport>();
     return async (query) => {
-      const key = query.period + ':' + query.day;
+      const key = JSON.stringify(query);
       const cached = reports.get(key);
       // Each visit gets a fresh identity for the expanded project and chart.
       if (cached) return { ...cached };
@@ -68,13 +68,13 @@ export function useReportLoader(state: State, today: number) {
   }, [revision, billing, today, date, live, format]);
 }
 
-export function useReport(ui: UI, period: Period, enabled = true) {
-  const { date: day, loadReport } = ui;
+export function useReport({ loadReport }: UI, query: BillingQuery, enabled = true) {
   const [attempt, retry] = useState(0);
+  const scope = JSON.stringify(query);
   // A new object for each attempt, so that only its own reply is shown.
   const request = useMemo(
-    () => ({ query: { day, period }, loadReport, attempt, enabled }),
-    [day, period, loadReport, attempt, enabled],
+    () => ({ query: JSON.parse(scope) as BillingQuery, loadReport, attempt, enabled }),
+    [scope, loadReport, attempt, enabled],
   );
   const [reply, setReply] = useState<{ request: typeof request; report?: BillingReport }>();
   useEffect(() => {

@@ -907,7 +907,7 @@ try {
       const monthControls = await reportControls(billed);
       await p.getByLabel('Choose month', { exact: true }).focus();
       assert.deepEqual(await reportControls(billed), monthControls, 'Month field focus at ' + width);
-      for (const name of ['Week', 'Day']) {
+      for (const name of billed ? ['Week', 'Custom', 'Day'] : ['Week', 'Day']) {
         await go(name);
         await p.getByRole('button', { name, exact: true, pressed: true }).waitFor();
         assert.deepEqual(await reportControls(billed), monthControls, name + ' controls at ' + width);

@@ -16,7 +16,14 @@ export type WorkerReply = BackupReply & {
 
 export type BackupJob =
   | { kind: 'billing-report'; query: BillingQuery }
-  | { kind: 'billing-csv'; query: BillingQuery; file: string; hidden: boolean; trackingOnly?: boolean }
+  | {
+      kind: 'billing-csv';
+      query: BillingQuery;
+      file: string;
+      hidden: boolean;
+      trackingOnly?: boolean;
+      notes?: boolean;
+    }
   | { kind: 'meters'; now: number }
   | { kind: 'search'; query: SearchQuery }
   | { kind: 'csv-read' | 'csv-write'; file: string }

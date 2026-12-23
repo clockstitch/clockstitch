@@ -2,6 +2,7 @@ import {
   exact,
   initialTerms,
   type BillingData,
+  type BillingQuery,
   type BillingTerms,
   type Budget,
   type Rounding,
@@ -25,6 +26,25 @@ export function interval(t: number, period: Period, sunday = false, calendar: Ca
   const { addDays, dayStart, monthStart, weekStart } = calendar;
   const from = period === 'day' ? dayStart(t) : period === 'week' ? weekStart(t, sunday) : monthStart(t);
   return { from, until: period === 'month' ? monthStart(from, 1) : addDays(from, period === 'day' ? 1 : 7) };
+}
+export type ReportPeriod = BillingQuery['period'];
+// Custom dates are billing dates. Other periods contain a date from this computer.
+export function queryInterval(query: BillingQuery, sunday: boolean, calendar: Calendar) {
+  if (query.period !== 'custom')
+    return interval(calendar.fromLocal(query.day), query.period, sunday, calendar);
+  return { from: calendar.parse(query.from), until: calendar.addDays(calendar.parse(query.to), 1) };
+}
+export function chosenBilling<T extends BillingData | undefined>(billing: T, projects?: number[]): T {
+  if (!billing || !projects) return billing;
+  const ids = new Set(projects);
+  const chosen = ({ projectId }: { projectId: number }) => ids.has(projectId);
+  const { policies, reviews, locks } = billing;
+  return {
+    ...billing,
+    policies: policies.filter(chosen),
+    reviews: reviews.filter(chosen),
+    ...(locks && { locks: locks.filter(chosen) }),
+  };
 }
 // Reports follow the current display setting. Weekly budgets follow the dated
 // history, or the same setting while it has never changed.
@@ -128,12 +148,13 @@ export function hasBillingBetween({ billing }: Pick<Data, 'billing'>, from: stri
   }
   return [...last.values()].some((rule) => rule.terms.billable);
 }
-export function hasBillingIn(
-  data: Pick<Data, 'billing' | 'settings'>,
-  { day, period }: { day: number; period: Period },
-) {
-  const { from, until } = interval(day, period, data.settings.sundayStart);
-  return hasBillingBetween(data, dateKey(from), dateKey(until - 1));
+export function hasBillingIn({ billing, settings }: Pick<Data, 'billing' | 'settings'>, query: BillingQuery) {
+  const { from, until } = queryInterval(query, settings.sundayStart, localCalendar);
+  return hasBillingBetween(
+    { billing: chosenBilling(billing, query.projects) },
+    dateKey(from),
+    dateKey(until - 1),
+  );
 }
 
 export function termsAt(data: BillingData | undefined, projectId: number, day: string): BillingTerms {
