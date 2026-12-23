@@ -336,6 +336,15 @@ try {
         assert.equal(await p.locator('.news-row :is(button, a)').count(), 0, 'Read-only release ' + version);
         assert.equal(await p.locator('.news-versions [aria-pressed="true"]').count(), 1);
         assert(await p.locator('.news-versions').evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+        assert(
+          await p
+            .locator('.news-versions')
+            .evaluate(
+              (el) =>
+                el.nextElementSibling.getBoundingClientRect().top - el.getBoundingClientRect().bottom >= 12,
+            ),
+          'Releases need space below their tabs',
+        );
       }
       assert(await releaseButton('Older release').isDisabled());
       await go('Newer release');
