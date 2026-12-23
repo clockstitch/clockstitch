@@ -428,8 +428,13 @@ function ProjectEditor({
               <button
                 type="button"
                 className="ghost danger"
+                // Neither saves the other edits, so ask about them first.
                 onClick={() =>
-                  p.archived ? ui.act({ kind: 'archive', id: p.id, archived: false }) : confirmArchive(true)
+                  unsaved.leave(() =>
+                    p.archived
+                      ? void ui.act({ kind: 'archive', id: p.id, archived: false })
+                      : confirmArchive(true),
+                  )
                 }
               >
                 {p.archived ? 'Restore' : 'Archive'}
@@ -465,7 +470,7 @@ function ProjectEditor({
           close={() => confirmDelete(false)}
           archive={() => {
             confirmDelete(false);
-            confirmArchive(true);
+            unsaved.leave(() => confirmArchive(true));
           }}
           error={error}
         />
@@ -538,14 +543,17 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
     [matches, projects, picked],
   );
   const hoursInput = useRef<HTMLInputElement>(null);
-  const [hours, setHours] = useState('');
-  const [minutes, setMinutes] = useState('');
+  const [typed, setTyped] = useState({ hours: '', minutes: '' });
   const [billable, setBillable] = useState<string | null>(null);
   const [openedAt] = useState(ui.now);
   const [day, setDay] = useState(date);
-  const [startTime, setStart] = useState<string | null>(null);
-  // The end follows the start and duration until someone types an end time.
-  const [endTime, setEnd] = useState<string | null>(null);
+  // The text in the Day field while it isn't a day that can be used.
+  const [badDay, setBadDay] = useState<string>();
+  const [typedStart, setStart] = useState<string | null>(null);
+  const [typedEnd, setEnd] = useState('');
+  // Two of these are typed and decide the third. Work it out while rendering, so
+  // that half-typed times never change the values that someone chose.
+  const [derived, derive] = useState<'start' | 'end' | 'duration'>('end');
   const [focusEnd, setFocusEnd] = useState(false);
   const [changeDay, setChangeDay] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -573,36 +581,54 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
   }, [week, revision, past]);
   const prior = older?.week === week && older.revision === revision ? older : undefined;
   const entries = past ? [...ui.state.entries, ...(prior?.entries ?? [])] : ui.state.entries;
+  const readTime = (time: string) => readLocal(local(day).slice(0, 10) + 'T' + time);
+  const timeOf = (t: number) => (Number.isFinite(t) ? local(t).slice(11, 16) : '');
+  // An end before the start is on the next day.
+  function between(from: string | null, until: string) {
+    const start = from && until ? readTime(from) : NaN;
+    const end = endAfter(start, until);
+    return end > start ? splitDuration(end - start) : { hours: '', minutes: '' };
+  }
+  const { hours, minutes } = derived === 'duration' ? between(typedStart, typedEnd) : typed;
   const parts = /^(\d+):([0-5]\d)$/.exec(hours.trim());
   const amount = durationMs({ hours: parts?.[1] ?? hours, minutes: parts?.[2] ?? minutes });
-  const readStart = (time: string) => readLocal(local(day).slice(0, 10) + 'T' + time);
-  const start = startTime ? readStart(startTime) : undefined;
-  const derivedEnd = start !== undefined && amount ? local(start + amount).slice(11, 16) : '';
-  // Changing the end changes the duration and keeps the start. Changing the
-  // start or the duration moves the end. An earlier end is on the next day.
-  function fillDuration(from: number, end: string) {
-    const until = endAfter(from, end);
-    const next = until > from ? splitDuration(until - from) : { hours: '', minutes: '' };
-    setHours(next.hours);
-    setMinutes(next.minutes);
+  const startTime =
+    derived === 'start' ? (amount && typedEnd ? timeOf(readTime(typedEnd) - amount) : '') : typedStart;
+  const start = startTime ? readTime(startTime) : undefined;
+  const endTime = derived !== 'end' ? typedEnd : start !== undefined && amount ? timeOf(start + amount) : '';
+  // The field being typed is never the derived one. The other typed values stay.
+  function changeDuration(field: 'hours' | 'minutes', value: string) {
+    if (derived === 'duration') derive(typedStart || !typedEnd ? 'end' : 'start');
+    setTyped({
+      hours,
+      minutes,
+      ...(field === 'hours' && /[.,:]/.test(value) && { minutes: '' }),
+      [field]: value,
+    });
   }
   function changeStart(time: string) {
+    if (derived === 'start') derive('duration');
     setStart(time);
-    if (endTime && time && !amount) fillDuration(readStart(time), endTime);
-    else if (amount) setEnd(null);
   }
   function changeEnd(time: string) {
+    if (derived === 'end') derive(typedStart || !amount ? 'duration' : 'start');
     setEnd(time);
-    if (!time) return;
-    if (start !== undefined) fillDuration(start, time);
-    // Without a start, a known duration decides it.
-    else if (amount && Number.isFinite(readStart(time)))
-      setStart(local(readStart(time) - amount).slice(11, 16));
   }
   function openTimes(end: boolean) {
     setFocusEnd(end);
-    setEnd(null);
-    setStart(range && !issue ? local(range.start).slice(11, 16) : '');
+    const free = range && !issue ? range : undefined;
+    // The suggested start was not typed. A new end moves it and keeps the duration.
+    if (end && free) {
+      setEnd(timeOf(free.end));
+      derive('start');
+    }
+    setStart(free ? timeOf(free.start) : '');
+  }
+  function closeTimes() {
+    setTyped({ hours, minutes });
+    setStart(null);
+    setEnd('');
+    derive('end');
   }
   const range =
     amount && start !== undefined
@@ -613,36 +639,41 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
   const dayText = day === dayStart(openedAt) ? 'Today' : dateLabel(day, true);
   const issue = !projects.some((p) => p.id === project)
     ? 'Choose an active project.'
-    : parts && Number(minutes)
-      ? 'Use hours and minutes or a single duration like 1:30.'
-      : past && !prior?.entries
-        ? prior
-          ? 'Could not load that week. Choose another day or reopen Add time.'
-          : 'Checking this week…'
-        : !amount
-          ? startTime && endTime
-            ? 'The end time must be after the start time.'
-            : startTime === null
-              ? 'Enter hours like 1.5 or 1:30, or fill in minutes.'
-              : 'Enter hours, minutes or an end time.'
-          : start !== undefined && !Number.isFinite(start)
-            ? 'Choose a valid start time.'
-            : !range
-              ? 'No free time fits. Try fewer hours or change the day.'
-              : range.end > Date.now()
-                ? 'This would end in the future. Choose an earlier start or change the day.'
-                : entries.some(
-                      (e) =>
-                        e.projectId === project && e.start < range.end && (e.end ?? Infinity) > range.start,
-                    )
-                  ? 'This overlaps another entry for the same project.'
-                  : '';
+    : badDay !== undefined
+      ? 'Choose a day from 1970 through today.'
+      : parts && Number(minutes)
+        ? 'Use hours and minutes or a single duration like 1:30.'
+        : past && !prior?.entries
+          ? prior
+            ? 'Could not load that week. Choose another day or reopen Add time.'
+            : 'Checking this week…'
+          : !amount
+            ? startTime && endTime
+              ? 'The end time must be after the start time.'
+              : startTime === null
+                ? 'Enter hours like 1.5 or 1:30, or fill in minutes.'
+                : endTime
+                  ? 'Enter a start time or a duration.'
+                  : 'Enter hours, minutes or an end time.'
+            : start !== undefined && !Number.isFinite(start)
+              ? 'Choose a valid start time.'
+              : !range
+                ? 'No free time fits. Try fewer hours or change the day.'
+                : range.end > Date.now()
+                  ? 'This would end in the future. Choose an earlier start or change the day.'
+                  : entries.some(
+                        (e) =>
+                          e.projectId === project && e.start < range.end && (e.end ?? Infinity) > range.start,
+                      )
+                    ? 'This overlaps another entry for the same project.'
+                    : '';
   const unsaved = useUnsaved(
     close,
     () =>
       !!(hours || minutes || startTime || endTime || note) ||
       billable !== null ||
       day !== date ||
+      badDay !== undefined ||
       project !== (projectId ?? projects[0]?.id),
   );
   function submit(event: FormEvent) {
@@ -674,18 +705,7 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
             {options}
           </select>
         </label>
-        <DurationInputs
-          input={hoursInput}
-          hours={hours}
-          minutes={minutes}
-          change={(field, value) => {
-            setEnd(null);
-            if (field === 'hours') {
-              setHours(value);
-              if (/[.,:]/.test(value)) setMinutes('');
-            } else setMinutes(value);
-          }}
-        />
+        <DurationInputs input={hoursInput} hours={hours} minutes={minutes} change={changeDuration} />
         <div className="time-summary" aria-live="polite">
           <b>{dayText}</b>
           {range && !issue
@@ -703,7 +723,7 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
             className="tlink"
             type="button"
             aria-expanded={startTime !== null}
-            onClick={() => (startTime === null ? openTimes(false) : setStart(null))}
+            onClick={() => (startTime === null ? openTimes(false) : closeTimes())}
           >
             <Clock3 />
             {startTime === null ? 'Set start time' : 'Auto start time'}
@@ -736,25 +756,23 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
             <input
               type="date"
               name="day"
-              value={local(day).slice(0, 10)}
+              value={badDay ?? local(day).slice(0, 10)}
+              min="1970-01-01"
               max={local(openedAt).slice(0, 10)}
               onChange={(e) => {
                 const value = Date.parse(e.target.value + 'T00:00');
-                if (Number.isFinite(value) && value <= openedAt) setDay(dayStart(value));
+                const valid = value >= 0 && value <= openedAt;
+                setBadDay(valid ? undefined : e.target.value);
+                if (valid) setDay(dayStart(value));
               }}
+              onBlur={() => badDay === '' && setBadDay(undefined)}
             />
           </label>
         )}
         {startTime !== null && (
           <div className="time-pair">
             <TimeInput label="Start time" name="start" value={startTime} change={changeStart} />
-            <TimeInput
-              label="End time"
-              name="end"
-              value={endTime ?? derivedEnd}
-              change={changeEnd}
-              autoFocus={focusEnd}
-            />
+            <TimeInput label="End time" name="end" value={endTime} change={changeEnd} autoFocus={focusEnd} />
           </div>
         )}
         <BillableField

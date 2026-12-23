@@ -43,6 +43,26 @@ export function LiveEditor({ ui, entry: e, externallyStopped, latest, date, vers
     ...(note !== e.note ? ['note' as const] : []),
   ];
   const unsaved = useUnsaved(close, () => edited.length > 0);
+  if (externallyStopped && latest === null)
+    return (
+      <Dialog key="deleted" title="Time entry deleted" close={close}>
+        <p role="alert">
+          Your timer stopped and its time entry was deleted while you were editing.
+          {note !== e.note && ' Your note can’t be saved to it. Copy it first if you still need it.'}
+        </p>
+        {note !== e.note && (
+          <label>
+            Unsaved note
+            <textarea data-initial readOnly value={note} />
+          </label>
+        )}
+        <div className="right">
+          <button className="primary" onClick={close}>
+            Close
+          </button>
+        </div>
+      </Dialog>
+    );
   if (externallyStopped)
     return (
       <Dialog key="stopped" title="Timer stopped" close={unsaved.close}>

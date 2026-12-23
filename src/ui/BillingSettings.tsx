@@ -19,7 +19,7 @@ import {
 import { durationMs, minute, splitDuration, type DurationFields } from '../duration';
 import type { Project } from '../model';
 import { api, type ProjectSection, type UI } from './shared';
-import { Dialog } from './Dialogs';
+import { Dialog, useUnsaved } from './Dialog';
 
 const presets = [1, 5, 6, 10, 15, 30, 60];
 const currencyOptions = currencies.map((code) => <option key={code}>{code}</option>);
@@ -301,8 +301,9 @@ function DefaultRounding({ ui, close }: { ui: UI; close: () => void }) {
   const fields = draft ?? draftRule(defaultAt(data, date));
   const rounding = ruleValue(fields);
   const valid = !!draft && validDate(date) && roundingSchema.safeParse(rounding).success;
+  const unsaved = useUnsaved(close, () => !!draft || date !== today);
   return (
-    <Dialog title="Default rounding" close={close}>
+    <Dialog title="Default rounding" close={unsaved.close}>
       <form
         onSubmit={async (e) => {
           e.preventDefault();
@@ -332,7 +333,7 @@ function DefaultRounding({ ui, close }: { ui: UI; close: () => void }) {
         )}
         <div className="toolbar">
           <div className="right">
-            <button className="ghost" type="button" onClick={close}>
+            <button className="ghost" type="button" onClick={unsaved.close}>
               Cancel
             </button>
             <button className="primary" disabled={!valid || busy}>
@@ -341,6 +342,7 @@ function DefaultRounding({ ui, close }: { ui: UI; close: () => void }) {
           </div>
         </div>
       </form>
+      {unsaved.confirm}
     </Dialog>
   );
 }
@@ -356,8 +358,9 @@ function BillingZone({ ui, zone, close }: { ui: UI; zone: string; close: () => v
     () => [...new Set([...Intl.supportedValuesOf('timeZone'), system, zone])].sort(),
     [system, zone],
   );
+  const unsaved = useUnsaved(close, () => selected !== zone);
   return (
-    <Dialog title="Billing time zone" close={close}>
+    <Dialog title="Billing time zone" close={unsaved.close}>
       <form
         onSubmit={async (e) => {
           e.preventDefault();
@@ -393,7 +396,7 @@ function BillingZone({ ui, zone, close }: { ui: UI; zone: string; close: () => v
         )}
         <div className="toolbar">
           <div className="right">
-            <button className="ghost" type="button" onClick={close}>
+            <button className="ghost" type="button" onClick={unsaved.close}>
               Cancel
             </button>
             <button className="primary" disabled={selected === zone || busy}>
@@ -402,6 +405,7 @@ function BillingZone({ ui, zone, close }: { ui: UI; zone: string; close: () => v
           </div>
         </div>
       </form>
+      {unsaved.confirm}
     </Dialog>
   );
 }

@@ -14,6 +14,7 @@ import { colors, type symbolNames } from '../project-style';
 import { budgetTime, type BudgetUpdate } from '../budget';
 import type { ReportPeriod } from '../billing';
 import type { ReportScope } from './ReportOptions';
+import { DateInput } from './TimeInput';
 import type { BillingQuery, BillingReport } from '../billing-report';
 import {
   type LucideIcon,
@@ -496,14 +497,16 @@ function WeekCalendar({ ui, first, today }: { ui: UI; first: number; today: numb
         </button>
         <label className="datelabel">
           <span>{monthLabel(month)}</span>
-          <input
+          <DateInput
             type="month"
             aria-label="Jump to month"
             value={local(month).slice(0, 7)}
             max={local(Math.max(today, addDays(weekStart(today, sundayStart), 3))).slice(0, 7)}
-            onChange={(e) => {
-              const t = Date.parse(e.target.value + '-01T00:00');
-              if (Number.isFinite(t) && weekStart(t, sundayStart) <= today) setMonth(t);
+            change={(value) => {
+              const t = Date.parse(value + '-01T00:00');
+              const valid = t >= 0 && weekStart(t, sundayStart) <= today;
+              if (valid) setMonth(t);
+              return valid;
             }}
           />
         </label>
@@ -546,14 +549,16 @@ export function Picker({ ui, weekly = false }: { ui: UI; weekly?: boolean }) {
       ) : (
         <label className="datelabel">
           <span aria-live="polite">{dateLabel(ui.date, true)}</span>
-          <input
+          <DateInput
             aria-label="Choose day"
             type="date"
             value={local(ui.date).slice(0, 10)}
             max={local(today).slice(0, 10)}
-            onChange={(e) => {
-              const t = Date.parse(e.target.value + 'T00:00');
-              if (Number.isFinite(t) && t <= today) ui.setDate(dayStart(t));
+            change={(value) => {
+              const t = Date.parse(value + 'T00:00');
+              const valid = t >= 0 && t <= today;
+              if (valid) ui.setDate(dayStart(t));
+              return valid;
             }}
           />
         </label>

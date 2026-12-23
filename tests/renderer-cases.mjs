@@ -279,7 +279,10 @@ try {
   await see('This overlaps another entry for the same project.');
   await go('Change day');
   const day = dialog.locator('[name=day]');
+  // Clearing the day keeps the field open for typing. Leaving it empty changes nothing.
   await day.fill('');
+  assert.equal(await day.inputValue(), '');
+  await day.blur();
   assert.equal(await day.inputValue(), '2026-07-15');
   await day.fill('2026-07-14');
   await start.fill('23:30');
@@ -384,6 +387,26 @@ try {
   await gone(dialog);
   assert.equal(await timerTop(), runningTop);
 
+  // A stop that fails keeps the note being typed. Stopping again sends it again.
+  const failedStop = 'Could not stop these timers.';
+  await reply('actions', {});
+  await update({ entries });
+  await go('Session 1, edit note for Studio');
+  const typedNote = page.getByLabel('Note for Studio', { exact: true });
+  await typedNote.press('ControlOrMeta+a');
+  await typedNote.pressSequentially('Words to keep');
+  const notes = [{ id: 1, note: 'Words to keep' }];
+  await go('Stop Studio');
+  assert.deepEqual((await reply('actions', { error: failedStop })).action, { kind: 'stop', id: 1, notes });
+  await see(failedStop);
+  assert.equal(await typedNote.inputValue(), 'Words to keep');
+  await page.getByTitle('Dismiss').click();
+  await go('Stop all');
+  await dialog.getByRole('button', { name: 'Stop all', exact: true }).click();
+  const noted = finished.map((e) => (e.id === 1 ? { ...e, note: 'Words to keep' } : e));
+  await update({ entries: noted }, { changed: noted.filter((_, i) => entries[i].end === null) });
+  assert.deepEqual((await pending('actions')).at(-1).action, { kind: 'stopAll', notes });
+
   // An acknowledgement for an earlier dialog must not close its replacement.
   await go('New project');
   const pendingName = dialog.getByLabel('Project name');
@@ -391,6 +414,7 @@ try {
   assert.equal((await reply('actions', {})).action.kind, 'stopAll');
   assert.equal(await pendingName.count(), 1, 'Late Stop all acknowledgement dismissed the new project');
   assert.equal(await pendingName.inputValue(), 'New draft');
+  assert.equal(await typedNote.count(), 0, 'A saved note closes its field');
   await discardChanges(page, () => page.keyboard.press('Escape'));
   await gone(dialog);
   await update({ entries });
@@ -413,7 +437,10 @@ try {
   await go('Week');
   await page.getByTitle('Choose week').click();
   const month = page.getByLabel('Jump to month');
+  // A cleared field stays open for typing. Leaving it shows the current month again.
   await month.fill('');
+  assert.equal(await month.inputValue(), '');
+  await month.blur();
   assert.equal(await month.inputValue(), '2026-07');
   await page.keyboard.press('Escape');
   await go('Time entries');
@@ -445,6 +472,8 @@ try {
   }
   const date = page.getByLabel('Choose day');
   await date.fill('');
+  assert.equal(await date.inputValue(), '');
+  await date.blur();
   assert.equal(await date.inputValue(), '2026-07-15');
   for (const value of ['2026-05-04', '2026-05-11', '2026-05-18']) {
     await date.fill(value);

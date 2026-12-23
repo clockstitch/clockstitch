@@ -1,6 +1,28 @@
-import { useId, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type InputHTMLAttributes, type Ref } from 'react';
 import { parseTime, showTime } from '../time-format';
 import { cycle, nativeTimeFields } from './clock';
+
+// Typing a year passes through years like 0002. Keep what was typed until the
+// caller accepts it, and show the current value again after leaving the field.
+export function DateInput({
+  value,
+  change,
+  ...rest
+}: Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'> & {
+  type: 'date' | 'month';
+  value: string;
+  change: (value: string) => boolean;
+}) {
+  const [draft, setDraft] = useState<string>();
+  return (
+    <input
+      {...rest}
+      value={draft ?? value}
+      onChange={(e) => setDraft(change(e.target.value) ? undefined : e.target.value)}
+      onBlur={() => setDraft(undefined)}
+    />
+  );
+}
 
 const hint = 'Enter a time like 2:15 PM or 14:15.';
 
