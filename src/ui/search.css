@@ -136,3 +136,7 @@
     }
   }
 }
+#root .td .delete-copy {
+  display: grid;
+  gap: 8px;
+}

@@ -35,7 +35,7 @@ export function DeleteProject({
   }, [project.id, revision]);
   return (
     <Dialog title={used ? 'This project has time entries' : 'Delete ' + project.name + '?'} close={close}>
-      <div className="dialogcopy undo-plan" aria-live="polite">
+      <div className="dialogcopy delete-copy" aria-live="polite">
         {!current ? (
           <p>Checking for time entries…</p>
         ) : !use ? (
@@ -49,6 +49,9 @@ export function DeleteProject({
           </p>
         ) : (
           <>
+            <p>
+              It has no time entries. Its billing and budget settings are deleted too. This cannot be undone.
+            </p>
             {use.billed > 0 && (
               <p>
                 <b>
@@ -58,9 +61,6 @@ export function DeleteProject({
                 It will no longer appear in reports or exports.
               </p>
             )}
-            <p>
-              It has no time entries. Its billing and budget settings are deleted too. This cannot be undone.
-            </p>
           </>
         )}
       </div>
