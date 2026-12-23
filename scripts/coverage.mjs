@@ -2,7 +2,7 @@
 // Normal builds, installers and the existing Node coverage gates are unchanged.
 import { spawnSync } from 'node:child_process';
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { createInstrumenter } from 'istanbul-lib-instrument';
 import coverage from 'istanbul-lib-coverage';
 import report from 'istanbul-lib-report';
@@ -67,7 +67,9 @@ try {
   );
   async function record(name) {
     const path = join(work, 'src', name);
-    await writeFile(path, "import './record.mjs';\n" + (await readFile(path, 'utf8')));
+    // Modules in src/main and src/ui are one folder below the recorder.
+    const recorder = (dirname(name) === '.' ? './' : '../') + 'record.mjs';
+    await writeFile(path, `import '${recorder}';\n` + (await readFile(path, 'utf8')));
   }
   const entryPoints = ['main.ts', 'backup-worker.ts', 'connector.ts'];
   for (const name of entryPoints) await record(name);
