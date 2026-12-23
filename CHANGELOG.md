@@ -6,7 +6,7 @@
 
 - Ask your assistant to add a note when it logs time or stops a timer. Get totals for this month or any dates up to a year, and check how much of an hour budget is left. Existing assistants can read hour budgets after you update. They can’t read notes, rates or earnings. (#60)
 - Get a reminder when a timer runs longer than you expect. Choose a limit in **Settings → Time tracking**. Connected assistants see the reminder in their next reply, and an optional hook wakes Claude Code so it can carry on or stop the timer with a note. Clockstitch never stops a timer by itself. (#61)
-- Install the Clockstitch plugin for Claude Code with one command from **Settings → Integrations** to get those wake-ups without editing a settings file. The copied hook still works. (#PR)
+- Install the Clockstitch plugin for Claude Code with one command from **Settings → Integrations** to get those wake-ups without editing a settings file. The copied hook still works. (#63)
 - Find project billing and assistant setup in What’s new. Browse the expanded 0.10.0 highlights alongside the newest changes.
 - Choose from 12 colors and 24 icons, preview your selection beside the project name and see it in the mini timer. New projects suggest a color unused by active projects when available. (#48)
 - Drag projects into any order in **Projects**, or focus a project’s handle and use the arrow keys. Timers, the mini timer and number shortcuts follow the same order. This replaces pinning: pinned projects stay at the top until you move them.
