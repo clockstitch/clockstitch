@@ -101,12 +101,12 @@ Select **Hide amounts** on Reports before screen sharing. This also turns on **S
 Open **Settings → Manage backups**. Clockstitch saves your work immediately in SQLite. It checks for changes at launch, every 30 seconds while running and when you quit. While a timer is active, it also makes an hourly backup. Backups require no account, network or background service. Each computer has its own history.
 
 - **Back up now** saves a separate, verified SQLite file even while timers are running. It includes projects, archived projects, project order, time entries, notes, rates, billing rules, hour budgets, manual overrides, review decisions and display preferences.
-- **Open folder** opens the `Backups` folder beside the local database. Clockstitch keeps the 10 newest automatic files plus the latest one from each of the most recent 30 days with backups. Manual, **Before update**, **Before import** and **Before restore** copies stay until you confirm deletion. Automatic copies are managed by retention.
+- **Open folder** opens the `Backups` folder beside the local database. Clockstitch keeps the 10 newest automatic files, the latest one from each of the last 48 hours and the latest one from each of the most recent 30 days with backups. Manual, **Before update**, **Before import** and **Before restore** copies stay until you confirm deletion. Automatic copies are managed by retention.
 - **Restore** previews a saved file. **Restore from file** opens a copy you moved elsewhere, including a backup from your other computer. Restoring replaces the local history. It does not merge two histories.
 
 Check the date, project and time entry counts, and running timers before choosing **Restore backup**. A timer that was running in the backup ends at the backup time by default. Choose **Keep running** only if you want all the elapsed time since then counted. Restoring turns off local connector access. You can enable it again in **Settings → Integrations**.
 
-Clockstitch verifies the backup again and saves a **Before restore** copy of your current work before making changes. If either check fails, it leaves your current records alone. To undo a restore, select the corresponding **Before restore** copy and review it. If the live database is unreadable and SQLite reports corruption at startup, choose **Choose a backup…**. After confirmation Clockstitch puts the damaged files in a separate `Recovery-` folder in the data directory and starts from the selected backup.
+Clockstitch verifies the backup again and saves a **Before restore** copy of your current work before making changes. If either check fails, it leaves your current records alone. To undo a restore, select the corresponding **Before restore** copy and review it. If some of your saved data is damaged, Clockstitch says so. Choose **Review latest backup**, or **Choose a backup…** if the app cannot open. After confirmation Clockstitch puts the damaged files in a separate `Recovery-` folder in the data directory and starts from the selected backup.
 
 **Protect against drive failure.** The automatic files share the drive with the database. Use **Back up now → Open folder** and copy the new manual `.sqlite` file to a separate private drive periodically. The files include notes and any rates and have no separate encryption. Only restore files you trust.
 
@@ -114,7 +114,7 @@ Clockstitch verifies the backup again and saves a **Before restore** copy of you
 
 1. Set up your sync app and create a private folder on this computer. Use a separate folder for each computer. Backup files include notes and any rates and have no separate encryption.
 2. In **Settings → Backup destination → Choose folder**, select that folder. Review the path and cleanup choice, then select **Save copies**. Clockstitch makes a manual backup immediately and copies new verified snapshots there. Earlier backups stay local.
-3. Check **Last copied to folder** in Settings. This confirms a local file copy. Check OneDrive or Google Drive for upload progress. If the folder is unavailable, Clockstitch keeps working locally and retries on its regular checks while the source files are retained.
+3. Check **Last copied to folder** in Settings. This confirms a local file copy. Check OneDrive or Google Drive for upload progress. If the folder is unavailable or stops responding, Clockstitch keeps working locally and retries on its regular checks while the source files are retained.
 4. To recover data, use **Settings → Manage backups → Restore from file**. The picker starts in the selected folder. Make the file available offline if needed. Check the preview before restoring.
 
 Recommended cleanup keeps the five newest automatic copies and the last copy from each of seven previous active days, up to 12 per configuration. Only verified automatic copies tracked by this computer are eligible. Manual, before-import and before-restore copies stay until you remove them. With cleanup off, copies accumulate. **Stop copying** or switching to another folder ends retries and cleanup for the previous folder without deleting its files. The live database and local backup schedule stay on this computer.
@@ -125,7 +125,7 @@ Recommended cleanup keeps the five newest automatic copies and the last copy fro
 
 **Settings → Export CSV** saves all projects, including archived and empty ones, and their time entries. It includes notes. Running timers export through the time of export. Exports preserve instant stops and timers started in the same millisecond as the export. Keep the `Running` column to import zero-length snapshots. Manually added entries need a positive duration. The file uses UTF-8, quoted fields and UTC timestamps. Protect it like a backup.
 
-**Settings → Import CSV** lets you pick a file up to 64 MB and review counts before merging. Clockstitch matches projects by name, preserves existing settings, skips duplicate entries and imports sessions as stopped. It rejects invalid dates, future entries and conflicts within a project. A failed import leaves the history intact. To undo a merge, open **Manage backups** and restore the **Before import** copy. Use a full backup to move preferences and active timers.
+**Settings → Import CSV** lets you pick a file up to 64 MB and review counts before merging. Clockstitch matches projects by name, preserves existing settings, skips duplicate entries and imports sessions as stopped. A row exported from a running timer matches the entry with the same project, start and note, even if you have stopped it since. It rejects invalid dates, future entries and conflicts within a project, and names the record and dates that overlap. A failed import leaves the history intact. To undo a merge, open **Manage backups** and restore the **Before import** copy. Use a full backup to move preferences and active timers.
 
 For a project list, use only the `Project` column. For time entries include both `Start` and `End` in ISO 8601 with a time zone. Blank dates and notes add a project without any time. Optional columns are `Note`, `Color` (0–6), `Icon` (0–7), `Pinned`, `Archived` and `Running` (flags use 0 or 1). Imported projects join the bottom of the list. `Pinned` is kept for older files and no longer changes the order. Example file
 
@@ -202,6 +202,14 @@ For other local clients, choose **Other assistant**, then **Set up → Advanced 
 Add `--note "TEXT"` to the end of `add`, `edit` or `start` to include a note of up to 500 characters.
 
 **Copy test command** gives a shell command for macOS or PowerShell on Windows. Replace the final `status` with the appropriate helper arguments. The MCP server and the command use the same local service. No client can choose the overlap policy on your behalf. Approval is single-use and expires after three minutes. Requests are canceled on disconnect, rejection, revocation or a local change that affects them.
+
+## If your computer’s clock changes
+
+Timers use your computer’s date and time. If the clock is set back while a timer runs and Clockstitch has been open since it started, stopping the timer keeps the time it counted and moves the start earlier. A message asks you to check the entry. If Clockstitch can’t tell how long the timer ran, it asks you to correct the clock or edit the entry. When your time zone changes, day and week totals update within a minute.
+
+## Copy diagnostics for a bug report
+
+**Settings → Copy diagnostics** copies the app version, your operating system and recent crash and storage errors. It leaves out error messages, project names, notes and folder paths. Nothing is sent. Read the text before you paste it into a report.
 
 ## Storage and access
 
