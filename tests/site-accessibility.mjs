@@ -92,7 +92,7 @@ async function checkReflow(page) {
 
 export async function auditLanding(page) {
   const summaries = await page.locator('summary').all();
-  assert.equal(summaries.length, 7);
+  assert.equal(summaries.length, 8);
   assert.ok(await page.getByRole('link', { name: /^View full size/ }).isVisible());
   assert.ok(await page.getByRole('navigation', { name: 'Main' }).isVisible());
   assert.ok(await page.getByRole('main').isVisible());
@@ -119,7 +119,7 @@ export async function auditLanding(page) {
   await page.emulateMedia({ forcedColors: 'none' });
   for (const [link, id] of [
     ['#faq', 'faq'],
-    ['#tour', 'tour'],
+    ['#assistants', 'assistants'],
     ['#download', 'download'],
     ['#build', 'build'],
   ]) {
