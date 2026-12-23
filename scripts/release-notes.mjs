@@ -19,11 +19,20 @@ export function releaseChanges(changelog, version) {
   return body;
 }
 
+export const unreleased = (changelog) =>
+  changelog
+    .split(/^## /m)
+    .find((section) => /^Unreleased[ \t]*\n/.test(section))
+    ?.split('\n')
+    .slice(1)
+    .join('\n')
+    .trim() ?? '';
+
 // Identify new bullets within each heading. A heading can recur across releases
 // even though the source changelog on main never gets a version-bump commit.
-export function pendingChanges(current, previous, subjects, compare) {
+export function unpublishedNotes(current, previous) {
   const consumed = new Set(previous.split('\n'));
-  const blocks = current.split(/^(?=### )/m).flatMap((section) => {
+  return current.split(/^(?=### )/m).flatMap((section) => {
     const lines = section.split('\n');
     const heading = lines[0].startsWith('### ') ? lines.shift() : '';
     const body = lines
@@ -32,6 +41,10 @@ export function pendingChanges(current, previous, subjects, compare) {
       .trim();
     return body ? [heading ? heading + '\n\n' + body : body] : [];
   });
+}
+
+export function pendingChanges(current, previous, subjects, compare) {
+  const blocks = unpublishedNotes(current, previous);
   const covered = new Set(blocks.join('\n').match(/\(#\d+\)/g));
   // Use the squash subject as plain text when there's no editorial note for a PR.
   const other = subjects.filter((subject) => !covered.has(subject.match(/\(#\d+\)$/)?.[0]));

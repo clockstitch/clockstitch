@@ -3,24 +3,16 @@ import { appendFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { latestVersion, nextVersion } from './release-policy.mjs';
-import { pendingChanges, releaseChanges } from './release-notes.mjs';
+import { pendingChanges, releaseChanges, unreleased } from './release-notes.mjs';
 import { catalogPath, historyPath, planHighlights, publishedHistory } from './highlights.mjs';
 
-const git = (...args) =>
+export const git = (...args) =>
   execFileSync('git', args, { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 }).trimEnd();
-const file = (ref, name) => git('show', ref + ':' + name);
-const unreleased = (text) =>
-  text
-    .split(/^## /m)
-    .find((section) => /^Unreleased[ \t]*\n/.test(section))
-    ?.split('\n')
-    .slice(1)
-    .join('\n')
-    .trim() ?? '';
+export const file = (ref, name) => git('show', ref + ':' + name);
 
 // Published tags stay fixed when source commits are rewritten. For a release
 // built as a child of main, recover its original source by exact tree identity.
-function releaseBase(tag) {
+export function releaseBase(tag) {
   const base = git('merge-base', tag, 'HEAD');
   const [release, parent] = git('show', '-s', '--format=%H %P', tag + '^{commit}').split(' ');
   if (!parent || base === release || base === parent) return base;
@@ -52,7 +44,9 @@ export function stageRelease(bump, expectedTree) {
     publishedHistory(tag, JSON.parse(file('HEAD', historyPath))),
     version,
   );
-  const subjects = git('log', '--first-parent', '--format=%s', base + '..HEAD', '--', 'src', 'assets')
+  // Syncing the previous release's highlight history to main is not an app change.
+  const app = ['src', 'assets', ':(exclude)' + historyPath];
+  const subjects = git('log', '--first-parent', '--format=%s', base + '..HEAD', '--', ...app)
     .split('\n')
     .filter(Boolean);
   const changes = pendingChanges(
