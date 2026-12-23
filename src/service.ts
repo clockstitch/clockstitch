@@ -128,20 +128,64 @@ export class Service {
     return this.store.hasEntries(projectId);
   }
   private restoring = false;
-  async restoreWith(job: (revision: number) => Promise<void>) {
+  private lock() {
     if (this.restoring || this.pending)
       throw Error('Finish the pending request. Review the backup again before restoring.');
     this.restoring = true;
+  }
+  // Another connection restores or imports while this one is locked. It can
+  // stop after its commit but before it answers, so ask the database what
+  // happened. Returns false if the job failed even though its change was saved.
+  async restoreWith(job: (revision: number) => Promise<void>) {
+    this.lock();
     try {
-      await job(this.revision);
-      this.data = this.store.current();
-      this.publish();
+      const before = this.store.version();
+      try {
+        await job(this.revision);
+      } catch (error) {
+        if (this.store.version() === before) throw error;
+        this.reload();
+        return false;
+      }
+      this.reload();
+      return true;
     } finally {
       this.restoring = false;
     }
   }
+  // Replacing a damaged database moves its files, so nothing may hold them open.
+  async recoverWith(install: () => Promise<void>, open: () => Tracker) {
+    this.lock();
+    this.store.close();
+    let failure: unknown;
+    try {
+      await install();
+    } catch (error) {
+      failure = error;
+    }
+    // A failed recovery puts the original files back. Stay locked if even
+    // those cannot be opened, and report the recovery error with their location.
+    try {
+      this.store = open();
+      this.reload();
+      this.restoring = false;
+    } catch (error) {
+      throw failure ?? error;
+    }
+    if (failure) throw failure;
+  }
+  // Day and week boundaries depend on the time zone of this process.
+  refresh() {
+    if (!this.restoring) this.reload();
+  }
+  private reload() {
+    this.data = this.store.current();
+    this.publish();
+  }
+  private notice?: string;
   private apply(action: Action, change?: Change) {
     const changes = this.store.commit(action, change);
+    this.notice = this.store.clockNotice;
     const patch = this.data.since === this.store.currentSince() ? changes : undefined;
     this.data = patch ? applyPatch(this.data, patch) : this.store.current();
     return { patch, changed: changes?.changed ?? [] };
@@ -159,7 +203,9 @@ export class Service {
       this.denied.clear();
     }
     this.revision++;
-    this.onChange(this.snapshot(), patch);
+    const notice = this.notice && { notice: this.notice };
+    this.notice = undefined;
+    this.onChange({ ...this.snapshot(), ...notice }, patch && { ...patch, ...notice });
   }
   private cancel(message: string) {
     const current = this.pending;
@@ -242,7 +288,9 @@ export class Service {
     const closed = changed.flatMap(({ id, projectId, start, end }) =>
       end === null ? [] : [{ entryId: id, projectId, ...times({ start, end }) }],
     );
-    if (op === 'stop') return { patch, result: { running: false, switched: false, ...closed[0] } };
+    const warning = this.notice && { warning: this.notice };
+    if (op === 'stop')
+      return { patch, result: { running: false, switched: false, ...closed[0], ...warning } };
     const started = changed.find((e) => e.end === null)!;
     return {
       patch,
@@ -255,6 +303,7 @@ export class Service {
         ...(closed.length && {
           stopped: closed.map((e) => ({ ...e, project: this.projectName(e.projectId) })),
         }),
+        ...warning,
       },
     };
   }

@@ -1,5 +1,6 @@
 import { dialog, powerMonitor } from 'electron';
 import { awayHandler } from '../away';
+import { timeZoneWatcher } from '../time-zone';
 import type { Context } from './context';
 import { recordFailure } from './diagnostics';
 import { showMain } from './windows';
@@ -24,8 +25,19 @@ export function watchPower(ctx: Context) {
     });
     if (!ctx.quitting && result.response === 1) showMain(ctx, 'history');
   });
+  // Reports, budgets and dates sent to assistants use local days.
+  const checkTimeZone = timeZoneWatcher(() => {
+    ctx.backups.refreshTimeZone();
+    ctx.service.refresh();
+  });
+  setInterval(() => {
+    if (!ctx.quitting) checkTimeZone();
+  }, 60_000).unref();
   const trackPower = (event: Parameters<typeof power>[0]) => () => {
-    if (!ctx.quitting && (event === 'resume' || event === 'unlock-screen')) void ctx.budgets.tick();
+    if (!ctx.quitting && (event === 'resume' || event === 'unlock-screen')) {
+      checkTimeZone();
+      void ctx.budgets.tick();
+    }
     void power(event).catch(() => recordFailure(ctx, 'Unable to show the time review prompt'));
   };
   powerMonitor.on('suspend', trackPower('suspend'));

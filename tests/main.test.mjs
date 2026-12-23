@@ -112,6 +112,20 @@ for (const platform of ['darwin', 'win32']) {
   });
 }
 
+test('the delete confirmation shows a backup time on the chosen clock', async (t) => {
+  const { calls, invoke } = await desktop(t);
+  const created = new Date(2026, 6, 15, 14, 5).getTime();
+  calls.worker.reply = () => ({ status: { items: [{ file: 'manual', kind: 'manual', created }] } });
+  for (const [clock, time] of [
+    ['12', /\b0?2:05/],
+    ['24', /\b14:05/],
+  ]) {
+    invoke('set-device', { clock });
+    await invoke('backup', { kind: 'delete', file: 'manual' });
+    assert.match(calls.prompt.detail, time);
+  }
+});
+
 test('only the newest search for the current data reaches the window', async (t) => {
   const { act, calls, invoke, windows, menu } = await desktop(t);
   act({ kind: 'create', name: 'Studio', color: 0, icon: 0, start: false });
@@ -500,6 +514,83 @@ test('device settings load at startup and changes reach both windows', async (t)
   windows[1].destroyed = true;
   invoke('set-device', { clock: '12' });
   assert.equal(calls.messages.length, 3);
+});
+
+test('an uncaught error is recorded without its text and closes the app once', async (t) => {
+  const { calls, process, paths, act, invoke } = await desktop(t);
+  act({ kind: 'create', name: 'Secret project', icon: 1, color: 0, pinned: false, start: true });
+  process.emit('uncaughtException', Error('Secret project'));
+  process.emit('uncaughtException', Error('Again'));
+  assert.equal(calls.errors.filter((error) => error[0] === 'Clockstitch has to close').length, 1);
+  assert.match(calls.errors.flat().join(), /running timers keep counting/);
+  assert.equal(calls.exitCode, 1);
+  assert.equal(calls.storeClosed, true);
+  assert.deepEqual(invoke('act', 0, connect), { error: 'Clockstitch is closing.' });
+  const log = readFileSync(join(paths.userData, 'diagnostics.log'), 'utf8');
+  assert.equal(log.match(/uncaught exception \[main, 1\.0\.0, win32/g).length, 2);
+  assert.doesNotMatch(log, /Secret|Again/);
+});
+
+test('a rejected task is recorded, the app keeps running, and diagnostics can be copied', async (t) => {
+  const { app, calls, process, invoke, main } = await desktop(t);
+  process.emit('unhandledRejection', Error('Private detail'));
+  app.emit('child-process-gone', {}, { type: 'GPU', reason: 'crashed' });
+  calls.worker.onFailure({
+    event: 'automatic damaged',
+    code: 'SQLITE 11',
+    error: { name: 'Error', message: 'Private detail', stack: 'Error: Private detail' },
+  });
+  assert.equal(calls.exitCode, undefined);
+  invoke('copy-diagnostics');
+  assert.match(calls.copied, /^Clockstitch 1\.0\.0\nwin32 /);
+  assert.match(calls.copied, /unhandled rejection \[main/);
+  assert.match(calls.copied, /GPU crashed \[main/);
+  assert.match(calls.copied, /automatic damaged \[worker.*\n {2}Error SQLITE 11/);
+  assert.doesNotMatch(calls.copied, /Private/);
+  main.webContents.mainFrame.url = 'https://example.com/';
+  assert.throws(() => invoke('copy-diagnostics'), /Invalid sender/);
+});
+
+test('a startup failure is recorded with its code', async (t) => {
+  const { paths } = await desktop(t, { failure: 'snapshot' });
+  assert.match(readFileSync(join(paths.userData, 'diagnostics.log'), 'utf8'), /startup failed \[main/);
+});
+
+test('quitting ends the process only if a worker is stuck, and late copy results reach the window', async (t) => {
+  const { app, calls } = await desktop(t);
+  const status = { items: [], warning: '', destination: { folder: 'drive', warning: 'Not responding' } };
+  calls.worker.onStatus(status);
+  assert.deepEqual(calls.messages.at(-1), ['backups', status]);
+  app.emit('quit');
+  assert.equal(calls.killed, undefined);
+  calls.worker.blocked = true;
+  app.emit('quit');
+  assert.equal(calls.killed[1], 'SIGKILL');
+  app.emit('before-quit', { preventDefault() {} });
+  const sent = calls.messages.length;
+  calls.worker.onStatus(status);
+  assert.equal(calls.messages.length, sent);
+  await flush();
+});
+
+test('a time zone change refreshes the worker and the windows on resume and on a timer', async (t) => {
+  let zone = 'Europe/Berlin';
+  const { calls, powerMonitor, time } = await desktop(t, { zone: () => zone });
+  calls.worker.refreshTimeZone = t.mock.fn();
+  const count = () => calls.worker.refreshTimeZone.mock.callCount();
+  const { revision } = calls.service.snapshot();
+  const check = time.take(60_000);
+  check();
+  powerMonitor.emit('resume');
+  assert.equal(count(), 0);
+  zone = 'Asia/Tokyo';
+  powerMonitor.emit('resume');
+  assert.equal(count(), 1);
+  assert.equal(calls.service.snapshot().revision, revision + 1);
+  zone = 'America/New_York';
+  check();
+  assert.equal(count(), 2);
+  await flush();
 });
 
 for (const platform of ['darwin', 'win32']) {

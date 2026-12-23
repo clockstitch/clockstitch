@@ -30,6 +30,15 @@ dialog.showOpenDialog = async (_, options) => {
 dialog.showSaveDialog = async () => ({ canceled: true });
 clipboard.writeText = (text) => (globalThis.copied = text);
 shell.openPath = async () => 'Unavailable';
+if (process.env.CLOCKSTITCH_TEST_STALL) {
+  const threads = require('node:worker_threads');
+  const { Worker } = threads;
+  threads.Worker = class extends Worker {
+    constructor(path, options) {
+      super(path.endsWith('backup-worker.cjs') ? join(__dirname, 'stalled-worker.cjs') : path, options);
+    }
+  };
+}
 const now = Date.now;
 Date.now = () => now() + (globalThis.advance ?? 0);
 const originalTooltip = Tray.prototype.setToolTip;

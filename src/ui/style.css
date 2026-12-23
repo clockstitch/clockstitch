@@ -2258,6 +2258,12 @@ select {
   .backup-status small {
     line-height: 1.55;
   }
+  .backup-damage {
+    display: grid;
+    gap: 12px;
+    justify-items: start;
+    margin-bottom: 8px;
+  }
   .backup-entry .tile {
     background: var(--tint);
     color: var(--brand);
