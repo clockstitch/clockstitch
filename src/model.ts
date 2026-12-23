@@ -4,6 +4,7 @@ import type { BillingQuery, BillingReport } from './billing-report';
 import type { AlertDelivery, AlertPermission, BudgetUpdate } from './budget';
 import type { BillingData } from './billing-model';
 import type { DeviceSettings } from './device-settings';
+import type { SearchPage, SearchQuery } from './entry-search';
 export type { DeviceSettings } from './device-settings';
 
 export type Project = {
@@ -241,6 +242,9 @@ export type Bridge = {
     end: number,
     revision: number,
   ) => Promise<{ earliest: number; latest: number }>;
+  // Undefined when a newer search or a change to the data replaced this one.
+  search: (query: SearchQuery, revision: number) => Promise<SearchPage | undefined>;
+  hasEntries: (projectId: number) => Promise<boolean>;
   setup: () => Promise<Setup>;
   openDataFolder: () => Promise<boolean>;
   setLogin: (enabled: boolean) => Promise<boolean>;

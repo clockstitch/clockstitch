@@ -39,6 +39,8 @@ function execute(job: BackupJob): WorkerReply {
   switch (job.kind) {
     case 'meters':
       return { meters: store.readTransaction(() => loadMeters(reports, job.now)) };
+    case 'search':
+      return { search: store.readTransaction(() => store.search(job.query)) };
     case 'billing-report': {
       const data = store.readTransaction(() => loadPeriod(reports, job.query));
       return { report: report(data, job.query, Date.now()) };
@@ -102,14 +104,16 @@ port.on('message', ({ id, job }: Request) => {
     reply =
       job.kind === 'billing-report' || job.kind === 'meters'
         ? { error: 'Could not calculate this report. Try again.' }
-        : job.kind === 'billing-csv'
-          ? {
-              error:
-                'Could not save the ' +
-                (job.trackingOnly ? 'time' : 'billing') +
-                ' CSV. Check the file name and folder permissions.',
-            }
-          : backups.failure(error);
+        : job.kind === 'search'
+          ? { error: 'Could not search time entries. Try again.' }
+          : job.kind === 'billing-csv'
+            ? {
+                error:
+                  'Could not save the ' +
+                  (job.trackingOnly ? 'time' : 'billing') +
+                  ' CSV. Check the file name and folder permissions.',
+              }
+            : backups.failure(error);
   }
   if (job.kind === 'close') store.close();
   port.postMessage({ id, reply });

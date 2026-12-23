@@ -14,6 +14,7 @@ import { registerLifecycleEvents, registerQuit } from './main/lifecycle';
 import { watchPower } from './main/power';
 import { loadPreferences, registerPreferenceIpc } from './main/preferences';
 import { registerReportIpc } from './main/reports';
+import { registerSearchIpc } from './main/search';
 import { broadcast, registerStateIpc } from './main/state';
 import { createMenu, createTray } from './main/tray';
 import { enableUpdates } from './main/updater';
@@ -66,6 +67,7 @@ function boot() {
   createBridge(ctx);
   registerAlertIpc(ctx);
   registerReportIpc(ctx);
+  registerSearchIpc(ctx);
   registerCsvIpc(ctx);
   registerBackupIpc(ctx);
   registerStateIpc(ctx);

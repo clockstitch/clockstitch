@@ -3,13 +3,19 @@ import { join } from 'node:path';
 import type { BackupReply } from './model';
 import type { BillingQuery, BillingReport } from './billing-report';
 import type { LiveMeter } from './budget';
+import type { SearchPage, SearchQuery } from './entry-search';
 
-export type WorkerReply = BackupReply & { report?: BillingReport; meters?: LiveMeter[] };
+export type WorkerReply = BackupReply & {
+  report?: BillingReport;
+  meters?: LiveMeter[];
+  search?: SearchPage;
+};
 
 export type BackupJob =
   | { kind: 'billing-report'; query: BillingQuery }
   | { kind: 'billing-csv'; query: BillingQuery; file: string; hidden: boolean; trackingOnly?: boolean }
   | { kind: 'meters'; now: number }
+  | { kind: 'search'; query: SearchQuery }
   | { kind: 'csv-read' | 'csv-write'; file: string }
   | { kind: 'csv-commit' | 'csv-cancel' }
   | { kind: 'automatic' | 'close' | 'list' | 'create' | 'folder' }

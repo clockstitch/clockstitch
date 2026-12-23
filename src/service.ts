@@ -93,6 +93,10 @@ export class Service {
       throw Error('Invalid time entry.');
     return this.store.editBounds(projectId, entryId, start, end);
   }
+  hasEntries(projectId: number) {
+    if (!Number.isSafeInteger(projectId) || projectId < 1) throw Error('Invalid project.');
+    return this.store.hasEntries(projectId);
+  }
   private restoring = false;
   async restoreWith(job: (revision: number) => Promise<void>) {
     if (this.restoring || this.pending)

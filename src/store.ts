@@ -14,6 +14,7 @@ import {
 } from './rows';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { Connections, requestDigest, type Change } from './connections';
+import { EntrySearch, type SearchQuery } from './entry-search';
 import { restoreBilling, saveDefault, savePolicy, updatePolicy, saveReview } from './billing-store';
 import type { ImportPlan } from './transfers';
 import { type Action, type Choice, type Data, type DataPatch, type Entry, addDays, weekStart } from './model';
@@ -30,6 +31,7 @@ const crossing = `WHERE id IN (
 export class Tracker {
   private db: DatabaseSync;
   readonly connections: Connections;
+  private finder?: EntrySearch;
   private statements = new Map<string, StatementSync>();
   constructor(
     file: string,
@@ -188,6 +190,13 @@ export class Tracker {
     this.commit(input);
     return this.snapshot();
   }
+  search(query: SearchQuery) {
+    this.finder ??= new EntrySearch(this.db, (sql) => this.stmt(sql));
+    return this.finder.find(query, this.projects());
+  }
+  hasEntries(projectId: number) {
+    return !!this.stmt('SELECT 1 FROM sessions WHERE projectId=? LIMIT 1').get(projectId);
+  }
   entry(id: number) {
     return readEntries(this.stmt(selectEntries + ' WHERE id=:id'), { id }).at(0);
   }
@@ -341,9 +350,12 @@ export class Tracker {
       const rows = readEntries(this.stmt(sql), id === undefined ? { t } : { t, id });
       for (const row of rows) changed.push(row);
     };
-    const start = (id: number, mode?: Choice) => {
+    const start = (id: number, mode?: Choice, note?: string) => {
       if (project(id).archived) throw Error('Restore this project before starting a timer.');
-      if (get('SELECT id FROM sessions WHERE projectId=? AND end IS NULL', id)) return;
+      if (get('SELECT id FROM sessions WHERE projectId=? AND end IS NULL', id)) {
+        if (note !== undefined) throw Error('This project already has a running timer.');
+        return;
+      }
       if (get('SELECT id FROM sessions WHERE end IS NULL')) {
         if (!mode) throw Error('Another project is still running. Choose whether to switch or run both.');
         if (mode === 'switch') end();
@@ -352,8 +364,10 @@ export class Tracker {
         throw Error('Check the system clock before starting this timer.');
       changed.push(
         readEntries(
-          this.stmt(`INSERT INTO sessions(projectId,start) VALUES(:id,:t) RETURNING ${sessionFields}`),
-          { id, t },
+          this.stmt(
+            `INSERT INTO sessions(projectId,start,note) VALUES(:id,:t,:note) RETURNING ${sessionFields}`,
+          ),
+          { id, t, note: note ?? '' },
         )[0],
       );
     };
@@ -407,6 +421,13 @@ export class Tracker {
               a.id,
             );
           break;
+        case 'deleteProject':
+          project(a.id);
+          if (this.hasEntries(a.id))
+            throw Error('This project has time entries. Archive it instead to keep its history.');
+          // Billing rules and reviews go with the project. Assistant activity keeps the name it recorded.
+          run('DELETE FROM projects WHERE id=?', a.id);
+          break;
         case 'reorder': {
           // Accept only the complete active list, so a stale window cannot hide a project.
           const active = this.db
@@ -421,7 +442,7 @@ export class Tracker {
           break;
         }
         case 'start':
-          start(a.id, a.mode);
+          start(a.id, a.mode, a.note);
           break;
         case 'stop':
           project(a.id);

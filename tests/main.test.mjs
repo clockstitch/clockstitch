@@ -80,6 +80,87 @@ test('resizing replaces window state without modifying the previous snapshot', a
 });
 
 for (const platform of ['darwin', 'win32']) {
+  test(platform + ' menus reach every main destination and only open built-in links', async (t) => {
+    const { calls, menu, shell } = await desktop(t, { platform });
+    const items = calls.menu.flatMap((item) => item.submenu ?? []);
+    const keys = items.map((item) => item.accelerator).filter(Boolean);
+    assert.equal(new Set(keys).size, keys.length, 'Each shortcut has one meaning');
+    for (const [label, accelerator, view] of [
+      ['New project', 'CmdOrCtrl+N', 'new'],
+      ['Add time', 'CmdOrCtrl+T', 'add'],
+      ['Search time entries', 'CmdOrCtrl+F', 'search'],
+      ['Time entries', 'CmdOrCtrl+2', 'history'],
+      ['Projects', 'CmdOrCtrl+3', 'projects'],
+      ['Reports', 'CmdOrCtrl+4', 'reports'],
+      ['Keyboard shortcuts', 'CmdOrCtrl+/', 'shortcuts'],
+    ]) {
+      assert.equal(items.find((item) => item.label === label).accelerator, accelerator);
+      menu(label);
+      assert.deepEqual(calls.messages.at(-1), ['page', view]);
+    }
+    const guide = 'https://github.com/clockstitch/clockstitch/blob/main/docs/guide.md';
+    const issues = 'https://github.com/clockstitch/clockstitch/issues/new/choose';
+    menu('User guide');
+    menu('Report a problem');
+    assert.deepEqual(calls.launches, [guide, issues]);
+    shell.openExternal = async () => {
+      throw Error('No browser');
+    };
+    menu('User guide');
+    await flush();
+    assert.deepEqual(calls.errors, [['Could not open the page', 'Visit ' + guide]]);
+  });
+}
+
+test('only the newest search for the current data reaches the window', async (t) => {
+  const { act, calls, invoke, windows, menu } = await desktop(t);
+  act({ kind: 'create', name: 'Studio', color: 0, icon: 0, start: false });
+  const { revision } = calls.service.snapshot();
+  const queries = [];
+  const replies = [];
+  calls.worker.reply = (job) => {
+    if (job.kind !== 'search') return {};
+    queries.push(job.query.text);
+    return new Promise((resolve) => replies.push(resolve));
+  };
+  const search = (text, at = revision) => invoke('search', { text, limit: 100 }, at);
+  const page = { entries: [], more: false };
+  const first = search('a');
+  await flush();
+  const skipped = search('ab');
+  const last = search('abc');
+  await flush();
+  assert.deepEqual(queries, ['a'], 'One search runs at a time');
+  replies.shift()({ search: page });
+  assert.equal(await first, undefined);
+  assert.equal(await skipped, undefined);
+  await flush();
+  assert.deepEqual(queries, ['a', 'abc']);
+  replies.shift()({ search: page });
+  assert.equal(await last, page);
+  // The data can change before or during a search.
+  assert.equal(await search('old', revision - 1), undefined);
+  const during = search('during');
+  await flush();
+  act({ kind: 'start', id: 1 });
+  replies.shift()({ search: page });
+  assert.equal(await during, undefined);
+  const failed = search('fails', revision + 1);
+  await flush();
+  replies.shift()({ error: 'Unavailable' });
+  await assert.rejects(failed, /Could not search/);
+  await assert.rejects(search('x'.repeat(201)));
+  assert.equal(invoke('has-entries', 1), true);
+  assert.throws(() => invoke('has-entries', '1'), /Invalid project/);
+  menu('Mini timer');
+  const mini = windows[1].webContents;
+  await assert.rejects(
+    invoke.as(mini, 'search', { text: 'a', limit: 100 }, revision + 1),
+    /Use the main window/,
+  );
+});
+
+for (const platform of ['darwin', 'win32']) {
   test(platform + ' menu actions, login visibility, permissions and delayed window events', async (t) => {
     const { app, calls, main, menu, windows, nativeTheme, hasBounds, time } = await desktop(t, {
       platform,

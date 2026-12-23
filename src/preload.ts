@@ -23,6 +23,8 @@ const api: Bridge = {
   history: (day, revision, format?: 'blocks') => ipcRenderer.invoke('history', day, revision, format),
   editBounds: (projectId, entryId, start, end, revision) =>
     ipcRenderer.invoke('edit-bounds', projectId, entryId, start, end, revision),
+  search: (query, revision) => ipcRenderer.invoke('search', query, revision),
+  hasEntries: (projectId) => ipcRenderer.invoke('has-entries', projectId),
   setup: () => ipcRenderer.invoke('setup'),
   openDataFolder: () => ipcRenderer.invoke('open-data-folder'),
   setLogin: (enabled) => ipcRenderer.invoke('login', enabled),
