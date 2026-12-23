@@ -119,8 +119,8 @@ export class BackupClient {
   get blocked() {
     return this.database.stuck || this.copies.stuck;
   }
-  async terminate() {
-    await Promise.all([this.database.stop(1000), this.copies.stop(1000)]);
+  async terminate(closed = false) {
+    await Promise.all([this.database.stop(1000, closed), this.copies.stop(1000)]);
   }
   // Workers cache the time zone they started in.
   refreshTimeZone() {
@@ -242,7 +242,7 @@ export class BackupClient {
       this.copies.abandon();
       await within(copying, 500);
     }
-    await this.terminate();
+    await this.terminate(true);
     this.closing = false;
     return reply;
   }

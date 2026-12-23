@@ -58,13 +58,15 @@ function fixture(t: TestContext, limits = {}) {
   };
   const blocked = () => until(() => existsSync(join(dir, 'blocked')), 'the worker to block');
   // Opening both ends never blocks and lets every waiting reader continue.
-  const release = () => {
-    const fd = openSync(pipe, 'r+');
-    t.after(() => closeSync(fd));
-  };
+  let fd: number | undefined;
+  const release = () => (fd ??= openSync(pipe, 'r+'));
   t.after(() => {
+    // A thread that is still blocked after a failed assertion would keep this
+    // process open for good and hide the failure.
+    if (existsSync(pipe)) release();
     service.close();
     for (const path of [dir, drive]) rmSync(path, { recursive: true, force: true, maxRetries: 4 });
+    if (fd !== undefined) closeSync(fd);
   });
   const pending = () => JSON.parse(readFileSync(join(dir, 'backup-destination.json'), 'utf8')).pending;
   const names = () => service.snapshot().projects.map((p) => p.name);
