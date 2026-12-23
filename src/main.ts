@@ -1165,7 +1165,7 @@ function boot() {
     const code = service.connectionCode(client);
     const assistant = service.snapshot().clients?.find((c) => c.id === client)?.assistant;
     if (key === 'skill') clipboard.writeText(assistant === 'grok' ? skillRequest(skill) : skill);
-    else if (key === 'mcp' || key === 'prompt' || key === 'helper' || key === 'hook') {
+    else if (key === 'mcp' || key === 'prompt' || key === 'helper' || key === 'hook' || key === 'plugin') {
       saveProfile(dir, code);
       const base = app.isPackaged ? process.resourcesPath : __dirname;
       const instructions = assistantSetup(

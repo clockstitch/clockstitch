@@ -180,20 +180,26 @@ Turn on **Settings → Time tracking → Long timer reminders** to hear about a 
 
 - **On your computer.** A notification asks “Still working on Studio?” when a timer passes the limit. Select it to open Clockstitch. Use **Test alert** to check delivery. Notifications wait while the computer is locked or asleep. After 30 minutes or more away, Clockstitch asks about the time you were away instead.
 - **In your assistant.** Every connected assistant gets the reminder with its next successful reply. An idle Codex or Gemini CLI session can’t be woken.
-- **In Claude Code.** An optional hook wakes Claude at the limit, even when the session is idle.
+- **In Claude Code.** An optional plugin or hook wakes Claude at the limit, even when the session is idle.
 
-You get one reminder per timer and limit, and so does each connected assistant. Restarting Clockstitch doesn’t repeat it. Clockstitch never stops a timer by itself. The limit belongs to this computer, so backups leave it out and restoring one keeps your current limit.
+You get one reminder per timer and limit, and so does each connected assistant. Claude Code connections share one. Restarting Clockstitch doesn’t repeat it. Clockstitch never stops a timer by itself. The limit belongs to this computer, so backups leave it out and restoring one keeps your current limit.
 
 ### Wake Claude Code
 
 1. [Connect Claude Code](#connect-a-local-mcp-client) and turn on **Long timer reminders**.
-2. In **Settings → Integrations**, choose **Set up** beside Claude Code, open **Wake Claude about long timers** and choose **Copy Claude Code hook**.
-3. Add it to `~/.claude/settings.json`. If the file already has `hooks`, add the `SessionStart` and `Stop` entries to it and keep your own.
+2. In **Settings → Integrations**, choose **Set up** beside Claude Code, open **Wake Claude about long timers** and choose **Copy plugin command**.
+3. Run it in PowerShell on Windows or Terminal on Mac. It adds the Clockstitch marketplace from this repository and installs the plugin for your user account. You need Claude Code 2.1.292 or later.
 4. Start a new Claude Code session.
+
+The command contains your private connection profile, so keep it and your shell history private. Claude Code stores the profile in its credential store. The plugin adds the reminder hooks and the Clockstitch skill. It doesn’t add the MCP server from step 1.
+
+**Prefer to edit your settings?** Choose **Copy Claude Code hook** instead and add it to `~/.claude/settings.json`. If the file already has `hooks`, add the `SessionStart` and `Stop` entries to it and keep your own. You only need the plugin or the hook. With both, Clockstitch keeps one waiting helper per session and sends one reminder.
 
 At the limit, Claude checks whether the work is still going on. It carries on, stops the timer with a note, or asks you. Your permissions for that connection still apply. Each reminder is a short Claude turn that counts toward your usage. If several sessions are open, the one used last gets the reminder.
 
-The hook runs a small background helper of about 50 MB in each open session and only works while that session is open. It stops within about 30 seconds of the session ending, and after 24 hours without a new turn. Runs of `claude -p` and the Agent SDK skip it, because they would wait for the helper before finishing. If you turned reminders on after starting a session, they reach Claude after its next turn. If you disconnect Claude Code or move the app, remove the hook or copy a fresh one.
+Either one runs a small background helper of about 50 MB in each open session and only works while that session is open. It stops within about 30 seconds of the session ending, and after 24 hours without a new turn. Runs of `claude -p` and the Agent SDK skip it, because they would wait for the helper before finishing. If you turned reminders on after starting a session, they reach Claude after its next turn.
+
+If you move the app or connect Claude Code again, copy and run a fresh plugin command. It replaces the saved profile. To get a newer version of the plugin, run `claude plugin update clockstitch@clockstitch`. If you disconnect Claude Code, run `claude plugin uninstall clockstitch@clockstitch` or remove the hook from your settings.
 
 ## Connect a local MCP client
 
@@ -205,7 +211,7 @@ For other local clients, choose **Other assistant**, then **Set up → Advanced 
 | --- | --- | --- |
 | Helper only | `ping` | Confirms the named profile works without reading data or marking the assistant connected. |
 | Helper only | `check` | Current access, today, yesterday and local time zone. Excludes project and timer data. |
-| Helper only | `remind` | Used by the [Claude Code hook](#wake-claude-code). Waits until a timer passes your limit, prints the reminder to stderr and exits with code 2. |
+| Helper only | `remind` | Used by the [Claude Code plugin and hook](#wake-claude-code). Waits until a timer passes your limit, prints the reminder to stderr and exits with code 2. |
 | `list_projects` | `projects` | Active project names, IDs and timer status |
 | `running_timers` | `status` | Running projects and UTC start times |
 | `time_report` with `period` set to `today`, `week` or `month`, or with `from` and `to` dates | `report today`, `report week`, `report month` or `report YYYY-MM-DD YYYY-MM-DD` | Start and end instants, elapsed milliseconds, project milliseconds and per-project totals. Local dates include both ends and cover up to 366 days. Weeks start on Monday unless **Start weeks on Sunday** is enabled in Settings. |

@@ -1,0 +1,12 @@
+{
+  "name": "clockstitch",
+  "description": "Claude Code plugin for the Clockstitch time tracker on Mac and Windows.",
+  "owner": { "name": "Clockstitch", "url": "https://github.com/clockstitch/clockstitch" },
+  "plugins": [
+    {
+      "name": "clockstitch",
+      "source": "./plugins/clockstitch",
+      "description": "Wake Claude when a Clockstitch timer runs longer than you expect."
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "description": "Wait in the background and wake Claude when a Clockstitch timer passes the limit. The first line runs in sh and the second in PowerShell.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo --% >/dev/null; exec sh \"${CLAUDE_PLUGIN_ROOT}/scripts/remind.sh\" #| Out-Null\n$folder = $env:CLAUDE_PLUGIN_OPTION_HELPER; if (!$folder -or !(Test-Path -LiteralPath \"$folder\\connector.cjs\")) { $folder = \"$env:LOCALAPPDATA\\Programs\\Clockstitch Time Tracker\\App\\resources\" }; $app = \"$folder\\..\\Clockstitch.exe\"; if (!(Test-Path -LiteralPath $app)) { $app = \"$folder\\..\\node_modules\\electron\\dist\\electron.exe\" }; if (!(Test-Path -LiteralPath $app)) { [Console]::Error.WriteLine('Clockstitch was not found. Copy a fresh plugin command from Settings > Integrations in Clockstitch.'); exit 1 }; $env:ELECTRON_RUN_AS_NODE='1'; & $app \"$folder\\connector.cjs\" --profile $env:CLAUDE_PLUGIN_OPTION_PROFILE remind | Write-Output; exit $LASTEXITCODE",
+            "asyncRewake": true,
+            "timeout": 86400
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo --% >/dev/null; exec sh \"${CLAUDE_PLUGIN_ROOT}/scripts/remind.sh\" #| Out-Null\n$folder = $env:CLAUDE_PLUGIN_OPTION_HELPER; if (!$folder -or !(Test-Path -LiteralPath \"$folder\\connector.cjs\")) { $folder = \"$env:LOCALAPPDATA\\Programs\\Clockstitch Time Tracker\\App\\resources\" }; $app = \"$folder\\..\\Clockstitch.exe\"; if (!(Test-Path -LiteralPath $app)) { $app = \"$folder\\..\\node_modules\\electron\\dist\\electron.exe\" }; if (!(Test-Path -LiteralPath $app)) { [Console]::Error.WriteLine('Clockstitch was not found. Copy a fresh plugin command from Settings > Integrations in Clockstitch.'); exit 1 }; $env:ELECTRON_RUN_AS_NODE='1'; & $app \"$folder\\connector.cjs\" --profile $env:CLAUDE_PLUGIN_OPTION_PROFILE remind | Write-Output; exit $LASTEXITCODE",
+            "asyncRewake": true,
+            "timeout": 86400
+          }
+        ]
+      }
+    ]
+  }
+}

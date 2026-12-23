@@ -33,7 +33,7 @@ function CopyButton({
   primary = k === 'prompt',
 }: {
   primary?: boolean;
-  k: 'helper' | 'prompt' | 'mcp' | 'skill' | 'hook';
+  k: 'helper' | 'prompt' | 'mcp' | 'skill' | 'hook' | 'plugin';
   client: number;
   children: ReactNode;
 }) {
@@ -170,9 +170,18 @@ function WakeClaude({ ui, client }: { ui: UI; client: Client }) {
         </p>
       )}
       <p>
-        Copy the hook and add it to <code>~/.claude/settings.json</code>, keeping any hooks you already have.
-        Then start a new Claude Code session. The hook waits in the background while a session is open, and
-        one session gets each reminder.
+        Install the Clockstitch plugin with this command, using the same terminal as before. Then start a new
+        Claude Code session. The plugin waits in the background while a session is open, and one session gets
+        each reminder. The command is private to this connection.
+      </p>
+      <div className="row">
+        <CopyButton k="plugin" client={client.id}>
+          Copy plugin command
+        </CopyButton>
+      </div>
+      <p>
+        If you’d rather not use a plugin, add the hook to <code>~/.claude/settings.json</code> yourself and
+        keep any hooks you already have. You only need one of them.
       </p>
       <div className="row">
         <CopyButton k="hook" client={client.id}>

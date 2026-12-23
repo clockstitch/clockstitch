@@ -102,7 +102,7 @@ export const toolSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('status') }),
   z.strictObject({ op: z.literal('check') }),
   z.strictObject({ op: z.literal('ping') }),
-  z.strictObject({ op: z.literal('remind'), session: id, armed: instant }),
+  z.strictObject({ op: z.literal('remind'), session: id, armed: instant, helper: id }),
   z.strictObject({ op: z.literal('report'), ...reportFields }),
   z.strictObject({ op: z.literal('budgets') }),
   z.strictObject({ op: z.literal('start'), id }),
