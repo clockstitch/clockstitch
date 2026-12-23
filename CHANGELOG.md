@@ -4,40 +4,40 @@
 
 ### Added
 
-- Fix a running timer without stopping it. Change its project, start or note, enter when you really stopped, or discard it.
-- Undo your last start, stop, switch, edit, deletion or discarded timer from the message that follows it.
-- Mark a period as billed in Reports to keep its hours and amounts unchanged, and see the difference if an entry changes later.
-- Report on any dates up to a year with **Custom** in Reports, choose which projects to include and add notes to the CSV.
-- Search time entries by note, project and date, and choose **Start again** to reuse a project and note.
-- Remove time you were away, or stop the timer when you left. Turn on **Ask about idle time** to be asked sooner.
-- Assistants can list time entries, report on any dates and add notes. Undo several of an assistant’s changes at once.
-- Set up Claude Desktop, Cursor and VS Code from **Integrations**.
-- Open the mini timer from any app with your own shortcut, and choose a 12-hour or 24-hour clock.
-- See and edit notes on running timers, enter an end time in **Add time**, filter long project lists and delete projects without time entries.
-- Choose **Remember my choice** to always switch timers or run them together, and change it later in Settings.
-- Create a project, add time, search and move between pages with new shortcuts. **Help → Keyboard shortcuts** lists them all.
-- Turn off **Download updates automatically** to choose when each update downloads.
-- **Copy diagnostics** gathers recent crash and storage errors for a bug report. It leaves out project names and notes, and nothing is sent.
+- Fix a running timer without stopping it. Change its project, start or note, enter when you really stopped, or discard it. (#62)
+- Undo your last start, stop, switch, edit, deletion or discarded timer from the message that follows it. (#62)
+- Mark a period as billed in Reports to keep its hours and amounts unchanged, and see the difference if an entry changes later. (#62)
+- Report on any dates up to a year with **Custom** in Reports, choose which projects to include and add notes to the CSV. (#62)
+- Search time entries by note, project and date, and choose **Start again** to reuse a project and note. (#62)
+- Remove time you were away, or stop the timer when you left. Turn on **Ask about idle time** to be asked sooner. (#62)
+- Assistants can list time entries, report on any dates and add notes. Undo several of an assistant’s changes at once. (#62)
+- Set up Claude Desktop, Cursor and VS Code from **Integrations**. (#62)
+- Open the mini timer from any app with your own shortcut, and choose a 12-hour or 24-hour clock. (#62)
+- See and edit notes on running timers, enter an end time in **Add time**, filter long project lists and delete projects without time entries. (#62)
+- Choose **Remember my choice** to always switch timers or run them together, and change it later in Settings. (#62)
+- Create a project, add time, search and move between pages with new shortcuts. **Help → Keyboard shortcuts** lists them all. (#62)
+- Turn off **Download updates automatically** to choose when each update downloads. (#62)
+- **Copy diagnostics** gathers recent crash and storage errors for a bug report. It leaves out project names and notes, and nothing is sent. (#62)
 
 ### Changed
 
-- Billing days use a saved time zone, so travel no longer changes past amounts. Changing the first day of the week no longer changes past weekly budgets.
-- Archived projects keep their past amounts in reports.
-- Desktop alerts are on for new budgets. Errors and budget alerts stay until you dismiss them.
-- You have three minutes to approve an assistant’s request. A notification replaces the window that took over your keyboard, and unrelated changes no longer cancel the request.
-- An assistant with routine access needs approval after 100 changes in an hour or 300 in a day.
-- Clockstitch asks before discarding unsaved changes in a form.
-- Automatic backups also keep one copy per hour for the last 48 hours.
+- Billing days use a saved time zone, so travel no longer changes past amounts. Changing the first day of the week no longer changes past weekly budgets. (#62)
+- Archived projects keep their past amounts in reports. (#62)
+- Desktop alerts are on for new budgets. Errors and budget alerts stay until you dismiss them. (#62)
+- You have three minutes to approve an assistant’s request. A notification replaces the window that took over your keyboard, and unrelated changes no longer cancel the request. (#62)
+- An assistant with routine access needs approval after 100 changes in an hour or 300 in a day. (#62)
+- Clockstitch asks before discarding unsaved changes in a form. (#62)
+- Automatic backups also keep one copy per hour for the last 48 hours. (#62)
 
 ### Fixed
 
-- Damaged data is reported as damaged, with your latest backup offered, instead of as a lack of disk space.
-- Stopping a timer after the computer’s clock moved back keeps the time it counted.
-- A backup folder that stops responding no longer holds up reports, restores or quitting.
-- Importing a CSV exported while a timer was running recognizes the original entry.
-- A currency that an update no longer lists no longer stops Clockstitch from opening.
-- On Mac, the previous version returns if an update fails to start.
-- A withdrawn release is explained in Settings instead of shown as a failed update.
+- Damaged data is reported as damaged, with your latest backup offered, instead of as a lack of disk space. (#62)
+- Stopping a timer after the computer’s clock moved back keeps the time it counted. (#62)
+- A backup folder that stops responding no longer holds up reports, restores or quitting. (#62)
+- Importing a CSV exported while a timer was running recognizes the original entry. (#62)
+- A currency that an update no longer lists no longer stops Clockstitch from opening. (#62)
+- On Mac, the previous version returns if an update fails to start. (#62)
+- A withdrawn release is explained in Settings instead of shown as a failed update. (#62)
 
 ## 0.11.0
 
