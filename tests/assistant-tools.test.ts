@@ -38,8 +38,11 @@ function fixture(t: TestContext, access: ClientAccess = 'ask') {
     if (!closed) service.close();
     closed = true;
   };
+  // Windows cannot delete a folder while a file in it is open.
+  const files: DatabaseSync[] = [];
   t.after(() => {
     close();
+    for (const db of files) db.close();
     rmSync(dir, { recursive: true, force: true });
   });
   const state = () => service.snapshot();
@@ -51,6 +54,7 @@ function fixture(t: TestContext, access: ClientAccess = 'ask') {
   const code = service.connectionCode(1);
   return {
     file,
+    files,
     close,
     act,
     state,
@@ -563,10 +567,10 @@ test('bulk undo starts at the chosen time and rolls back completely on failure',
 });
 
 test('activity stays bounded and keeps a week of automatic changes', (t) => {
-  const { file, close } = fixture(t);
+  const { file, files, close } = fixture(t);
   close();
   const db = new DatabaseSync(file);
-  t.after(() => db.close());
+  files.push(db);
   const insert = db.prepare(
     "INSERT INTO activity(at,source,op,projectId,project,automatic) VALUES(?,?,'add',1,'Studio',?)",
   );

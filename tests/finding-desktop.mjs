@@ -317,7 +317,10 @@ try {
     assert.match(await dialog.locator('.time-summary').innerText(), shown);
     // A new duration moves the end and keeps the start.
     await field('Minutes').fill('20');
-    assert.match(await dialog.locator('[name=end]').inputValue(), clock === '12' ? /^11:50\sPM$/ : /^23:50/);
+    // A native field always reports 24-hour values. A text field shows the chosen clock.
+    const end = dialog.locator('[name=end]');
+    const text = (await end.getAttribute('type')) === 'text';
+    assert.match(await end.inputValue(), text && clock === '12' ? /^11:50\sPM$/ : /^23:50/);
     await dialog.locator('[name=end]').fill('00:15');
     if (clock === '12') await audit('Add time');
     await go('Cancel');
@@ -373,10 +376,14 @@ try {
     await p.getByTitle('Edit Studio time entry').click();
     await go('Stopped at…');
     const shown = await dialog.evaluate((el) =>
-      [...el.querySelectorAll('input:not([type=hidden],[type=date])')].map((input) => input.value),
+      [...el.querySelectorAll('input:not([type=hidden],[type=date])')].map(({ type, value }) => ({
+        text: type === 'text',
+        value,
+      })),
     );
     assert.equal(shown.length, 2);
-    for (const value of shown) assert.match(value, clock === '12' ? /[AP]M$/ : /T?\d\d:\d\d/);
+    for (const { text, value } of shown)
+      assert.match(value, text && clock === '12' ? /[AP]M$/ : /T?\d\d:\d\d/);
     await go('Cancel');
     await closed();
   }

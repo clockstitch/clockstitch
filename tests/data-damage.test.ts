@@ -29,14 +29,15 @@ const page = 4096;
 function profile(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'clockstitch-damage-'));
   const file = databasePath(dir);
-  const open: { close: () => void }[] = [];
+  const open: { close: () => unknown }[] = [];
   const store = () => {
     const tracker = new Tracker(file);
     open.push(tracker);
     return tracker;
   };
-  t.after(() => {
-    for (const item of open) item.close();
+  // Windows cannot delete a folder while a file in it is open.
+  t.after(async () => {
+    for (const item of open) await item.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 4 });
   });
   return { dir, file, store, open };
@@ -92,7 +93,7 @@ test('damage in old history stops backups with a specific warning and is recorde
 });
 
 test('a backup restores over a partly damaged live database and keeps the damaged files', async (t) => {
-  const { dir, file, store } = profile(t);
+  const { dir, file, store, open } = profile(t);
   const first = store();
   fill(first);
   const saved = new Backups(dir, first).create('manual');
@@ -107,10 +108,7 @@ test('a backup restores over a partly damaged live database and keeps the damage
   const client = new BackupClient(dir, join(import.meta.dirname, 'backup-worker.mjs'));
   const failures: WorkerFailure[] = [];
   client.onFailure = (failure) => failures.push(failure);
-  t.after(async () => {
-    await client.terminate();
-    service.close();
-  });
+  open.unshift({ close: () => client.terminate() }, service);
   const act = (action: Action) => service.dispatch(service.snapshot().revision, action);
   act({ kind: 'create', name: 'After the backup', color: 0, icon: 0, start: false });
   const { status } = await client.run({ kind: 'automatic' });

@@ -943,10 +943,13 @@ test('a system time zone without a usable name is saved as one that opens again'
     const store = new Tracker(':memory:', () => p.clock.now);
     try {
       store.commit({ ...create, billing: p.billing({ budget: null }) });
-      assert.equal(store.snapshot().billing!.zone, zone, tz);
+      const saved = store.snapshot().billing!.zone!;
+      // Windows reads the sign and the names in TZ differently.
+      if (process.platform === 'win32') assert.match(saved, /^(UTC|Etc\/GMT[+-]\d+)$/, tz);
+      else assert.equal(saved, zone, tz);
       const midnight = new Date(2026, 5, 10).getTime();
-      assert.equal(calendarFor(zone).dayStart(midnight), midnight, tz);
-      assert.equal(calendarFor(zone).zoned, false, tz);
+      assert.equal(calendarFor(saved).dayStart(midnight), midnight, tz);
+      assert.equal(calendarFor(saved).zoned, false, tz);
     } finally {
       store.close();
     }
