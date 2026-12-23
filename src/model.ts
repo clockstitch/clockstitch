@@ -199,8 +199,19 @@ export type UpdateStatus = {
   manualDownload?: boolean;
   restartFailed?: boolean;
   error?: string;
+  notice?: string;
   progress?: number;
-  stage: 'idle' | 'checking' | 'current' | 'ready' | 'downloading' | 'installing' | 'restarting' | 'error';
+  stage:
+    | 'idle'
+    | 'checking'
+    | 'current'
+    | 'available'
+    | 'withdrawn'
+    | 'downloading'
+    | 'ready'
+    | 'installing'
+    | 'restarting'
+    | 'error';
 };
 type HistoryReply = Entry[] | { blocks: string[] };
 
@@ -219,7 +230,7 @@ export type Bridge = {
   openNotificationSettings: () => Promise<boolean>;
   testBudgetAlert: () => Promise<AlertDelivery>;
   onBudgets: (listener: (update: BudgetUpdate) => void) => () => void;
-  updates: (op: 'status' | 'check' | 'install' | 'releases') => Promise<UpdateStatus>;
+  updates: (op: 'status' | 'check' | 'download' | 'install' | 'releases') => Promise<UpdateStatus>;
   onUpdate: (listener: (status: UpdateStatus) => void) => () => void;
   transfer: (op: 'import' | 'export') => Promise<TransferResult>;
   get: {

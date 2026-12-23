@@ -130,11 +130,15 @@ function UpdateBanner({ update, busy }: { update: UpdateStatus; busy: boolean })
         ? 'Installing…'
         : stage === 'restarting'
           ? 'Restarting…'
-          : stage === 'ready'
-            ? 'Restart to update'
-            : latest
-              ? 'Retry update'
-              : 'Check for updates';
+          : stage === 'downloading'
+            ? 'Downloading…'
+            : stage === 'available'
+              ? 'Download update'
+              : stage === 'ready'
+                ? 'Restart to update'
+                : latest
+                  ? 'Retry update'
+                  : 'Check for updates';
   return (
     <section className="update-banner" aria-label="Clockstitch update">
       {failed ? <TriangleAlert /> : <CircleArrowUp />}
@@ -146,14 +150,23 @@ function UpdateBanner({ update, busy }: { update: UpdateStatus; busy: boolean })
               ? 'Checking for updates.'
               : busy
                 ? 'Updating Clockstitch to ' + latest + '.'
-                : 'Clockstitch ' + latest + ' is ready.'}
+                : stage === 'downloading'
+                  ? 'Downloading Clockstitch ' + latest + '.'
+                  : 'Clockstitch ' + latest + (stage === 'available' ? ' is available.' : ' is ready.')}
         </strong>{' '}
-        <span>{error ?? (latest ? 'Timers keep running while the app restarts.' : '')}</span>
+        <span>
+          {error ??
+            (stage === 'available' || stage === 'downloading'
+              ? 'You can keep working while it downloads.'
+              : latest
+                ? 'Timers keep running while the app restarts.'
+                : '')}
+        </span>
       </div>
       <button
         className="primary"
-        disabled={busy || stage === 'checking'}
-        onClick={() => void api.updates(stage === 'ready' ? 'install' : 'check')}
+        disabled={busy || stage === 'checking' || stage === 'downloading'}
+        onClick={() => void api.updates(stage === 'ready' ? 'install' : latest ? 'download' : 'check')}
       >
         {stage === 'ready' && <RotateCw />}
         {label}
@@ -182,11 +195,12 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     setUpdate(value);
     setUpdateBannerVisible(
       (shown) =>
+        value.stage === 'available' ||
         value.stage === 'ready' ||
         value.stage === 'installing' ||
         value.stage === 'restarting' ||
-        !!value.manualDownload ||
-        (shown && (value.stage === 'checking' || value.stage === 'error')),
+        (!!value.manualDownload && value.stage !== 'withdrawn') ||
+        (shown && ['checking', 'downloading', 'error'].includes(value.stage)),
     );
   }
   const updating = update?.stage === 'installing' || update?.stage === 'restarting';

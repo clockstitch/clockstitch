@@ -99,6 +99,10 @@ export class Updates {
     private options: {
       current: string;
       restartFailed?: boolean;
+      // The replaced version came back because the new one did not start.
+      restored?: boolean;
+      // Read on every check, so a changed setting applies without a restart.
+      autoDownload?: () => boolean;
       publicKeys: string[];
       clock?: () => number;
       windows: boolean;
@@ -115,7 +119,9 @@ export class Updates {
           stage: 'error',
           restartFailed: true,
           manualDownload: true,
-          error: 'Close any open connector sessions and check for updates again.',
+          error: options.restored
+            ? 'The new version did not start, so Clockstitch went back to this one. Your projects and time entries are still here.'
+            : 'Close any open connector sessions and check for updates again.',
         }
       : { current: options.current, stage: 'idle' };
   }
@@ -124,7 +130,7 @@ export class Updates {
   }
   private send(
     stage: UpdateStatus['stage'],
-    details: Pick<UpdateStatus, 'progress' | 'error' | 'manualDownload'> = {},
+    details: Pick<UpdateStatus, 'progress' | 'error' | 'notice' | 'manualDownload'> = {},
   ) {
     this.state = {
       current: this.options.current,
@@ -141,6 +147,9 @@ export class Updates {
   private get path() {
     return join(this.options.cache, this.file);
   }
+  // The floor is the newest version whose signed manifest this profile has verified.
+  // Save it before the download: whoever can replay an older manifest can also stall
+  // a transfer, and with automatic downloads off there may never be one.
   private async loadFloor() {
     if (this.floor) return this.floor;
     let best = this.options.current;
@@ -203,12 +212,33 @@ export class Updates {
     this.release = undefined;
     return this.send('error', { error: expiredMessage, manualDownload: true });
   }
-  private async prepare(release: Release) {
+  // "Latest" moved back below a version already verified here. That is a withdrawn
+  // release or a replayed manifest, and both look the same. Never follow it back.
+  private async withdrawn(floor: string, offered: string) {
+    await this.clearCache();
+    this.release = undefined;
+    const behind = newer(offered, this.options.current);
+    return this.send('withdrawn', {
+      notice:
+        'Clockstitch ' +
+        floor +
+        ' is no longer the latest release. ' +
+        (behind
+          ? 'Your version stays in place until a newer one is published. To use ' +
+            offered +
+            ' now, open GitHub Releases.'
+          : 'Keep using your version. The next update will appear here.'),
+      ...(behind ? { manualDownload: true } : {}),
+    });
+  }
+  // Leaves a verified installer in the cache, or returns false if that needs a transfer.
+  private async prepare(release: Release, transfer: boolean) {
     await mkdir(this.options.cache, { recursive: true, mode: 0o700 });
     if (!(await this.cacheExists())) throw Error('Invalid update directory');
     const partial = this.path + '.partial';
     await unlink(partial).catch(() => {});
-    if (await this.matches(release)) return;
+    if (await this.matches(release)) return true;
+    if (!transfer) return false;
     await unlink(this.path).catch(() => {});
     this.send('downloading');
     const handle = await open(partial, 'wx', 0o600);
@@ -235,12 +265,17 @@ export class Updates {
     }
     if (digest.digest('hex') !== this.checksum(release)) throw Error('Checksum mismatch');
     await rename(partial, this.path);
+    return true;
   }
-  async run(action: 'check' | 'install') {
+  // A check downloads only while automatic downloads are on. An explicit download
+  // starts from a fresh manifest, so it can never fetch a superseded offer.
+  async run(action: 'check' | 'download' | 'install') {
     if (['checking', 'downloading', 'installing', 'restarting'].includes(this.state.stage)) return this.state;
     const { current, publicKeys, install, clock = Date.now, download: get = download } = this.options;
-    const ready = this.state.stage === 'ready';
-    if (action === 'check') {
+    const { stage } = this.state;
+    let transfer = action === 'download' || (this.options.autoDownload?.() ?? true);
+    let replaced: { floor: string; offered: string } | undefined;
+    if (action !== 'install') {
       this.send('checking');
       let next: Release;
       try {
@@ -252,7 +287,7 @@ export class Updates {
       } catch {
         // A routine offline check must not take away a verified, unexpired restart.
         if (this.release && this.release.expires <= clock()) return this.expired();
-        if (ready) return this.send('ready');
+        if (stage === 'ready' || (stage === 'available' && action === 'check')) return this.send(stage);
         return this.send('error', {
           error: 'Could not verify the latest version. Check your connection and try again.',
         });
@@ -261,8 +296,11 @@ export class Updates {
       const floor = await this.loadFloor();
       if (this.release && this.release.expires <= now) this.release = undefined;
       // An older or replayed offer must not displace a valid newer one or roll back past a verified version.
-      if (newer(next.version, current) && newer(floor, next.version)) {
-        if (!this.release) return this.expired();
+      if (newer(floor, current) && newer(floor, next.version)) {
+        if (!this.release) return this.withdrawn(floor, next.version);
+        // Keep a finished download, but stop fetching a version that is no longer offered.
+        replaced = { floor, offered: next.version };
+        transfer = false;
       } else if (next.expires <= now && newer(next.version, current)) {
         if (!this.release || newer(next.version, this.release.version)) return this.expired();
       } else if (!this.release || !newer(this.release.version, next.version)) {
@@ -277,14 +315,15 @@ export class Updates {
         await this.clearCache();
         return this.send('current');
       }
-    } else if (!ready || !this.release) {
+    } else if (stage !== 'ready' || !this.release) {
       // Neither a manifest nor an unfinished download authorizes a restart.
       return this.state;
     }
     const release = this.release;
     try {
-      if (action === 'check') {
-        await this.prepare(release);
+      if (action !== 'install') {
+        if (!(await this.prepare(release, transfer)))
+          return replaced ? this.withdrawn(replaced.floor, replaced.offered) : this.send('available');
         if (release.expires <= clock()) return this.expired();
         return this.send('ready');
       }
@@ -309,7 +348,7 @@ export class Updates {
                   error.message,
                 )
               ? error.message + ' Your installed version is unchanged.'
-              : action === 'check'
+              : action !== 'install'
                 ? 'Could not download the update. Check your connection and try again.'
                 : 'Could not install the update. Your installed version is unchanged. Try again.',
       });

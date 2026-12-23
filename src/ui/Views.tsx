@@ -1092,6 +1092,7 @@ export function Settings({ ui }: { ui: UI }) {
                   ui.updateBannerVisible
                     ? 'Updating keeps your projects, timers and backup settings in place.'
                     : (update.error ??
+                      update.notice ??
                       (downloading
                         ? 'Downloading Clockstitch ' + update.latest + ' in the background.'
                         : update.stage === 'current'
