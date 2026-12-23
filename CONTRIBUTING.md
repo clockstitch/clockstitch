@@ -50,6 +50,10 @@ For a significant bug or recurring review correction, include the following evid
 
 Product decisions and release approval stay with people. Use private reporting for sensitive reproductions and logs.
 
+## Claude Code plugin
+
+People install [the plugin](plugins/clockstitch/README.md) from the default branch, so merging a change publishes it before the next app release. Keep it working with the current release. Never add a connection profile. After editing [the skill](skills/clockstitch/SKILL.md), copy it to `plugins/clockstitch/skills/clockstitch/SKILL.md`. A test compares them.
+
 ## Desktop tests
 
 Create the profile with `tempHome()` from `tests/desktop-fixture.mjs`. Use `openDesktop` or `launchElectron` with that profile, or `runElectron` for a fixture that exits before Playwright can attach. Only the existing installer lifecycle suites can opt into a disposable account’s default profile. Capture the error and available windows with `await captureFailure(name, app, error)` in the catch block, rethrow the original error and clean up in `finally`.

@@ -81,5 +81,18 @@ Only when requested, use start ID, stop ID, or create "Name" (letters, digits, s
     timeout: hookHours * 3600,
   };
   const hooks = { SessionStart: [{ hooks: [hook] }], Stop: [{ hooks: [hook] }] };
-  return { helper: command + ' status', mcp, prompt, name, server, hook: JSON.stringify({ hooks }, null, 2) };
+  // Claude Code saves the profile in its credential store. The plugin finds the app in its usual place.
+  const usual = mac ? base === '/Applications/Clockstitch.app/Contents/Resources' : defaultWindows;
+  const plugin =
+    `claude plugin install clockstitch --marketplace clockstitch/clockstitch --config profile=${profileId(connection)}` +
+    (usual ? '' : ' --config ' + quote('helper=' + base));
+  return {
+    helper: command + ' status',
+    mcp,
+    prompt,
+    name,
+    server,
+    hook: JSON.stringify({ hooks }, null, 2),
+    plugin,
+  };
 }

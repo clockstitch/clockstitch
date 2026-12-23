@@ -1,0 +1,24 @@
+{
+  "name": "clockstitch",
+  "displayName": "Clockstitch",
+  "description": "Wake Claude when a Clockstitch timer runs longer than you expect. Needs the Clockstitch desktop app on Mac or Windows.",
+  "author": { "name": "Clockstitch", "url": "https://github.com/clockstitch/clockstitch" },
+  "homepage": "https://github.com/clockstitch/clockstitch/blob/main/docs/guide.md#wake-claude-code",
+  "repository": "https://github.com/clockstitch/clockstitch",
+  "license": "MIT",
+  "userConfig": {
+    "profile": {
+      "type": "string",
+      "title": "Connection profile",
+      "description": "In Clockstitch, open Settings → Integrations → Set up beside Claude Code and copy the plugin install command. It fills this in. Keep it private.",
+      "sensitive": true,
+      "required": true
+    },
+    "helper": {
+      "type": "string",
+      "title": "Helper folder",
+      "description": "Leave this empty unless Clockstitch is installed somewhere unusual. The copied command fills it in when needed.",
+      "default": ""
+    }
+  }
+}

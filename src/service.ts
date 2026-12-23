@@ -7,7 +7,7 @@ import { calendarFor } from './billing-calendar';
 import { type LiveMeter, loadMeters, usage } from './budget';
 import { approvalMs } from './approval';
 import { automaticTotal, type Change } from './connections';
-import { longestWait, longTimers, reminderKey, reminderText, Waiters } from './reminders';
+import { longTimers, reminderKey, reminderText, Waiters } from './reminders';
 import { Tracker } from './store';
 import { describeUndo, type RowChange, type UndoOffer, type UserChange } from './history-undo';
 import {
@@ -590,13 +590,15 @@ export class Service {
         }),
     };
   }
-  // Each connection hears about a timer once per limit, from its hook or in a reply.
+  // Each connection hears about a timer once per limit, from its hook or in a reply. Claude Code
+  // connections count as one, because the copied hook and the plugin can use different ones.
   private assistantReminder(client: Client, now = this.clock()) {
     const { reminder, projects } = this.data;
     if (!reminder) return;
+    const audience = client.assistant === 'claude' ? 'claude-code' : 'assistant ' + client.id;
     const due = new Map(
       longTimers(this.data, now)
-        .due.map((e) => [reminderKey('assistant ' + client.id, e, reminder), e] as const)
+        .due.map((e) => [reminderKey(audience, e, reminder), e] as const)
         .filter(([key]) => !this.reminded.has(key)),
     );
     if (!due.size) return;
@@ -611,17 +613,17 @@ export class Service {
     return reminderText(timers, reminder, client.access);
   }
   // A background hook asks again after each wait. Nothing here marks the assistant as connected.
-  private remind(client: Client, { session, armed }: Extract<Tool, { op: 'remind' }>) {
+  private remind(client: Client, { session, armed, helper }: Extract<Tool, { op: 'remind' }>) {
     if (!this.data.reminder) return { done: true };
     const now = this.clock();
-    const waiter = this.waiters.check(client.id, session, armed, now);
+    const waiter = this.waiters.check(session, armed, helper, now);
     if (!waiter) return { done: true };
     const message = waiter.latest && this.assistantReminder(client, now);
     if (message) {
-      this.waiters.leave(client.id, session);
+      this.waiters.leave(session);
       return { message };
     }
-    return { wait: Math.min(longestWait, longTimers(this.data, now).next) };
+    return { wait: Math.min(waiter.wait, longTimers(this.data, now).next) };
   }
   async tool(source: Source, input: Tool, signal: AbortSignal, connection?: unknown) {
     const result = await this.answer(source, input, signal, connection);

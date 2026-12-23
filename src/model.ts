@@ -327,7 +327,7 @@ export type Bridge = {
   subscribe: (listener: (update: StateUpdate) => void) => () => void;
   show: (view: string) => void;
   onShow: (listener: (view: string) => void) => () => void;
-  copy: (key: 'mcp' | 'helper' | 'prompt' | 'skill' | 'hook', client: number) => Promise<void>;
+  copy: (key: 'mcp' | 'helper' | 'prompt' | 'skill' | 'hook' | 'plugin', client: number) => Promise<void>;
   hide: () => void;
   quit: () => void;
 };

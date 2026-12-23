@@ -1,9 +1,9 @@
-// Long timer reminders through the real window, notification handler, helper and copied hook.
+// Long timer reminders through the real window, notification handler, helper, copied hook and plugin.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import axe from 'axe-core';
 import {
   actionTimeout,
@@ -72,6 +72,9 @@ async function check(name) {
   assert.deepEqual(overflow, [], name);
   await page.screenshot({ path: join(capture, name + '.png'), scale: 'css', animations: 'disabled' });
 }
+// Claude Code runs plugin hooks in sh on Mac, and in Git Bash or else PowerShell on Windows.
+const gitBash = join(process.env.ProgramFiles ?? '', 'Git', 'bin', 'bash.exe');
+const shells = process.platform === 'win32' ? ['powershell', 'bash'] : [undefined];
 // Start the hook the way Claude Code does: a shell command with the session details on stdin.
 function startHook(hook, extra = {}) {
   const env = {
@@ -85,7 +88,7 @@ function startHook(hook, extra = {}) {
   const child =
     hook.shell === 'powershell'
       ? spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', hook.command], { env })
-      : spawn('/bin/sh', ['-c', hook.command], { env });
+      : spawn(hook.shell === 'bash' ? gitBash : '/bin/sh', ['-c', hook.command], { env });
   const started = Date.now();
   const output = { stdout: '', stderr: '' };
   for (const name of ['stdout', 'stderr']) child[name].on('data', (data) => (output[name] += data));
@@ -167,10 +170,34 @@ try {
   assert.equal(await page.getByText('Long timer reminders are off.').count(), 0);
   await check('claude-code-hook');
 
+  // The copied command holds everything the published plugin needs.
+  await click(page, 'Copy plugin command');
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('button')].some((b) => b.textContent === 'Copied'),
+  );
+  const install = await app.evaluate(() => globalThis.copied);
+  const [, profile, helper] = install.match(
+    /^claude plugin install clockstitch --marketplace clockstitch\/clockstitch --config profile=([0-9a-f]{32}) --config 'helper=(.+)'$/,
+  );
+  const folder = resolve('plugins/clockstitch');
+  const [published] = JSON.parse(await readFile(join(folder, 'hooks/hooks.json'), 'utf8')).hooks.Stop[0]
+    .hooks;
+  const plugin = (shell) => ({ ...published, shell });
+  // Run the published command unchanged. Claude Code also gives hooks the plugin folder in this variable.
+  const options = {
+    CLAUDE_PLUGIN_ROOT: folder.replaceAll('\\', '/'),
+    CLAUDE_PLUGIN_OPTION_PROFILE: profile,
+    CLAUDE_PLUGIN_OPTION_HELPER: helper.replaceAll(process.platform === 'win32' ? "''" : "'\\''", "'"),
+  };
+
   // The timer reaches the limit while the hook waits. A script never waits for it.
   await runningFor(2 * hour - 6000);
   const script = await startHook(hook, { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }).done;
   assert.deepEqual([script.code, script.stderr], [0, '']);
+  for (const shell of shells) {
+    const skipped = await startHook(plugin(shell), { ...options, CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }).done;
+    assert.deepEqual([skipped.code, skipped.stderr], [0, ''], shell);
+  }
   const woken = await startHook(hook).done;
   assert.equal(woken.code, 2, JSON.stringify(woken));
   assert.equal(woken.stdout, '');
@@ -182,6 +209,25 @@ try {
   assert.equal(state.clients[0].connected, false, 'a waiting hook is not an assistant request');
   assert.equal(state.entries[0].end, null);
   assert.equal((await notices()).length, 1);
+
+  // Someone can have the copied hook and the plugin. One steps aside and the other wakes Claude once.
+  for (const [i, shell] of shells.entries()) {
+    const minutes = 30 * (i + 1);
+    await act({ kind: 'reminder', minutes });
+    await runningFor(60000);
+    const both = [startHook(hook).done, startHook(plugin(shell), options).done];
+    const quiet = await Promise.race(both);
+    assert.deepEqual([quiet.code, quiet.stdout, quiet.stderr], [0, '', ''], 'the spare helper leaves');
+    await runningFor(minutes * 60000 - 1000);
+    const [spoke, ...others] = (await Promise.all(both)).filter((r) => r !== quiet);
+    assert.deepEqual([spoke.code, others], [2, []], JSON.stringify(spoke));
+    assert.match(spoke.stderr, /^Clockstitch reminder: these timers passed/);
+    // The plugin also works by itself.
+    await runningFor(minutes * 60000 - 5000);
+    const alone = await startHook(plugin(shell), options).done;
+    assert.equal(alone.code, 2, JSON.stringify(alone));
+    assert.equal(alone.stderr, spoke.stderr);
+  }
 
   // Each connection hears once per limit, in a reply or from its hook.
   const status = async ({ command, ...rest }) => {
@@ -195,6 +241,7 @@ try {
   await page.evaluate(() => window.clockstitch.copy('hook', 2));
   const [codex] = JSON.parse(await app.evaluate(() => globalThis.copied)).hooks.Stop[0].hooks;
   assert.notEqual(codex.command, hook.command);
+  await runningFor(3 * hour);
   await act({ kind: 'reminder', minutes: 60 });
   const reply = await status(codex);
   assert.equal(reply.running.length, 1);
@@ -205,11 +252,13 @@ try {
   assert.match(again.stderr, /limit of 1 hour/);
   // Disconnecting removes the profile, so an old hook says so instead of waiting.
   await act({ kind: 'disconnect', id: 1 });
-  const revoked = await startHook(hook).done;
-  assert.equal(revoked.code, 1);
-  assert.match(revoked.stderr, /revoked profile/);
+  for (const [each, extra] of [[hook], ...shells.map((shell) => [plugin(shell), options])]) {
+    const revoked = await startHook(each, extra).done;
+    assert.equal(revoked.code, 1);
+    assert.match(revoked.stderr, /revoked profile/);
+  }
   await saveWindowCoverage(app);
-  console.log('Copied hook, wake message, script safety, reply reminder and disconnect passed');
+  console.log('Copied hook, plugin, wake message, script safety, reply reminder and disconnect passed');
 } catch (error) {
   await captureFailure('reminders', app, error);
   throw error;

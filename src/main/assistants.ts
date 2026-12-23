@@ -66,7 +66,7 @@ export function registerAssistantIpc(ctx: Context) {
     const assistant = ctx.service.snapshot().clients?.find((c) => c.id === client)?.assistant;
     // The window reports a failure, so it has to wait for the clipboard.
     if (key === 'skill') return clipboard.writeText(assistant === 'grok' ? skillRequest(skill) : skill);
-    if (key === 'mcp' || key === 'prompt' || key === 'helper' || key === 'hook') {
+    if (key === 'mcp' || key === 'prompt' || key === 'helper' || key === 'hook' || key === 'plugin') {
       saveProfile(ctx.dir, code);
       const base = app.isPackaged ? process.resourcesPath : __dirname;
       const instructions = assistantSetup(

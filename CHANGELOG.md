@@ -12,6 +12,7 @@
 - Remove time you were away, or stop the timer when you left. Turn on **Ask about idle time** to be asked sooner. (#62)
 - Ask your assistant to add a note when it logs time or stops a timer. Get totals for this month or any dates up to a year, and check how much of an hour budget is left. Existing assistants can read hour budgets after you update. They can’t read notes, rates or earnings. (#60)
 - Get a reminder when a timer runs longer than you expect. Choose a limit in **Settings → Time tracking**. Connected assistants see the reminder in their next reply, and an optional hook wakes Claude Code so it can carry on or stop the timer with a note. Clockstitch never stops a timer by itself. (#61)
+- Install the Clockstitch plugin for Claude Code with one command from **Settings → Integrations** to get those wake-ups without editing a settings file. The copied hook still works. (#63)
 - Assistants can list time entries, add a note when they start a timer and change an entry’s note. Undo several of an assistant’s changes at once. (#62)
 - Set up Claude Desktop, Cursor and VS Code from **Integrations**. (#62)
 - Open the mini timer from any app with your own shortcut, and choose a 12-hour or 24-hour clock. (#62)

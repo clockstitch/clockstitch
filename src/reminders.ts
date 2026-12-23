@@ -116,23 +116,32 @@ export class ReminderMonitor {
   }
 }
 
-type Waiter = { client: number; armed: number; seen: number };
+type Waiter = { armed: number; helper: number; seen: number };
+const newer = (a: Waiter, b: Waiter) => a.armed > b.armed || (a.armed === b.armed && a.helper > b.helper);
+// Give a second hook in the same session time to report before anyone settles in.
+const settle = 2000;
 // Background hooks poll, so a session that ends without a goodbye drops out after its lease.
+// A session can run both the copied hook and the plugin, so it keeps one helper whatever the connection.
 export class Waiters {
-  private sessions = new Map<string, Waiter>();
-  // Returns undefined when a later hook in the same session took over.
-  check(client: number, session: number, armed: number, now: number): { latest: boolean } | undefined {
+  private sessions = new Map<number, Waiter>();
+  // Returns undefined when a later helper in the same session took over.
+  check(
+    session: number,
+    armed: number,
+    helper: number,
+    now: number,
+  ): { latest: boolean; wait: number } | undefined {
     for (const [key, w] of this.sessions)
       if (Math.abs(now - w.seen) > longestWait * 2.5) this.sessions.delete(key);
-    const key = client + '/' + session;
-    const current = this.sessions.get(key);
-    if (current && current.armed > armed) return;
-    this.sessions.set(key, { client, armed, seen: now });
-    // Several sessions can share one connection. Only wake the one used last.
-    const latest = [...this.sessions.values()].every((w) => w.client !== client || w.armed <= armed);
-    return { latest };
+    const waiter = { armed, helper, seen: now };
+    const current = this.sessions.get(session);
+    if (current && newer(current, waiter)) return;
+    this.sessions.set(session, waiter);
+    // Only wake the session used last.
+    const latest = ![...this.sessions.values()].some((w) => newer(w, waiter));
+    return { latest, wait: current && !newer(waiter, current) ? longestWait : settle };
   }
-  leave(client: number, session: number) {
-    this.sessions.delete(client + '/' + session);
+  leave(session: number) {
+    this.sessions.delete(session);
   }
 }

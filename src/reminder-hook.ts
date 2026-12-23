@@ -62,7 +62,7 @@ export async function waitForReminder(
 ): Promise<string | undefined> {
   const armed = clock();
   while (running(session) && clock() - armed < lifetime) {
-    const { message, done, wait } = await ask({ op: 'remind', session, armed }).then(
+    const { message, done, wait } = await ask({ op: 'remind', session, armed, helper: process.pid }).then(
       (reply) => reply as Reply,
       (): Reply => ({ wait: retry }),
     );

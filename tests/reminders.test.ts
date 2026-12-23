@@ -7,7 +7,7 @@ import { assistantSetup } from '../src/assistant-setup';
 import { awayHandler } from '../src/away';
 import { parseCommand } from '../src/commands';
 import { profileId } from '../src/helper-profiles';
-import type { Action, Tool } from '../src/model';
+import type { Action, Assistant, ClientAccess, Tool } from '../src/model';
 import { claudeCode, commandLine, hookHours, waitForReminder } from '../src/reminder-hook';
 import { limitLabel, longTimers, ReminderMonitor, reminderNotice, reminderText } from '../src/reminders';
 import { Service } from '../src/service';
@@ -35,12 +35,13 @@ function fixture(t: test.TestContext, path = ':memory:') {
   const act = (action: Action) => service.dispatch(service.snapshot().revision, action);
   const project = (name: string, start = true) =>
     act({ kind: 'create', name, color: 0, icon: 0, start, mode: 'parallel' });
-  const connect = (name: string, access: 'read' | 'ask' | 'routine' = 'routine') => {
-    act({ kind: 'connect', name, access, assistant: 'claude' });
+  const connect = (name: string, access: ClientAccess = 'routine', assistant: Assistant = 'claude') => {
+    act({ kind: 'connect', name, access, assistant });
     const code = service.connectionCode(service.snapshot().clients!.at(-1)!.id);
     const call = async (input: Tool) =>
       (await service.tool('Local MCP', input, new AbortController().signal, code)) as Record<string, unknown>;
-    const remind = (session: number, armed: number) => call({ op: 'remind', session, armed });
+    const remind = (session: number, armed: number, helper = armed) =>
+      call({ op: 'remind', session, armed, helper });
     return { call, remind };
   };
   return {
@@ -216,8 +217,8 @@ test('a reply carries the reminder once per connection and leaves out a timer it
   f.project('Studio');
   f.project('Admin');
   f.act({ kind: 'save', id: 1, projectId: 1, start: began, end: null, note: 'Private details' });
-  const codex = f.connect('Codex');
-  const gemini = f.connect('Gemini', 'read');
+  const codex = f.connect('Codex', 'routine', 'codex');
+  const gemini = f.connect('Gemini', 'read', 'gemini');
   f.later(180);
   assert.equal((await codex.call({ op: 'status' })).reminder, undefined);
   f.act({ kind: 'reminder', minutes: 120 });
@@ -251,22 +252,69 @@ test('a hook waits, then wakes only the session used last', async (t) => {
   assert.deepEqual(await remind(100, 1), { done: true }, 'reminders are off');
   f.act({ kind: 'reminder', minutes: 60 });
   const revision = f.service.snapshot().revision;
+  // A new helper checks back soon, in case another one in its session replaces it.
+  assert.deepEqual(await remind(100, 1), { wait: 2000 });
   assert.deepEqual(await remind(100, 1), { wait: 30_000 });
-  assert.deepEqual(await remind(200, 2), { wait: 30_000 });
+  assert.deepEqual(await remind(200, 2), { wait: 2000 });
   // A turn ended in the first session, so its new hook replaces the old one.
-  assert.deepEqual(await remind(100, 3), { wait: 30_000 });
+  assert.deepEqual(await remind(100, 3), { wait: 2000 });
   assert.deepEqual(await remind(100, 1), { done: true });
   assert.equal(f.service.snapshot().revision, revision, 'waiting must not redraw the app');
   assert.equal(f.service.snapshot().clients![0].connected, false);
   f.later(59);
   f.clock.now += 45_000;
+  // The computer slept, so both waits register again.
+  for (const [session, armed] of [
+    [200, 2],
+    [100, 3],
+  ])
+    assert.deepEqual(await remind(session, armed), { wait: 2000 });
   assert.deepEqual(await remind(200, 2), { wait: 15_000 });
   assert.deepEqual(await remind(100, 3), { wait: 15_000 });
   f.clock.now += 15_000;
   assert.deepEqual(await remind(200, 2), { wait: 30_000 });
   assert.match(String((await remind(100, 3)).message), /"Studio" \(project ID 1\)/);
-  assert.deepEqual(await remind(100, 4), { wait: 30_000 });
+  assert.deepEqual(await remind(100, 4), { wait: 2000 });
   assert.equal((await call({ op: 'status' })).reminder, undefined, 'the hook already delivered it');
+});
+
+test('the copied hook and the plugin share one waiting helper and one reminder', async (t) => {
+  for (const connections of [1, 2]) {
+    const f = fixture(t);
+    f.project('Studio');
+    // The plugin can hold a different Claude Code connection than the copied hook.
+    const copied = f.connect('Claude Code');
+    const plugin = connections === 1 ? copied : f.connect('Claude Code 2');
+    f.act({ kind: 'reminder', minutes: 60 });
+    f.later(30);
+    // Both start in the same millisecond, so the process ID decides.
+    assert.deepEqual(await plugin.remind(100, 5, 71), { wait: 2000 });
+    assert.deepEqual(await copied.remind(100, 5, 70), { done: true });
+    assert.deepEqual(await copied.remind(100, 6, 72), { wait: 2000 });
+    assert.deepEqual(await plugin.remind(100, 5, 71), { done: true });
+    assert.deepEqual(await copied.remind(100, 6, 72), { wait: 30_000 });
+    f.later(30);
+    assert.match(String((await copied.remind(100, 6, 72)).message), /Studio/);
+    // The turn that follows starts both again, long after the limit.
+    assert.deepEqual(await plugin.remind(100, 7, 80), { wait: 2000 });
+    assert.deepEqual(await copied.remind(100, 7, 81), { wait: 2000 });
+    assert.deepEqual(await plugin.remind(100, 7, 80), { done: true });
+    for (const { call } of [copied, plugin])
+      assert.equal((await call({ op: 'status' })).reminder, undefined, 'one reminder for Claude Code');
+    f.close();
+  }
+});
+
+test('both hooks starting after the limit still send one reminder', async (t) => {
+  const f = fixture(t);
+  f.project('Studio');
+  const copied = f.connect('Claude Code');
+  const plugin = f.connect('Claude Code 2');
+  f.act({ kind: 'reminder', minutes: 60 });
+  f.later(90);
+  assert.match(String((await plugin.remind(100, 1, 70)).message), /Studio/);
+  assert.deepEqual(await copied.remind(100, 1, 71), { wait: 2000 });
+  assert.deepEqual(await copied.remind(200, 2, 72), { wait: 2000 }, 'another session stays quiet too');
 });
 
 test('a session that ended gives way to the next one', async (t) => {
@@ -308,6 +356,7 @@ test('the helper polls through a closed app and stops with its session', async (
   assert.deepEqual(waits, [30_000, 1000, 30_000]);
   // Every request belongs to the same wait, so a restarted app keeps the order of sessions.
   assert.ok(asked.every((input) => input.op === 'remind' && input.armed === 1000 && input.session === 42));
+  assert.ok(asked.every((input) => input.op === 'remind' && input.helper === process.pid));
   assert.equal(await waitForReminder(async () => ({ done: true }), 42, times), undefined);
   let polls = 0;
   const ended = { ...times, running: () => polls < 2 };
