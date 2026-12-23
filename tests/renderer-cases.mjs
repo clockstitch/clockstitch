@@ -12,6 +12,7 @@ import {
   captureFailure,
   clean,
   click,
+  discardChanges,
   getState,
   saveWindowCoverage,
   tempHome,
@@ -317,7 +318,7 @@ try {
   await see('Choose an active project.');
   assert.equal(await dialog.locator('select[name=project] option[value="1"]').count(), 0);
   assert.equal(await hours.inputValue(), '1');
-  await go('Cancel');
+  await discardChanges(page);
   await reply('history', []);
   await go('Stop all');
   await see('Finish and save the running timer.');
@@ -334,7 +335,10 @@ try {
   const liveNote = dialog.locator('textarea');
   await liveNote.fill('Review changes');
   await update({ projects: projects.map((p) => (p.id === 2 ? { ...p, name: 'Field work' } : p)) });
-  assert.equal(await dialog.locator('select[name=project] option[value="2"]').textContent(), 'Field work');
+  assert.equal(
+    await dialog.locator('select[name=project] option[value="2"]').textContent(),
+    'Field work (already running)',
+  );
   assert.equal(await liveNote.inputValue(), 'Review changes');
   assert.equal(await start.inputValue(), original);
   await update({ projects });
@@ -348,7 +352,7 @@ try {
   assert.equal((await pending('actions')).length, 1);
   const stopped = entries.map((e) => (e.id === 1 ? { ...e, end: now } : e));
   await update({ entries: stopped });
-  await dialog.getByText('Edit time entry').waitFor();
+  await dialog.getByText('Edit running timer').waitFor();
   assert.equal((await reply('actions', {})).action.end, 'now');
   await gone(dialog);
   await update({ entries });
@@ -386,7 +390,7 @@ try {
   assert.equal((await reply('actions', {})).action.kind, 'stopAll');
   assert.equal(await pendingName.count(), 1, 'Late Stop all acknowledgement dismissed the new project');
   assert.equal(await pendingName.inputValue(), 'New draft');
-  await page.keyboard.press('Escape');
+  await discardChanges(page, () => page.keyboard.press('Escape'));
   await gone(dialog);
   await update({ entries });
   assert.equal(await timerTop(), runningTop);
@@ -400,7 +404,7 @@ try {
   assert.equal((await reply('actions', {})).action.id, 2);
   assert.equal(await liveNote.count(), 1, 'Late timer acknowledgement dismissed the editor');
   assert.equal(await liveNote.inputValue(), 'Draft after stopping Research');
-  await page.keyboard.press('Escape');
+  await discardChanges(page, () => page.keyboard.press('Escape'));
   await gone(dialog);
   await update({ entries });
 
@@ -460,7 +464,7 @@ try {
   ];
   await reply('history', historicalRows);
   await conflict.getByRole('button', { name: 'Cancel' }).click();
-  await go('Cancel');
+  await discardChanges(page);
   const rows = page.locator('.project.entry');
   assert.equal(await rows.count(), 2);
   assert.match(await rows.first().innerText(), /Two/);
@@ -501,11 +505,20 @@ try {
   await reply('bounds', { earliest: past - 30 * minute, latest: past + 20 * minute });
   await dialog.getByRole('button', { name: 'Use 31 min (maximum)' }).waitFor();
   assert.equal(await draft.inputValue(), 'Unsubmitted note');
-  // Once the refreshed week confirms a conflicting edit, close the stale form.
+  // Once the refreshed week confirms a conflicting edit, explain it and keep the draft.
   await update({});
   await reply('history', [{ ...historicalRows[0], end: past + 120000, note: 'Changed elsewhere' }]);
-  await gone(dialog);
+  const changedAlert = dialog.getByRole('alert').filter({ hasText: 'changed while you were editing' });
+  await changedAlert.getByText('Changed elsewhere').waitFor();
+  await changedAlert.getByText('saving replaces the new time and note with yours').waitFor();
+  assert.equal(await saveEntry.isDisabled(), true);
+  assert.equal(await draft.inputValue(), 'Unsubmitted note');
   await reply('bounds', { earliest: 0, latest: now });
+  await go('Load new values');
+  await gone(changedAlert);
+  assert.equal(await draft.inputValue(), 'Changed elsewhere');
+  await go('Cancel');
+  await gone(dialog);
   await see('Changed elsewhere');
   assert.deepEqual(await pending('actions'), []);
 
@@ -580,7 +593,7 @@ try {
   await see('Times cannot be in the future.');
   assert.match(await exactEnd.inputValue(), /^2026-07-15T15:00(:00)?$/);
   assert.deepEqual(await pending('actions'), []);
-  await go('Cancel');
+  await discardChanges(page);
   await page.getByText('Instant').click();
   await go('Adjust times');
   await go('Save');
@@ -632,8 +645,13 @@ try {
   assert.equal(maximum.end, now);
   await see('History changed. Review this entry.');
   assert.equal(await draft.inputValue(), 'Keep this draft');
-  // An external correction of just the start makes this draft stale.
+  // An external correction of just the start is explained and blocks Save. The draft stays.
   await update({ entries: [{ ...recent, start: recent.start + minute }, entries[1], previous] });
+  await dialog.getByRole('alert').filter({ hasText: 'changed while you were editing' }).waitFor();
+  assert.ok(await saveEntry.isDisabled());
+  assert.equal(await draft.inputValue(), 'Keep this draft');
+  assert.deepEqual(await pending('actions'), []);
+  await discardChanges(page);
   await gone(dialog);
   console.log('Duration previews, exact time validation and stale edits passed');
 

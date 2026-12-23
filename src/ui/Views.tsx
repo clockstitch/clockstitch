@@ -47,6 +47,7 @@ import {
 } from './shared';
 import { addDays, ordered, dayStart, summary, weekStart, type Project, type Entry } from '../model';
 import { Dialog } from './Dialogs';
+import { TrackingSettings } from './TrackingSettings';
 import { BackupSettings, BackupDestination } from './Backups';
 import { BillingSettings, ZoneSetting } from './BillingSettings';
 import {
@@ -999,7 +1000,7 @@ export function Reports({ ui: app }: { ui: UI }) {
     </>
   );
 }
-function Setting({ label, sub, children }: { label: ReactNode; sub: string; children: ReactNode }) {
+export function Setting({ label, sub, children }: { label: ReactNode; sub: string; children: ReactNode }) {
   return (
     <div className="setting">
       <div className="stack">
@@ -1272,6 +1273,7 @@ export function Settings({ ui }: { ui: UI }) {
             >
               <Switch ui={ui} k="shortcuts" label="Number shortcuts" />
             </Setting>
+            <TrackingSettings ui={ui} />
           </section>
           <section aria-labelledby="data">
             <h2 tabIndex={-1} id="data">

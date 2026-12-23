@@ -43,6 +43,10 @@
       background: var(--paper);
       padding-block: 14px;
       margin-block: 0 -14px;
+      /* At high zoom, give the fields the space instead. */
+      @media (max-height: 340px) {
+        position: static;
+      }
     }
     .time-editor > .right {
       justify-content: flex-end;

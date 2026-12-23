@@ -20,6 +20,7 @@ import {
   type Project,
   type StartAction,
 } from '../model';
+import { Toasts, changeMessage, undoneMessage, useToasts } from './Toasts';
 import {
   type Page,
   type UI,
@@ -177,6 +178,23 @@ function UpdateBanner({ update, busy }: { update: UpdateStatus; busy: boolean })
     </section>
   );
 }
+type SessionEditor = Extract<Editor, { kind: 'session' }>;
+// Compare an open editor with the current row. Its own save is handled by send().
+function refreshEditor(editor: SessionEditor, row: Entry | null): SessionEditor {
+  const { entry, latest } = editor;
+  if (!row) return latest === null ? editor : { ...editor, latest: null };
+  // The note is all that a stopped timer's dialog can still change.
+  if (editor.externallyStopped || (entry.end === null && row.end !== null))
+    return { ...editor, entry: row, latest: undefined, externallyStopped: row.end !== null };
+  const same =
+    row.end === entry.end &&
+    row.start === entry.start &&
+    row.projectId === entry.projectId &&
+    row.note === entry.note &&
+    row.billableMinutes === entry.billableMinutes;
+  if (same) return latest === undefined ? editor : { ...editor, latest: undefined };
+  return { ...editor, latest: row };
+}
 const screens = {
   timers: Timers,
   history: History,
@@ -313,24 +331,23 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     null,
   );
   const [error, setError] = useState('');
-  const [message, notify] = useState('');
-  // A warning about the change itself matters more than its confirmation.
-  const warned = useRef(false);
-  function confirm(text: string) {
-    if (!warned.current) notify(text);
-  }
+  const toasts = useToasts();
+  const { show: notify, clear: clearMessage, fail } = toasts;
   const [budgetAlerts, setBudgetAlerts] = useState<BudgetUpdate['alerts']>([]);
   const budgets = useBudgets(state, now, (alerts) => setBudgetAlerts((old) => [...old, ...alerts]), page);
   const loadReport = useReportLoader(state, dayStart(now));
-  const [undo, setUndo] = useState<{ entry: Entry; revision: number; count: number }>();
-  const stopping = useRef<number | null>(null);
+  const [deleted, setDeleted] = useState<{ id: number; count: number }>();
+  const undoable = state.undo;
+  // The open entry while its own editor saves. Its new values aren't news.
+  const saving = useRef<number | null>(null);
+  const [failures, setFailures] = useState(0);
   const submitting = useRef<{ revision: number; kind: Action['kind'] } | null>(null);
   useEffect(() => {
     let current = initial;
     const update = (message: StateUpdate) => {
+      // This stays beside the confirmation, which may offer to undo the change.
       if (message.notice) {
-        warned.current = true;
-        notify(message.notice);
+        toasts.warn(message.notice);
       }
       const next = receiveUpdate(current, message);
       if (!next) {
@@ -350,7 +367,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
           (pending.kind === 'start' ||
             pending.kind === 'stop' ||
             pending.kind === 'stopAll' ||
-            pending.kind === 'update')
+            pending.kind === 'update' ||
+            pending.kind === 'discard')
         ) {
           flushSync(() => setState(next));
         } else setState(next);
@@ -366,23 +384,6 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   useEffect(() => {
     // A connector asking for permission must not discard an unsaved form.
     setEditor((current) => {
-      if (current?.kind === 'session') {
-        if (needsHistory && (!currentHistory || selected?.failed)) return current;
-        const fresh = displayed.entries.find((e) => e.id === current.entry.id);
-        if (!fresh) return null;
-        if (current.entry.end === null && fresh.end !== null) {
-          if (stopping.current === fresh.id) return current;
-          return { ...current, entry: fresh, externallyStopped: true };
-        }
-        if (
-          fresh.end !== current.entry.end ||
-          fresh.start !== current.entry.start ||
-          fresh.projectId !== current.entry.projectId ||
-          fresh.note !== current.entry.note ||
-          fresh.billableMinutes !== current.entry.billableMinutes
-        )
-          return null;
-      }
       if (current?.kind === 'stopAll' || current?.kind === 'delete' || current?.kind === 'archive')
         return null;
       return current;
@@ -390,15 +391,36 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     setConflict((old) => (old?.revision === state.revision ? old : null));
     setError('');
   }, [state.revision, selected]);
+  const openEntry = editor?.kind === 'session' ? editor.entry.id : undefined;
   useEffect(() => {
-    // The delete acknowledgement and its committed revision can arrive in either order.
-    if (undo && revision > undo.revision) setUndo(undefined);
-  }, [revision, undo]);
+    // Keep the editor open when its entry changes elsewhere, and say so there.
+    if (openEntry === undefined || saving.current === openEntry) return;
+    if (needsHistory && (!currentHistory || selected?.failed)) return;
+    let active = true;
+    const receive = (row: Entry | null) => {
+      if (active)
+        setEditor((current) =>
+          current?.kind === 'session' && current.entry.id === openEntry
+            ? refreshEditor(current, row)
+            : current,
+        );
+    };
+    const row = displayed.entries.find((e) => e.id === openEntry);
+    if (row) receive(row);
+    // It was deleted, or moved to a week that isn't loaded.
+    else void api.entry(openEntry).then((row) => receive(row ?? null), console.error);
+    return () => {
+      active = false;
+    };
+  }, [state.revision, selected, openEntry, failures]);
+  // The away question is answered in a native dialog, so no action here reports it.
+  const reported = useRef(initial.undo?.id);
   useEffect(() => {
-    if (!message) return;
-    const t = setTimeout(() => notify(''), Math.max(3600, message.length * 70));
-    return () => clearTimeout(t);
-  }, [message]);
+    if (!undoable || undoable.id === reported.current) return;
+    reported.current = undoable.id;
+    if (!compact && (undoable.kind === 'removeAway' || undoable.kind === 'stopAway'))
+      notify(changeMessage(undoable, state), undoable);
+  }, [undoable]);
   useEffect(() => {
     const off = api.onShow((view) => {
       if (updating || document.querySelector('dialog[open]')) return;
@@ -437,7 +459,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   }, [page]);
   const go = useCallback(
     (p: Page) => {
-      notify('');
+      clearMessage();
       if (p === 'timers' || !['history', 'reports', 'day'].includes(page)) setPast(null);
       if (p === 'settings') visitPreferences((n) => n + 1);
       setPage(p);
@@ -447,7 +469,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   );
   const open = useCallback((value: Editor) => {
     setError('');
-    notify('');
+    clearMessage();
     setEditor(value);
   }, []);
   function close() {
@@ -459,44 +481,47 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     // Suppress duplicate clicks only while showing the same revision.
     if (submitting.current?.revision === revision) return false;
     submitting.current = { revision, kind: a.kind };
-    const stopId = a.kind === 'save' && a.end === 'now' ? a.id : undefined;
-    if (stopId) stopping.current = stopId;
-    warned.current = false;
+    const own = editor?.kind === 'session' && a.kind !== 'answer' ? editor.entry.id : null;
+    if (own !== null) saving.current = own;
+    let saved = false;
     setError('');
     try {
       const r = await api.dispatch(revision, a);
       if (r.error) {
         if (editor) setError(r.error);
-        else notify(r.error);
+        else fail(a.kind, r.error);
         return false;
       }
+      saved = true;
+      toasts.dismiss(a.kind);
       // The committed revision may already have let the user open a new editor.
       if (editor && a.kind !== 'answer') setEditor((current) => (current === editor ? null : current));
       if (a.kind === 'create') {
         go('timers');
-        confirm(a.start ? 'Project created and timer started' : 'Project created');
+        notify(a.start ? 'Project created and timer started' : 'Project created');
       }
       if (a.kind === 'save') {
         if (page === 'day' || page === 'history')
           setPast(dayStart(a.start) === today ? null : dayStart(a.start));
-        confirm('Time entry saved');
       }
       if (a.kind === 'archive')
         notify(a.archived ? 'Project archived. Time entries kept.' : 'Project restored');
       if (a.kind === 'delete') {
-        const entry = displayed.entries.find((e) => e.id === a.id);
-        if (
-          entry &&
-          entry.end !== null &&
-          entry.end > entry.start &&
-          !displayed.projects.find((p) => p.id === entry.projectId)?.archived
-        ) {
-          const count = undo?.revision === revision ? undo.count + 1 : 1;
-          setUndo({ entry, revision: revision + 1, count });
-        } else notify('Time entry deleted');
+        // The list keeps its own notice until the next change to an entry.
+        if (r.undo && (page === 'history' || page === 'day'))
+          setDeleted({
+            id: r.undo.id,
+            count: deleted && deleted.id === undoable?.id ? deleted.count + 1 : 1,
+          });
+        else notify('Time entry deleted', r.undo);
+      } else if (r.undo) notify(changeMessage(r.undo, state), r.undo);
+      else if (a.kind === 'save') notify('Time entry saved');
+      if (a.kind === 'undo' && undoable) {
+        toasts.dismiss('clock');
+        notify(undoneMessage(undoable));
       }
-      if (a.kind === 'markBilled') confirm('Marked as billed');
-      if (a.kind === 'unmarkBilled') confirm('No longer marked as billed');
+      if (a.kind === 'markBilled') notify('Marked as billed');
+      if (a.kind === 'unmarkBilled') notify('No longer marked as billed');
       if (a.kind === 'create' || a.kind === 'update') {
         const terms = a.billing?.terms;
         // Offered when the next project sets up billing.
@@ -518,20 +543,27 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         };
         if (a.decision === 'disconnect') notify('Request denied and assistant disconnected');
         else if (a.decision === 'deny') notify('Request denied');
-        else confirm(messages[state.pending.op]);
+        else notify(messages[state.pending.op]);
       }
       return true;
     } catch {
-      notify('Could not save. Please reopen Clockstitch.');
+      const text = 'Could not save. Please reopen Clockstitch.';
+      if (editor) setError(text);
+      else fail(a.kind, text);
       return false;
     } finally {
       if (submitting.current?.revision === revision) submitting.current = null;
-      if (stopId && stopping.current === stopId) stopping.current = null;
+      if (own !== null && saving.current === own) {
+        saving.current = null;
+        // Look again for a change that arrived while this save was failing.
+        if (!saved) setFailures((n) => n + 1);
+      }
     }
   }
   async function act(a: Action) {
-    notify('');
+    clearMessage();
     if ((a.kind === 'start' || (a.kind === 'create' && a.start)) && running(state).length) {
+      if (device.onStart !== 'ask') return send({ ...a, mode: device.onStart });
       setConflict({
         action: a,
         name: a.kind === 'create' ? a.name : state.projects.find((p) => p.id === a.id)!.name,
@@ -552,17 +584,19 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       try {
         await api.setTheme(next);
         setTheme(next);
+        toasts.dismiss('theme');
       } catch {
-        notify('Could not save appearance on this computer.');
+        fail('theme', 'Could not save appearance on this computer.');
       }
     },
     device,
     setDevice: async (patch) => {
       try {
         setDevice(await api.setDevice(patch));
+        toasts.dismiss('device');
         return true;
       } catch {
-        notify('Could not save this setting on this computer.');
+        fail('device', 'Could not save this setting on this computer.');
         return false;
       }
     },
@@ -574,24 +608,11 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     highlights,
     state: displayed,
     undo:
-      undo?.revision === revision
+      deleted && deleted.id === undoable?.id
         ? {
-            count: undo.count,
-            restore: () => {
-              const { projectId, start, end, note, billableMinutes } = undo.entry;
-              void send(
-                {
-                  kind: 'save',
-                  projectId,
-                  start,
-                  end,
-                  note,
-                  ...(billableMinutes !== undefined && { billableMinutes }),
-                },
-                undo.revision,
-              );
-            },
-            dismiss: () => setUndo(undefined),
+            count: deleted.count,
+            restore: () => void send({ kind: 'undo', id: deleted.id }),
+            dismiss: () => setDeleted(undefined),
           }
         : undefined,
     historyStatus:
@@ -684,20 +705,19 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
           ui={ui}
           name={conflict.name}
           cancel={() => setConflict(null)}
-          choose={(mode) => {
+          choose={(mode, remember) => {
             setConflict(null);
+            if (remember) void ui.setDevice({ onStart: mode });
             void send({ ...conflict.action, mode }, conflict.revision);
           }}
         />
       )}
       {!compact && state.pending && <RequestDialog ui={ui} key={state.pending.id} />}
-      <div role="status" aria-live="polite">
-        {message && (
-          <div className="toast">
-            <span>{message}</span>
-          </div>
-        )}
-      </div>
+      <Toasts
+        toasts={toasts}
+        current={undoable}
+        undo={(offer) => void send({ kind: 'undo', id: offer.id })}
+      />
     </div>
   );
 }

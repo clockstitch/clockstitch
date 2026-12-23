@@ -74,6 +74,21 @@ export const schema = z.discriminatedUnion('kind', [
     billableMinutes: overrideSchema.nullable().optional(),
   }),
   z.strictObject({ kind: z.literal('delete'), id }),
+  // Remove a running timer and its time so far. Delete only accepts finished entries.
+  z.strictObject({ kind: z.literal('discard'), id }),
+  // Answer the question about time away. Each timer names the row the user was
+  // asked about. One that stopped or changed since then is left alone.
+  z.strictObject({
+    kind: z.literal('away'),
+    choice: z.enum(['remove', 'stop']),
+    from: instant,
+    until: instant,
+    timers: z
+      .array(z.strictObject({ id, projectId: id, start: instant }))
+      .min(1)
+      .max(100000),
+  }),
+  z.strictObject({ kind: z.literal('undo'), id }),
   z.strictObject({
     kind: z.literal('settings'),
     key: z.enum(['seconds', 'sundayStart', 'shortcuts']),

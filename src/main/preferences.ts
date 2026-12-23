@@ -2,8 +2,9 @@ import { app, clipboard, ipcMain, nativeTheme, shell } from 'electron';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadDeviceSettings, saveDeviceSettings } from '../device-settings';
-import type { Setup } from '../model';
+import type { DeviceSettings, Setup } from '../model';
 import { mac, type Context } from './context';
+import { updateIdle } from './idle';
 import { trusted } from './windows';
 
 // Appearance and device settings belong to this computer, independently of tracker backups.
@@ -41,6 +42,16 @@ export function loadPreferences(ctx: Context) {
   }
 }
 
+// Both windows can change these. Each receives the full settings after a change.
+export function changeDevice(ctx: Context, patch: unknown): DeviceSettings {
+  const next = saveDeviceSettings(devicePath(ctx), ctx.device, patch);
+  if (next === ctx.device) return next;
+  ctx.device = next;
+  for (const w of [ctx.main, ctx.mini]) if (w && !w.isDestroyed()) w.webContents.send('device', next);
+  updateIdle(ctx);
+  return next;
+}
+
 export function registerPreferenceIpc(ctx: Context) {
   ipcMain.handle('login', (e, enabled: unknown) => {
     trusted(ctx, e);
@@ -68,14 +79,11 @@ export function registerPreferenceIpc(ctx: Context) {
     writeFileSync(themePath(ctx), theme, { mode: 0o600 });
     nativeTheme.themeSource = theme;
   });
-  // Both windows can change these. Each receives the full settings after a change.
   ipcMain.handle('set-device', (e, patch: unknown) => {
     trusted(ctx, e);
-    const next = saveDeviceSettings(devicePath(ctx), ctx.device, patch);
-    if (next === ctx.device) return next;
-    ctx.device = next;
-    for (const w of [ctx.main, ctx.mini]) if (w && !w.isDestroyed()) w.webContents.send('device', next);
-    return next;
+    // The shortcut must be registered with the system before it is saved.
+    if (patch && typeof patch === 'object' && 'miniShortcut' in patch) throw Error('Invalid device setting.');
+    return changeDevice(ctx, patch);
   });
   ipcMain.handle('setup', (e) => {
     trusted(ctx, e);

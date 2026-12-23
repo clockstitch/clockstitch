@@ -23,6 +23,7 @@ const api: Bridge = {
   history: (day, revision, format?: 'blocks') => ipcRenderer.invoke('history', day, revision, format),
   editBounds: (projectId, entryId, start, end, revision) =>
     ipcRenderer.invoke('edit-bounds', projectId, entryId, start, end, revision),
+  entry: (id) => ipcRenderer.invoke('entry', id),
   setup: () => ipcRenderer.invoke('setup'),
   openDataFolder: () => ipcRenderer.invoke('open-data-folder'),
   copyDiagnostics: () => ipcRenderer.invoke('copy-diagnostics'),
@@ -30,6 +31,7 @@ const api: Bridge = {
   moveToApplications: () => ipcRenderer.invoke('move-to-applications'),
   setTheme: (theme) => ipcRenderer.invoke('set-theme', theme),
   setDevice: (patch) => ipcRenderer.invoke('set-device', patch),
+  miniShortcut: (keys) => ipcRenderer.invoke('mini-shortcut', keys),
   onDevice: (fn) => subscribe<DeviceSettings>('device', fn),
   checkHelper: (client) => ipcRenderer.invoke('check-helper', client),
   backup: (task) => ipcRenderer.invoke('backup', task),

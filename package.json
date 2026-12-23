@@ -22,7 +22,7 @@
     "test:crash": "node tests/desktop-crash.mjs",
     "test:all": "npm run check && npm run desktop:test && npm run test:visual && npm run test:performance && npm run test:crash",
     "test": "node --import tsx --test tests/*.test.ts tests/*.test.mjs",
-    "desktop:test": "npm run build && node tests/desktop.mjs && node tests/desktop-audit.mjs && node tests/desktop-edges.mjs && node tests/renderer-cases.mjs && node tests/billing-desktop.mjs && node tests/billing-periods.mjs && node tests/tracking-only.mjs",
+    "desktop:test": "npm run build && node tests/desktop.mjs && node tests/desktop-audit.mjs && node tests/desktop-edges.mjs && node tests/timer-corrections.mjs && node tests/renderer-cases.mjs && node tests/billing-desktop.mjs && node tests/billing-periods.mjs && node tests/tracking-only.mjs",
     "package": "npm run build && node scripts/package.mjs",
     "runtime": "node scripts/runtime.mjs",
     "package:all": "npm run package -- win32-x64 darwin-arm64 win32-arm64 darwin-x64",

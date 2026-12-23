@@ -4,7 +4,9 @@ import type { BillingQuery, BillingReport } from './billing-report';
 import type { AlertDelivery, AlertPermission, BudgetUpdate } from './budget';
 import type { BillingData } from './billing-model';
 import type { DeviceSettings } from './device-settings';
+import type { UndoOffer } from './history-undo';
 export type { DeviceSettings } from './device-settings';
+export type { UndoOffer } from './history-undo';
 
 export type Project = {
   id: number;
@@ -120,6 +122,9 @@ export type State = Data & {
   pending: Proposal | null;
   clients?: Client[];
   activity?: Activity[];
+  // The user's last change to time entries, while it can still be undone.
+  undo?: UndoOffer;
+  // Something the user should check about the latest change.
   notice?: string;
 };
 export type DataPatch = {
@@ -131,7 +136,7 @@ export type DataPatch = {
   // Something the user should check about this change.
   notice?: string;
 };
-export type StateUpdate = State | (Pick<State, 'revision' | 'pending' | 'activity'> & DataPatch);
+export type StateUpdate = State | (Pick<State, 'revision' | 'pending' | 'activity' | 'undo'> & DataPatch);
 
 // Preserve the live window and the same newest-first order as SQLite. A
 // saved entry can move into or out of the window when its dates change.
@@ -178,13 +183,16 @@ export function receiveUpdate(state: State, update: StateUpdate): State | undefi
   if (update.revision <= state.revision) return state;
   if (!('changed' in update)) return update;
   if (update.revision !== state.revision + 1) return undefined;
-  const { revision, pending } = update;
-  return {
+  const { revision, pending, undo } = update;
+  const next: State = {
     ...applyPatch(state, update),
     revision,
     pending,
     ...(update.activity ? { activity: update.activity } : {}),
   };
+  if (undo) next.undo = undo;
+  else delete next.undo;
+  return next;
 }
 export type Theme = 'system' | 'light' | 'dark';
 export type Setup = {
@@ -229,6 +237,7 @@ export type BackupReply = {
   damaged?: boolean;
   notice?: string;
 };
+export type ShortcutStatus = { keys: string | null; active: boolean; error?: string };
 export type TransferCounts = { projects: number; sessions: number; skipped: number };
 export type TransferResult = { counts?: TransferCounts; error?: string; canceled?: boolean };
 export type UpdateStatus = {
@@ -288,6 +297,8 @@ export type Bridge = {
     end: number,
     revision: number,
   ) => Promise<{ earliest: number; latest: number }>;
+  // The current row, or undefined after it was deleted.
+  entry: (id: number) => Promise<Entry | undefined>;
   setup: () => Promise<Setup>;
   openDataFolder: () => Promise<boolean>;
   copyDiagnostics: () => Promise<void>;
@@ -295,6 +306,8 @@ export type Bridge = {
   moveToApplications: () => Promise<boolean>;
   setTheme: (theme: Theme) => Promise<void>;
   setDevice: (patch: Partial<DeviceSettings>) => Promise<DeviceSettings>;
+  // Read the global shortcut, or change it. Null turns it off.
+  miniShortcut: (keys?: string | null) => Promise<ShortcutStatus>;
   onDevice: (listener: (device: DeviceSettings) => void) => () => void;
   checkHelper: (client: number) => Promise<void>;
   backup: (task: BackupTask) => Promise<BackupReply>;
@@ -302,7 +315,7 @@ export type Bridge = {
   activity: (limit: number) => Promise<ActivityPage>;
   previewUndo: (scope: UndoScope, revision: number) => Promise<UndoPlan>;
   installAssistant: (client: number) => Promise<InstallResult>;
-  dispatch: (revision: number, action: Action) => Promise<{ error?: string }>;
+  dispatch: (revision: number, action: Action) => Promise<{ error?: string; undo?: UndoOffer }>;
   subscribe: (listener: (update: StateUpdate) => void) => () => void;
   show: (view: string) => void;
   onShow: (listener: (view: string) => void) => () => void;
