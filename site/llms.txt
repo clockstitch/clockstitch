@@ -7,4 +7,5 @@
 - [How it works](https://clockstitch.com/#tour): Review time entries and see how overlapping timers affect daily totals.
 - [Frequently asked questions](https://clockstitch.com/#faq): Running timers, correcting entries and working offline.
 - [User guide](https://github.com/clockstitch/clockstitch/blob/main/docs/guide.md): Local backups, CSV transfers and assistant permissions.
+- [Billing and hour budgets](https://github.com/clockstitch/clockstitch/blob/main/docs/guide.md#project-billing-and-hour-budgets): Rates, rounding, currencies, budget alerts, overage review and month reports.
 - [Connect a local MCP client](https://github.com/clockstitch/clockstitch/blob/main/docs/guide.md#connect-a-local-mcp-client): Set up a connection and review approval requirements.
