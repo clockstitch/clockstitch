@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef } from 'react';
 import { ChevronDown, TriangleAlert } from 'lucide-react';
 import { billingDate, dateKey, currencyDigits, policyAt, rounded, type Money, type Period } from '../billing';
 import type { BillingReport } from '../billing-report';
@@ -47,6 +47,7 @@ export function useReportLoader(state: State, today: number) {
   const { revision, billing } = state;
   const live = running(state).length > 0;
   const date = billingDate(billing, Date.now());
+  const format = clockFormat;
   return useMemo<UI['loadReport']>(() => {
     const reports = new Map<string, BillingReport>();
     return async (query) => {
@@ -55,6 +56,8 @@ export function useReportLoader(state: State, today: number) {
       // Each visit gets a fresh identity for the expanded project and chart.
       if (cached) return { ...cached };
       const report = await api.billingReport(query, revision);
+      // The computer's time zone or locale changed while this was loading.
+      if (format !== clockFormat) return report;
       const finished = !live || report.until <= (report.zone?.today ?? today);
       if (finished && dayStart(report.at) === today && billingDate(billing, report.at) === date) {
         reports.set(key, report);
@@ -62,18 +65,22 @@ export function useReportLoader(state: State, today: number) {
       }
       return report;
     };
-  }, [revision, today, date, live, clockFormat]);
+  }, [revision, billing, today, date, live, format]);
 }
 
 export function useReport(ui: UI, period: Period, enabled = true) {
   const { date: day, loadReport } = ui;
   const [attempt, retry] = useState(0);
-  const request = useMemo(() => ({ day, period }), [day, period, loadReport, attempt, enabled]);
+  // A new object for each attempt, so that only its own reply is shown.
+  const request = useMemo(
+    () => ({ query: { day, period }, loadReport, attempt, enabled }),
+    [day, period, loadReport, attempt, enabled],
+  );
   const [reply, setReply] = useState<{ request: typeof request; report?: BillingReport }>();
   useEffect(() => {
-    if (!enabled) return;
+    if (!request.enabled) return;
     let active = true;
-    void loadReport(request).then(
+    void request.loadReport(request.query).then(
       (report) => {
         if (active) setReply({ request, report });
       },
@@ -123,8 +130,7 @@ export function useBudgets(
   }, [enabled]);
   const current =
     enabled && value?.revision === state.revision && value.day === dayStart(now) ? value : undefined;
-  useEffect(() => {
-    if (compact || !current?.alerts.length) return;
+  const announce = useEffectEvent((current: BudgetUpdate) => {
     // Timers already shows the live warning with a choice to stop or continue.
     const alerts = current.alerts.filter(
       ({ projectId }) =>
@@ -136,6 +142,10 @@ export function useBudgets(
         }),
     );
     if (alerts.length) notify(alerts);
+  });
+  // Once for each update, whatever the clock or the page does afterwards.
+  useEffect(() => {
+    if (!compact && current?.alerts.length) announce(current);
   }, [current]);
   return current;
 }

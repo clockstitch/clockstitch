@@ -7,7 +7,7 @@ import { moneyValue } from './Billing';
 import { SeriesLegend, type ProjectTrend } from './SeriesLegend';
 import { TrendPlot, type PlotPoint } from './TrendPlot';
 import { projectSeries, type GraphStyle, type Measure, type Metric, type Visibility } from '../report-graphs';
-import { dateLabel, dateFormatter, clockFormat, monthLabel, span, style, type UI } from './shared';
+import { dateLabel, dateFormatter, monthLabel, shortDate, span, style, type UI } from './shared';
 
 export type ReportRow = ProjectSummary & { project: Project; extra: number };
 type RankRow = Pick<ReportRow, 'project' | 'tracked' | 'billable' | 'earnings'>;
@@ -400,15 +400,11 @@ export function ReportCharts(props: Props) {
   const selected = weekly ? -1 : points.findIndex((p) => p.date === props.report.from);
   const index = preview ?? (weekly ? undefined : selected);
   const inspected = index === undefined ? undefined : points[index];
-  const range = useMemo(
-    () => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }),
-    [clockFormat],
-  );
   const caption = inspected
     ? !weekly && inspected.current
-      ? range.formatRange(inspected.date, ui.today)
+      ? shortDate().formatRange(inspected.date, ui.today)
       : inspected.label
-    : range.formatRange(points[0].date, Math.min(points.at(-1)!.date, ui.today));
+    : shortDate().formatRange(points[0].date, Math.min(points.at(-1)!.date, ui.today));
   const series = useMemo(
     () =>
       !hidden && view === 'trend' && !compare

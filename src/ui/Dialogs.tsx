@@ -145,7 +145,7 @@ export function RequestDialog({ ui }: { ui: UI }) {
   const name = 'projectId' in r ? ui.state.projects.find((x) => x.id === r.projectId)!.name : '';
   const time = dateTime;
   const answer = (decision: Choice | 'allow' | 'deny' | 'disconnect') =>
-    ui.act({ kind: 'answer', request: r.id, decision });
+    void ui.act({ kind: 'answer', request: r.id, decision });
   if (r.op === 'start' && running(ui.state).length)
     return (
       <ConfirmStart
@@ -328,7 +328,7 @@ function ProjectEditor({
       name: name.trim(),
       ...(billing && { billing }),
     };
-    ui.act(
+    void ui.act(
       p ? { kind: 'update', id: p.id, ...details } : { kind: 'create', start: data.has('start'), ...details },
     );
   }
@@ -416,7 +416,9 @@ function ProjectEditor({
                 type="button"
                 className="ghost danger"
                 onClick={() =>
-                  p.archived ? ui.act({ kind: 'archive', id: p.id, archived: false }) : confirmArchive(true)
+                  p.archived
+                    ? void ui.act({ kind: 'archive', id: p.id, archived: false })
+                    : confirmArchive(true)
                 }
               >
                 {p.archived ? 'Restore' : 'Archive'}
@@ -636,7 +638,7 @@ function AddEntry({ ui, projectId, date, close, error }: Props & Extract<Editor,
     event.preventDefault();
     setSubmitted(true);
     if (!issue && range && !invalidMinutes(billable))
-      ui.act({
+      void ui.act({
         kind: 'save',
         projectId: project,
         ...range,
@@ -1000,7 +1002,7 @@ function SessionEditor({
       }
     }
     setError('');
-    ui.act({
+    void ui.act({
       kind: 'save',
       // A deleted entry has no row to update. Saving adds it again.
       ...(latest === undefined && { id: e.id }),
@@ -1231,7 +1233,7 @@ export function EditorDialog(props: Props & { editor: Editor }) {
           </button>
           <button
             className="primary"
-            onClick={() => ui.act({ kind: 'archive', id: project.id, archived: true })}
+            onClick={() => void ui.act({ kind: 'archive', id: project.id, archived: true })}
           >
             Archive
           </button>
@@ -1263,7 +1265,7 @@ export function EditorDialog(props: Props & { editor: Editor }) {
         <button className="ghost" data-initial onClick={close}>
           Cancel
         </button>
-        <button className={stop ? 'primary' : 'primary destructive'} onClick={() => ui.act(editor)}>
+        <button className={stop ? 'primary' : 'primary destructive'} onClick={() => void ui.act(editor)}>
           {stop ? 'Stop all' : 'Delete'}
         </button>
       </div>

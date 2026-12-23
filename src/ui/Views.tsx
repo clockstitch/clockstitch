@@ -197,9 +197,9 @@ const ProjectRow = memo(function ProjectRow({
         {archived ? (
           <button
             className="outline project-restore"
-            onClick={async () => {
-              if (await act({ kind: 'archive', id: p.id, archived: false })) setArchived(false);
-            }}
+            onClick={() =>
+              void act({ kind: 'archive', id: p.id, archived: false }).then((ok) => ok && setArchived(false))
+            }
           >
             Restore
           </button>
@@ -983,10 +983,7 @@ export function Reports({ ui: app }: { ui: UI }) {
   // The dates on screen decide whether billing shows, so past amounts stay
   // here after a project is archived or its billing ends.
   const { state, date: day, period } = app;
-  const billingEnabled = useMemo(
-    () => hasBillingIn(state, { day, period }),
-    [state.billing, state.settings.sundayStart, day, period],
-  );
+  const billingEnabled = useMemo(() => hasBillingIn(state, { day, period }), [state, day, period]);
   const ui = { ...app, billingEnabled };
   const dayTab = useRef<HTMLButtonElement>(null);
   const charts = useReportCharts();
@@ -1064,7 +1061,7 @@ function Switch({
       aria-label={label}
       checked={ui.state.settings[k]}
       disabled={disabled}
-      onChange={(e) => ui.act({ kind: 'settings', key: k, value: e.target.checked })}
+      onChange={(e) => void ui.act({ kind: 'settings', key: k, value: e.target.checked })}
     />
   );
 }
@@ -1127,6 +1124,25 @@ export function Settings({ ui }: { ui: UI }) {
     } finally {
       setCsv(result);
     }
+  }
+  async function moveApp() {
+    try {
+      if (await api.moveToApplications()) return;
+    } catch {
+      /* Show manual fallback below. */
+    }
+    setLoginError('Quit Clockstitch and drag the app to Applications.');
+  }
+  async function openAtLogin(enabled: boolean) {
+    setLoginError('');
+    try {
+      const saved = await api.setLogin(enabled);
+      setLogin(saved);
+      if (saved === enabled) return;
+    } catch {
+      /* Report the OS refusal. */
+    }
+    setLoginError('Could not change startup. Check your system login settings.');
   }
   if (backups) return <BackupSettings ui={ui} back={() => setBackups(false)} />;
   const billingSection = settingsBilling(ui);
@@ -1221,17 +1237,7 @@ export function Settings({ ui }: { ui: UI }) {
                 label="Install Clockstitch"
                 sub="Move the app to Applications before copying your connector settings."
               >
-                <button
-                  className="outline"
-                  onClick={async () => {
-                    try {
-                      if (await api.moveToApplications()) return;
-                    } catch {
-                      /* Show manual fallback below. */
-                    }
-                    setLoginError('Quit Clockstitch and drag the app to Applications.');
-                  }}
-                >
+                <button className="outline" onClick={() => void moveApp()}>
                   Move to Applications
                 </button>
               </Setting>
@@ -1247,18 +1253,7 @@ export function Settings({ ui }: { ui: UI }) {
                   type="checkbox"
                   aria-label="Open at login"
                   checked={login}
-                  onChange={async (e) => {
-                    const enabled = e.target.checked;
-                    setLoginError('');
-                    try {
-                      const saved = await api.setLogin(enabled);
-                      setLogin(saved);
-                      if (saved === enabled) return;
-                    } catch {
-                      /* Report the OS refusal. */
-                    }
-                    setLoginError('Could not change startup. Check your system login settings.');
-                  }}
+                  onChange={(e) => void openAtLogin(e.target.checked)}
                 />
               </Setting>
             )}
@@ -1354,10 +1349,10 @@ export function Settings({ ui }: { ui: UI }) {
               sub="Export includes notes and time tracked so far. Import adds stopped entries and skips duplicates."
             >
               <div className="row">
-                <button className="outline" disabled={busy} onClick={() => transfer('import')}>
+                <button className="outline" disabled={busy} onClick={() => void transfer('import')}>
                   Import CSV
                 </button>
-                <button className="outline" disabled={busy} onClick={() => transfer('export')}>
+                <button className="outline" disabled={busy} onClick={() => void transfer('export')}>
                   Export CSV
                 </button>
               </div>
@@ -1386,10 +1381,12 @@ export function Settings({ ui }: { ui: UI }) {
             >
               <button
                 className="outline"
-                onClick={async () => {
-                  const opened = await api.openDataFolder().catch(() => false);
-                  setFolderError(!opened);
-                }}
+                onClick={() =>
+                  void api.openDataFolder().then(
+                    (opened) => setFolderError(!opened),
+                    () => setFolderError(true),
+                  )
+                }
               >
                 Open data folder
               </button>

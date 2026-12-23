@@ -197,8 +197,8 @@ const palette = colors.map(([, light, dark]) => ({ '--light': light, '--dark': d
 export const style = (color: number) => palette[color];
 import { duration, span, local } from '../time-format';
 export { duration, span, local } from '../time-format';
-import { clockFormat, dateFormatter, refreshClockFormats } from './clock';
-export { clock, clockFormat, dateFormatter, preciseClock } from './clock';
+import { dateFormat, dateFormatter, refreshClockFormats } from './clock';
+export { clock, clockFormat, dateFormat, dateFormatter, preciseClock } from './clock';
 const weekdayLabel = dateFormatter({ weekday: 'short' });
 // The same fields as toLocaleString, with the clock chosen in Settings.
 export const dateTime = dateFormatter({
@@ -397,21 +397,15 @@ export function AddTime({ ui }: { ui: UI }) {
   );
 }
 
+export const shortDate = dateFormat({ month: 'short', day: 'numeric' });
+const shortDateWithYear = dateFormat({ month: 'short', day: 'numeric', year: 'numeric' });
 const rangeTitle = (start: number) => dateLabel(start, true) + ' – ' + dateLabel(addDays(start, 6), true);
 function WeekRange({ ui, first, today }: { ui: UI; first: number; today: number }) {
   const [open, setOpen] = useState(false);
   const last = addDays(first, 6);
   const year = new Date(today).getFullYear();
   const showYear = new Date(first).getFullYear() !== year || new Date(last).getFullYear() !== year;
-  const formatter = useMemo(
-    () =>
-      new Intl.DateTimeFormat(undefined, {
-        month: 'short',
-        day: 'numeric',
-        year: showYear ? 'numeric' : undefined,
-      }),
-    [showYear, clockFormat],
-  );
+  const formatter = showYear ? shortDateWithYear() : shortDate();
   const range = useMemo(() => formatter.formatRange(first, last), [formatter, first, last]);
   return (
     <>

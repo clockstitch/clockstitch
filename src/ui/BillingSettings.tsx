@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight, History } from 'lucide-react';
 import { billingDate, defaultAt, rounded, termsAt } from '../billing';
 import { calendarFor, systemZone, zoneName } from '../billing-calendar';
@@ -301,19 +301,22 @@ function DefaultRounding({ ui, close }: { ui: UI; close: () => void }) {
   const fields = draft ?? draftRule(defaultAt(data, date));
   const rounding = ruleValue(fields);
   const valid = !!draft && validDate(date) && roundingSchema.safeParse(rounding).success;
+  async function save() {
+    if (!valid || !rounding || busy) return;
+    setBusy(true);
+    const ok = await ui.act({ kind: 'rounding', effective: date, rounding });
+    if (ok) close();
+    else {
+      setBusy(false);
+      setFailed(true);
+    }
+  }
   return (
     <Dialog title="Default rounding" close={close}>
       <form
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault();
-          if (!valid || !rounding || busy) return;
-          setBusy(true);
-          const ok = await ui.act({ kind: 'rounding', effective: date, rounding });
-          if (ok) close();
-          else {
-            setBusy(false);
-            setFailed(true);
-          }
+          void save();
         }}
       >
         <small>Applies to billable projects using the default. Tracked time stays exact.</small>
@@ -356,15 +359,18 @@ function BillingZone({ ui, zone, close }: { ui: UI; zone: string; close: () => v
     () => [...new Set([...Intl.supportedValuesOf('timeZone'), system, zone])].sort(),
     [system, zone],
   );
+  async function save() {
+    setBusy(true);
+    if (await ui.act({ kind: 'billingZone', zone: selected })) return close();
+    setBusy(false);
+    setFailed(true);
+  }
   return (
     <Dialog title="Billing time zone" close={close}>
       <form
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault();
-          setBusy(true);
-          if (await ui.act({ kind: 'billingZone', zone: selected })) return close();
-          setBusy(false);
-          setFailed(true);
+          void save();
         }}
       >
         <label>
@@ -458,7 +464,7 @@ export function BillingSettings({ ui }: { ui: UI }) {
           className="toggle"
           aria-label="Hide financial amounts"
           checked={data?.hideAmounts ?? false}
-          onChange={(e) => ui.act({ kind: 'hideAmounts', value: e.target.checked })}
+          onChange={(e) => void ui.act({ kind: 'hideAmounts', value: e.target.checked })}
         />
       </div>
       <ZoneSetting ui={ui} />
@@ -561,9 +567,10 @@ function DesktopAlerts({
     }
   }
   // A new budget starts with alerts on, so say right away if they can't appear.
-  useEffect(() => {
+  const checkNew = useEffectEvent(() => {
     if (enabled && fresh) void run(false);
-  }, []);
+  });
+  useEffect(() => checkNew(), []);
   async function settings() {
     const id = ++request.current;
     const opened = await api.openNotificationSettings().catch(() => false);
@@ -589,13 +596,13 @@ function DesktopAlerts({
         Send desktop alerts
       </label>
       {enabled && (
-        <button type="button" className="tlink" onClick={() => run(true)} disabled={busy}>
+        <button type="button" className="tlink" onClick={() => void run(true)} disabled={busy}>
           Test alert
         </button>
       )}
       {enabled && result && alertMessages[result] && <small role="status">{alertMessages[result]}</small>}
       {enabled && result && !busy && result !== 'allowed' && (
-        <button type="button" className="tlink" onClick={settings}>
+        <button type="button" className="tlink" onClick={() => void settings()}>
           Open notification settings
         </button>
       )}
