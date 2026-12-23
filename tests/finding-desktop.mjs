@@ -85,6 +85,10 @@ try {
   // The first project starts right away. Later ones start only when asked.
   await p.getByText(/its timer starts right away/).waitFor();
   await go('Create your first project');
+  // The checked default alone is not unsaved work.
+  await p.keyboard.press('Escape');
+  await closed();
+  await go('Create your first project');
   await field('Project name').fill('Studio');
   assert.ok(await field('Start timer now').isChecked());
   await go('Create project');

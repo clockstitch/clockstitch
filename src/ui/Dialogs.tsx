@@ -298,6 +298,8 @@ function ProjectEditor({
   const [initialStyle] = useState(
     () => p ?? projectDefaults(ui.state.projects).next(ui.state.projects.length),
   );
+  // A first project is almost always work about to start.
+  const [startFirst] = useState(!p && !ui.state.projects.length);
   const [color, setColor] = useState(initialStyle.color);
   const [icon, setIcon] = useState(initialStyle.icon);
   const Preview = symbols[icon];
@@ -309,7 +311,7 @@ function ProjectEditor({
       color !== initialStyle.color ||
       icon !== initialStyle.icon ||
       billing !== undefined ||
-      new FormData(form.current!).has('start'),
+      new FormData(form.current!).has('start') !== startFirst,
   );
   function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -360,8 +362,7 @@ function ProjectEditor({
           </div>
           {!p && (
             <label className="check">
-              {/* A first project is almost always work about to start. */}
-              <input type="checkbox" name="start" defaultChecked={!ui.state.projects.length} />
+              <input type="checkbox" name="start" defaultChecked={startFirst} />
               Start timer now
             </label>
           )}
