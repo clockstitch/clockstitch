@@ -1,12 +1,18 @@
-import { hour, dateKey, indexPolicies, rounded, budgetPeriod, hasBillableProject } from './billing';
+import { hour, indexPolicies, rounded, budgetPeriod, hasBillableProject, weekHistory } from './billing';
+import { calendarFor } from './billing-calendar';
+import { loadBilled } from './billing-locks';
 import type { BillingChange, Rounding } from './billing-model';
 import { type Meter, type HistoryStore, ledger, historyEntries, trackedStart } from './ledger';
-import { addDays, dayStart } from './model';
 import { minute } from './duration';
 import { span } from './time-format';
 
 export type LiveMeter = Meter & {
   startPeriod?: boolean;
+  // The billing date an overnight charge belongs to.
+  startDate?: string;
+  // Set when billing uses another time zone than this computer. `from` and
+  // `until` are then midnights here, and these are the actual instants.
+  instants?: { from: number; until: number };
   allowanceSince?: string;
   active?: { id: number; since: number; prior: number; rounding?: Rounding; group: number };
 };
@@ -27,7 +33,14 @@ export type BudgetUpdate = {
 // portion of the timer without another database read.
 export function loadMeters(store: HistoryStore, now: number) {
   const data = store.current();
+  const calendar = calendarFor(data.billing?.zone);
+  const { addDays, dateKey, dayStart, toLocal } = calendar;
+  const week = weekHistory(data);
   const policies = indexPolicies(data.billing);
+  // A timer edited to start inside billed work only counts from its end.
+  const billed = new Map<number, number>();
+  for (const { projectId, until } of data.billing?.locks ?? [])
+    billed.set(projectId, Math.max(until, billed.get(projectId) ?? 0));
   const day = dayStart(now),
     until = addDays(day, 1);
   const today = dateKey(day);
@@ -35,7 +48,11 @@ export function loadMeters(store: HistoryStore, now: number) {
   const active = new Map<number, LiveMeter>();
   const carried = new Set<number>();
   const overnight = new Set<number>();
-  const running = new Map(data.entries.filter((e) => e.end === null).map((e) => [e.projectId, e]));
+  const running = new Map(
+    data.entries
+      .filter((e) => e.end === null)
+      .map((e) => [e.projectId, { ...e, start: Math.max(e.start, billed.get(e.projectId) ?? 0) }]),
+  );
   const billingEnabled = [...running.values()].some((e) => e.start < day) && hasBillableProject(data, day);
   const starts = new Map<number, number>();
   const tracked = new Map<number, number>();
@@ -53,7 +70,7 @@ export function loadMeters(store: HistoryStore, now: number) {
     if (billingEnabled && entry && entry.start < day) {
       const origin = policies.at(p.id, dateKey(entry.start));
       if (origin.rounding.scope === 'entry' && origin.budget?.basis === 'billable') {
-        const previous = budgetPeriod(origin.budget, entry.start, data.settings.sundayStart);
+        const previous = budgetPeriod(origin.budget, entry.start, week, calendar);
         if (previous && previous.until <= day) {
           overnight.add(p.id);
           include(p.id, previous.from);
@@ -62,7 +79,7 @@ export function loadMeters(store: HistoryStore, now: number) {
     }
     const { budget } = policies.at(p.id, today);
     if (!budget) continue;
-    const period = budgetPeriod(budget, day, data.settings.sundayStart);
+    const period = budgetPeriod(budget, day, week, calendar);
     if (!period) continue;
     active.set(p.id, { projectId: p.id, budget, ...period, used: 0 });
     if (entry && entry.start < day && budget.basis === 'billable') carried.add(p.id);
@@ -70,12 +87,13 @@ export function loadMeters(store: HistoryStore, now: number) {
     // live window and preserve both periods for overnight billable timers.
     if (
       budget.basis === 'tracked' &&
+      !billed.has(p.id) &&
       store.trackedUsage &&
       data.since !== undefined &&
       period.from < data.since &&
       !overnight.has(p.id)
     ) {
-      tracked.set(p.id, trackedStart(period.from));
+      tracked.set(p.id, trackedStart(period.from, calendar));
     } else include(p.id, period.from);
   }
   if (!active.size && !overnight.size) return meters;
@@ -86,13 +104,15 @@ export function loadMeters(store: HistoryStore, now: number) {
       : historyEntries(store, data, { first, visible: day, until, starts }).filter(
           (e) => (active.has(e.projectId) && !tracked.has(e.projectId)) || overnight.has(e.projectId),
         );
-  const closed = ledger({ ...data, entries }, first, until, now, Infinity);
+  // Billed work counts toward a budget exactly as it was billed.
+  const source = { ...data, entries, billed: loadBilled(store, { ...data, entries }, first, until, now) };
+  const closed = ledger(source, first, until, now, Infinity);
   // For an overnight daily timer, include its earlier days' increments
   // in this period. They may share a rounding group with other sessions.
   const throughYesterday = carried.size
     ? ledger(
         {
-          ...data,
+          ...source,
           entries: entries
             .filter((e) => carried.has(e.projectId))
             .map((e) => (e.end === null ? { ...e, end: day } : e)),
@@ -141,6 +161,11 @@ export function loadMeters(store: HistoryStore, now: number) {
     const date = meter.startPeriod ? dateKey(meter.active!.since) : today;
     const history = policies.history(meter.projectId).filter((p) => p.effective <= date);
     meter.allowanceSince = allowanceStart(history, meter.budget.minutes);
+    if (meter.startPeriod) meter.startDate = date;
+    if (calendar.zoned) {
+      const { from, until } = meter;
+      Object.assign(meter, { from: toLocal(from), until: toLocal(until), instants: { from, until } });
+    }
   }
   return meters;
 }
@@ -220,11 +245,11 @@ export function nextBudgetCheck(meters: LiveMeter[], now: number) {
 
 export function budgetAlertPrefix({
   projectId,
-  from,
-  until,
   budget,
   allowanceSince,
-}: Pick<LiveMeter, 'projectId' | 'from' | 'until' | 'budget' | 'allowanceSince'>) {
+  ...meter
+}: Pick<LiveMeter, 'projectId' | 'from' | 'until' | 'instants' | 'budget' | 'allowanceSince'>) {
+  const { from, until } = meter.instants ?? meter;
   return (
     [projectId, budget.period, from, until, budget.basis, budget.minutes, allowanceSince].join(':') + ':'
   );
@@ -237,7 +262,7 @@ export function budgetAlerts(meter: LiveMeter, now: number): Alert[] {
   // notification channel or overage decision must not replay them.
   const prefix = budgetAlertPrefix(meter);
   const label =
-    (meter.startPeriod ? 'Start date ' + dateKey(active!.since) + ' · ' : '') +
+    (meter.startPeriod ? 'Start date ' + meter.startDate + ' · ' : '') +
     (active && budget.basis === 'billable' ? 'If stopped now, ' : '');
   const progress = alertTime(used) + ' of ' + budgetTime(limit) + ' ' + budget.basis;
   const alerts: Alert[] = [];

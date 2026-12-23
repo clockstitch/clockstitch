@@ -14,7 +14,25 @@ import {
 } from './rows';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { Connections, requestDigest, type Change } from './connections';
-import { restoreBilling, saveDefault, savePolicy, updatePolicy, saveReview } from './billing-store';
+import {
+  changeWeekStart,
+  checkCurrency,
+  readCharges,
+  removeLocks,
+  restoreBilling,
+  saveDefault,
+  saveLocks,
+  savePolicy,
+  saveReview,
+  saveZone,
+  updatePolicy,
+  workDigest,
+  type ChargeRow,
+} from './billing-store';
+import { zoneName } from './billing-calendar';
+import { planLocks } from './billing-locks';
+import type { BillingLock } from './billing-model';
+import { loadDates } from './billing-report';
 import type { ImportPlan } from './transfers';
 import { type Action, type Choice, type Data, type DataPatch, type Entry, addDays, weekStart } from './model';
 
@@ -146,7 +164,11 @@ export class Tracker {
       throw error;
     }
   }
-  replace(data: Omit<Data, 'entries'> & { entries: Iterable<Entry> }, at: number, resume: boolean) {
+  replace(
+    data: Omit<Data, 'entries'> & { entries: Iterable<Entry>; charges?: Iterable<ChargeRow> },
+    at: number,
+    resume: boolean,
+  ) {
     // Rebuild rows under our own schema. Never install schema, triggers or access grants from a backup.
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -251,6 +273,19 @@ export class Tracker {
     ).all({ starts: JSON.stringify(Object.fromEntries(starts)), until });
     return new Map(rows.map((r) => [Number(r.projectId), Number(r.used)]));
   }
+  // Times and manual minutes of one project, for checking billed work.
+  projectTimes(projectId: number, from: number, until: number) {
+    return readTimes(
+      this.stmt(`${selectTimes} WHERE projectId=:projectId AND start<:until AND (end IS NULL OR end>:from)`),
+      { projectId, from, until },
+    );
+  }
+  workDigest({ projectId, from, until }: Pick<BillingLock, 'projectId' | 'from' | 'until'>) {
+    return workDigest(this.projectTimes(projectId, from, until));
+  }
+  billedCharges(ids: number[]) {
+    return readCharges((sql) => this.stmt(sql), ids);
+  }
   editBounds(projectId: number, entryId: number, start: number, end: number) {
     // Check an open timer separately so by_time supplies the ordering
     // of closed sessions, including instant stops at the same start.
@@ -322,6 +357,8 @@ export class Tracker {
       t = this.clock();
     const changed: Entry[] = [];
     let patch: DataPatch | undefined;
+    // A new week start can add to the dated history that weekly budgets use.
+    let weeksChanged = false;
     const run = (sql: string, ...args: (number | string | null)[]) => this.stmt(sql).run(...args);
     const get = (sql: string, ...args: (number | string | null)[]) => this.stmt(sql).get(...args);
     const project = (id: number) => {
@@ -370,7 +407,10 @@ export class Tracker {
             +!!a.pinned,
           );
           projectId = Number(row.lastInsertRowid);
-          if (a.billing) savePolicy(this.db, projectId, a.billing);
+          if (a.billing) {
+            checkCurrency(this.db, a.billing);
+            savePolicy(this.db, projectId, a.billing);
+          }
           if (a.start) start(projectId, a.mode);
           break;
         }
@@ -392,7 +432,10 @@ export class Tracker {
               a.id,
             );
           }
-          if (a.billing) updatePolicy(this.db, a.id, a.billing, t);
+          if (a.billing) {
+            checkCurrency(this.db, a.billing, a.id);
+            updatePolicy(this.db, a.id, a.billing, t);
+          }
           break;
         }
         case 'archive':
@@ -507,6 +550,7 @@ export class Tracker {
           this.db.exec('DELETE FROM clients');
           break;
         case 'settings':
+          if (a.key === 'sundayStart') weeksChanged = changeWeekStart(this.db, a.value, t);
           run('INSERT OR REPLACE INTO preferences(key,value) VALUES(?,?)', a.key, +a.value);
           break;
         case 'rounding':
@@ -522,6 +566,19 @@ export class Tracker {
             run('DELETE FROM billing_reviews WHERE projectId=? AND key=?', a.projectId, a.key);
           else saveReview(this.db, { ...a, decision: a.decision });
           break;
+        case 'billingZone':
+          saveZone(this.db, zoneName(a.zone)!);
+          break;
+        case 'markBilled': {
+          const { data, from, until } = loadDates(this, a, t);
+          saveLocks(this.db, planLocks(data, a.projectIds, { from, until }, t), t, (lock) =>
+            this.workDigest(lock),
+          );
+          break;
+        }
+        case 'unmarkBilled':
+          removeLocks(this.db, a.ids);
+          break;
         case 'answer':
           throw Error('There is no active request.');
       }
@@ -534,7 +591,7 @@ export class Tracker {
         ((a.kind === 'create' || a.kind === 'update') && !a.billing)
       )
         patch = { changed, projects: readProjectList(this.db) };
-      else if (a.kind === 'settings') patch = { changed, setting: a };
+      else if (a.kind === 'settings' && !weeksChanged) patch = { changed, setting: a };
       else if (a.kind === 'delete') patch = { changed, removed: a.id };
       else if (a.kind === 'start' || a.kind === 'stop' || a.kind === 'stopAll' || a.kind === 'save')
         patch = { changed };

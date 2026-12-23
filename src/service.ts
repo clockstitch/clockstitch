@@ -2,7 +2,7 @@ import { projectDefaults } from './project-style';
 import { schema, toolSchema } from './validation';
 import { randomUUID } from 'node:crypto';
 import { minute, suggestRange } from './duration';
-import { budgetPeriod, dateKey, policyAt } from './billing';
+import { openToRoutine } from './billing';
 import type { Change } from './connections';
 import { Tracker } from './store';
 import {
@@ -263,14 +263,8 @@ export class Service {
   private routineAddAllowed(projectId: number, day: number, now: number) {
     const today = dayStart(now);
     if (day < addDays(today, -14)) return false;
-    const billing = this.data.billing;
-    if (!billing) return true;
-    const { budget } = policyAt(billing, projectId, dateKey(day));
-    const period = budget ? budgetPeriod(budget, day, this.data.settings.sundayStart) : undefined;
-    if (!period) return true;
-    if (period.until <= today) return false;
-    const prefix = `${period.from}|${period.until}|`;
-    return !billing.reviews.some((r) => r.projectId === projectId && r.key.startsWith(prefix));
+    // One date here can touch two dates in the billing time zone.
+    return [day, addDays(day, 1) - 1].every((t) => openToRoutine(this.data, projectId, t, now));
   }
   async tool(source: Source, input: Tool, signal: AbortSignal, connection?: unknown) {
     if (this.restoring) throw Error('Restore in progress. Try again shortly.');

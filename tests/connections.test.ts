@@ -13,7 +13,6 @@ import { receiveUpdate, type Action, type Tool } from '../src/model';
 import { Connections } from '../src/connections';
 import { migrate, schemaVersion } from '../src/migrations';
 import { initialTerms } from '../src/billing-model';
-import { monthStart } from '../src/billing';
 
 function fixture(t: test.TestContext, path = ':memory:') {
   let now = new Date(2026, 11, 14, 14).getTime();
@@ -514,8 +513,6 @@ test('named assistants require approval for concurrent time and cannot make inva
 test('routine add escalates on dates older than 14 days, closed budget periods, or reviewed periods', async (t) => {
   const { call, act, routine, state, answer } = fixture(t);
   const code = routine();
-  const dec = monthStart(new Date(2026, 11, 14, 14).getTime());
-  const nextMonth = monthStart(dec, 1);
   act({
     kind: 'create',
     name: 'Client',
@@ -557,7 +554,7 @@ test('routine add escalates on dates older than 14 days, closed budget periods, 
   act({
     kind: 'reviewBilling',
     projectId: 1,
-    key: `${dec}|${nextMonth}|billable|600|test`,
+    key: '2026-12-01|2027-01-01|billable|600|test',
     decision: 'bill',
   });
   const reviewed = call(code, {

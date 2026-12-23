@@ -1,5 +1,5 @@
 import type { DatabaseSync, StatementSync, SQLInputValue } from 'node:sqlite';
-import { hasBillingTables, readBilling } from './billing-store';
+import { hasBillingTables, readBilling, streamCharges } from './billing-store';
 import type { Data, Entry, Project, Settings } from './model';
 
 const initial: Settings = {
@@ -108,7 +108,8 @@ export function snapshotRows(db: DatabaseSync, order: 'history' | 'id' = 'histor
   const hasOverrides = hasBilling && !!db.prepare('SELECT 1 FROM billing_overrides LIMIT 1').get();
   const select = hasOverrides ? selectEntries : sessions;
   const by = order === 'id' ? 'id' : 'start DESC,id DESC';
-  return { data, entries: streamEntries(db.prepare(select + ' ORDER BY ' + by)), hasOverrides };
+  const entries = streamEntries(db.prepare(select + ' ORDER BY ' + by));
+  return { data, entries, hasOverrides, ...(data.billing?.locks && { charges: streamCharges(db) }) };
 }
 export function readData(db: DatabaseSync, since?: number): Data {
   const { data, hasBilling } = readProfile(db);

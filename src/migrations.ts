@@ -1,6 +1,7 @@
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { saveLocalBackup } from './backups';
+import { adoptZone, createLockTables } from './billing-store';
 import { pruneActivity, requestDigest } from './connections';
 
 // Append steps in order. A release may include any number of schema changes.
@@ -104,6 +105,15 @@ const migrations = [
           WHERE o.id=projects.id
         );
       `);
+    },
+  },
+  {
+    version: 7,
+    apply(db: DatabaseSync) {
+      // Billing days no longer follow the computer's time zone or the current
+      // first day of the week. Billed work keeps a copy of its charges.
+      createLockTables(db);
+      adoptZone(db);
     },
   },
 ];

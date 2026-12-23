@@ -1,5 +1,5 @@
 import { dialog, ipcMain } from 'electron';
-import { dateKey, hasBillableProject } from '../billing';
+import { dateKey, hasBillingIn } from '../billing';
 import { billingQuerySchema, reportExportSchema } from '../billing-model';
 import type { TransferResult } from '../model';
 import type { Context } from './context';
@@ -25,7 +25,7 @@ export function registerReportIpc(ctx: Context) {
     if (state.revision !== revision) return { error: 'The report changed. Try again.' };
     const { trackingOnly: requestedTime, ...query } = reportExportSchema.parse(request);
     // Never expand the export chosen in the window if a policy changes at midnight.
-    const trackingOnly = requestedTime || !hasBillableProject(state, Date.now());
+    const trackingOnly = requestedTime || !hasBillingIn(state, query);
     const hidden = !!state.billing?.hideAmounts;
     ctx.transferring = true;
     try {

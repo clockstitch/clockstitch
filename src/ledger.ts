@@ -1,13 +1,27 @@
 import type { Tracker } from './store';
-import type { Budget } from './billing-model';
-import { budgetPeriod, dateKey, hour, indexPolicies, rounded, price } from './billing';
+import type { BillingData, BillingLock, Budget } from './billing-model';
+import { budgetPeriod, hour, indexPolicies, rounded, price, weekHistory, type Money } from './billing';
+import { calendarFor, type Calendar } from './billing-calendar';
 import { minute } from './duration';
-import { addDays, dayStart, type Data } from './model';
+import type { Data, Entry } from './model';
 
 export type HistoryStore = Pick<Tracker, 'current' | 'entriesBetween'> &
-  Partial<Pick<Tracker, 'trackedUsage'>>;
+  Partial<Pick<Tracker, 'trackedUsage' | 'billedCharges' | 'projectTimes' | 'workDigest'>>;
 export type HistoryRanges = { starts: Map<number, number>; tracked?: Map<number, number> };
-export type LedgerData = Data & { opening?: { day: number; tracked: ReadonlyMap<number, number> } };
+// Saved charges replace the calculation between the instants of their lock.
+// `only` separates the work in one range, to recalculate a lock on its own.
+export type Billed = {
+  charges: BilledCharge[];
+  ids: ReadonlySet<number>;
+  changes?: ReadonlyMap<number, LockChange>;
+  only?: { from: number; until: number };
+};
+// The current calculation minus the billed snapshot.
+export type LockChange = { tracked: number; billable: number; earnings: Money };
+export type LedgerData = Data & {
+  opening?: { day: number; tracked: ReadonlyMap<number, number> };
+  billed?: Billed;
+};
 
 export type Meter = {
   projectId: number;
@@ -36,21 +50,115 @@ export type Charge = Piece & {
   basis?: Budget['basis'];
   status?: 'warn' | 'capped' | 'pending' | 'bill' | 'exclude' | 'reviewed';
   reviewKey?: string;
+  // The lock that holds this charge once it has been marked as billed.
+  billed?: number;
+};
+// `spans` marks a charge for a whole entry that continues on later days.
+export type BilledCharge = Omit<Charge, 'day' | 'reviewKey' | 'billed'> & {
+  lockId: number;
+  date: string;
+  spans: boolean;
 };
 
 // Monitor the full calculated usage even when an agreement caps the hours
 // that can be presented for billing. Pending reviews are a separate hold.
-export function billableHoursMs(row: Charge) {
+export function billableHoursMs(row: Pick<Charge, 'status' | 'eligible' | 'billable'>) {
   return row.status === 'capped' ? row.eligible : row.billable;
+}
+
+// Finished work that carries a charge, including an explicit zero.
+export function completed({ method }: Pick<Charge, 'method'>) {
+  return method === 'entry' || method === 'daily' || method === 'override';
 }
 
 const maxPieces = 500_000;
 
+// Dates and instants can disagree after the billing time zone changes. A lock
+// matters when either its work or its saved dates touch the calculated range.
+export function locksBetween(data: BillingData | undefined, from: number, until: number) {
+  if (!data?.locks) return [];
+  const { parse, addDays } = calendarFor(data.zone);
+  return data.locks.filter(
+    (lock) =>
+      (lock.from < until && lock.until > from) ||
+      (parse(lock.start) < until && addDays(parse(lock.end), 1) > from),
+  );
+}
+type Held = Pick<BillingLock, 'from' | 'until'> & {
+  spans?: Set<number>;
+  continued?: Set<number>;
+};
+// An entry can cross the edge of a lock outside the range. Its remaining part
+// still depends on how that lock charged it.
+export function lockedRange(entries: Entry[], from: number, until: number, now: number) {
+  let first = from,
+    last = until;
+  for (const { start, end } of entries) {
+    if (start < first) first = start;
+    if ((end ?? now) > last) last = end ?? now;
+  }
+  return [first, last] as const;
+}
+function heldRanges(
+  { projects, entries, billing, billed }: LedgerData,
+  from: number,
+  until: number,
+  now: number,
+) {
+  const held = new Map<number, Held[]>();
+  if (!billing?.locks && !billed) return held;
+  const byId = new Map<number, Held>();
+  for (const lock of locksBetween(billing, ...lockedRange(entries, from, until, now))) {
+    // Never quietly recalculate work that has already been billed.
+    if (!billed?.ids.has(lock.id)) throw Error('Billed charges were not loaded.');
+    const range = {
+      from: lock.from,
+      until: lock.until,
+      spans: new Set<number>(),
+      continued: new Set<number>(),
+    };
+    byId.set(lock.id, range);
+    const ranges = held.get(lock.projectId);
+    if (ranges) ranges.push(range);
+    else held.set(lock.projectId, [range]);
+  }
+  for (const { lockId, entryId, spans, method } of billed?.charges ?? []) {
+    if (entryId === undefined) continue;
+    if (spans) byId.get(lockId)?.spans!.add(entryId);
+    else if (method === 'continued') byId.get(lockId)?.continued!.add(entryId);
+  }
+  for (const ranges of held.values()) ranges.sort((a, b) => a.from - b.from);
+  if (billed?.only) {
+    const { from, until } = billed.only;
+    const cuts = [
+      { from, until: from },
+      { from: until, until: Infinity },
+    ];
+    // Real locks come first where they touch a cut.
+    for (const { id } of projects)
+      held.set(
+        id,
+        [...(held.get(id) ?? []), ...cuts].sort((a, b) => a.from - b.from),
+      );
+  }
+  return held;
+}
+
 // A daily subtotal only contains ordinary sessions. Explicit overrides are
 // separate charges, including zero. An entry charge belongs entirely to its
 // starting day, even if later days have a different rate or rounding policy.
-function pieces(data: LedgerData, since: number, until: number, now: number, chargeFrom: number) {
-  const rows: Piece[] = [];
+function pieces(
+  data: LedgerData,
+  since: number,
+  until: number,
+  now: number,
+  chargeFrom: number,
+  cal: Calendar,
+) {
+  const held = heldRanges(data, since, until, now);
+  const rows: (Piece | Charge)[] = [];
+  // Whole entries charged on their first day that continue after it.
+  const spans = new Set<number>();
   const days = new Map<string, Piece>();
   const rules = indexPolicies(data.billing);
   const budgeted = new Set(
@@ -70,9 +178,9 @@ function pieces(data: LedgerData, since: number, until: number, now: number, cha
     let found = calendar.get(day);
     if (!found) {
       found = {
-        key: dateKey(day),
+        key: cal.dateKey(day),
         midnight: day,
-        next: addDays(day, 1),
+        next: cal.addDays(day, 1),
         policies: new Map(),
         periods: {},
       };
@@ -87,7 +195,7 @@ function pieces(data: LedgerData, since: number, until: number, now: number, cha
     const bucket = Math.floor(time / hour);
     const cached = byHour.get(bucket);
     if (cached && time >= cached.midnight && time < cached.next) return cached.midnight;
-    const midnight = dayStart(time);
+    const midnight = cal.dayStart(time);
     byHour.set(bucket, localDay(midnight));
     return midnight;
   }
@@ -100,21 +208,21 @@ function pieces(data: LedgerData, since: number, until: number, now: number, cha
     }
     return terms;
   }
-  for (const entry of data.entries) {
-    const { projectId, start, end, billableMinutes } = entry;
-    // An opening balance includes the completed portion before midnight.
-    // Keep the real entry start for its rounding policy and overrides.
-    const from = data.opening?.tracked.has(projectId)
-      ? data.opening.day
-      : budgeted.has(projectId)
-        ? since
-        : chargeFrom;
-    const stop = end ?? now;
-    if (start >= until || stop <= from || stop <= start) continue;
+  // `length` is the time an entry-scoped charge covers. It is shorter than the
+  // entry only when a lock already billed the rest separately.
+  function divide(
+    { id, projectId, end, billableMinutes }: Entry,
+    start: number,
+    stop: number,
+    from: number,
+    length: number,
+    part?: { manual: boolean; settled: boolean; whole: boolean; index: number },
+  ) {
     const first = calendarDay(start);
     const original = policy(projectId, first);
-    const manual = billableMinutes != null;
-    const atStart = original.billable && (manual || original.rounding.scope === 'entry');
+    const manual = billableMinutes != null && (!part || part.manual);
+    const atStart =
+      part?.settled || (original.billable && (manual || part?.whole || original.rounding.scope === 'entry'));
     for (let day = Math.max(first, from); day < stop && day < until;) {
       if (rows.length >= maxPieces) throw Error('Report range exceeds supported limit.');
       const next = localDay(day).next;
@@ -122,9 +230,9 @@ function pieces(data: LedgerData, since: number, until: number, now: number, cha
         right = Math.min(next, stop),
         tracked = right - left;
       const current = day === first ? original : policy(projectId, day);
-      const part: Piece = {
+      const piece: Piece = {
         projectId,
-        entryId: entry.id,
+        entryId: id,
         day,
         start: left,
         end: right,
@@ -134,18 +242,20 @@ function pieces(data: LedgerData, since: number, until: number, now: number, cha
         rate: null,
         currency: current.currency,
       };
-      if (end === null) part.method = 'running';
-      else if (atStart && day !== first) part.method = 'continued';
+      if (end === null) piece.method = 'running';
+      else if (atStart && (day !== first || part?.settled)) piece.method = 'continued';
       else if (current.billable) {
-        part.rate = current.rate;
+        piece.rate = current.rate;
+        if (atStart && start + length > next) spans.add(id);
         if (manual && atStart) {
-          part.method = 'override';
-          part.billable = billableMinutes * minute;
+          piece.method = 'override';
+          piece.billable = billableMinutes * minute;
         } else if (atStart || current.rounding.scope === 'entry' || current.rounding.mode === 'off') {
-          part.method = 'entry';
-          part.billable = rounded(atStart ? stop - start : tracked, current.rounding);
+          piece.method = 'entry';
+          piece.billable = rounded(atStart ? length : tracked, current.rounding);
         } else {
-          const key = projectId + ':' + day;
+          // Billed work can split a day. Each side needs its own charge.
+          const key = projectId + ':' + day + (part ? ':' + part.index : '');
           const group = days.get(key);
           if (group) {
             group.start = Math.min(left, group.start);
@@ -155,24 +265,104 @@ function pieces(data: LedgerData, since: number, until: number, now: number, cha
             day = next;
             continue;
           }
-          part.method = 'daily';
-          part.groupSize = 1;
-          delete part.entryId;
-          days.set(key, part);
+          piece.method = 'daily';
+          piece.groupSize = 1;
+          delete piece.entryId;
+          days.set(key, piece);
         }
       }
-      rows.push(part);
+      rows.push(piece);
       day = next;
     }
+    return atStart;
   }
-  for (const group of days.values())
-    group.billable = rounded(group.tracked, policy(group.projectId, group.day).rounding);
+  // Calculate only the parts of an entry outside its project's locks. Follow
+  // how each lock charged an entry that crosses its edge, even if the rounding
+  // rules changed since, so no part is billed twice or left out.
+  function divideAround(entry: Entry, ranges: Held[], from: number, stop: number) {
+    const { id } = entry;
+    let { start } = entry;
+    let settled = false,
+      manual = true;
+    for (const [index, lock] of ranges.entries()) {
+      if (lock.until <= start) continue;
+      if (lock.from >= stop) break;
+      if (lock.from > start) {
+        const whole = !!lock.continued?.has(id);
+        const length = whole || !lock.continued ? stop - start : lock.from - start;
+        const charged = divide(entry, start, lock.from, from, length, { manual, settled, whole, index });
+        if (!lock.spans) settled = charged;
+      }
+      settled ||= !!lock.spans?.has(id);
+      manual = false;
+      start = lock.until;
+    }
+    if (start < stop)
+      divide(entry, start, stop, from, stop - start, {
+        manual,
+        settled,
+        whole: false,
+        index: ranges.findIndex((lock) => lock.from >= stop),
+      });
+  }
+  for (const entry of data.entries) {
+    const { projectId, start, end } = entry;
+    // An opening balance includes the completed portion before midnight.
+    // Keep the real entry start for its rounding policy and overrides.
+    const from = data.opening?.tracked.has(projectId)
+      ? data.opening.day
+      : budgeted.has(projectId)
+        ? since
+        : chargeFrom;
+    const stop = end ?? now;
+    if (start >= until || stop <= from || stop <= start) continue;
+    const ranges = held.get(projectId);
+    if (ranges) divideAround(entry, ranges, from, stop);
+    else divide(entry, start, stop, from, stop - start);
+  }
+  // Round a day once. Work after a lock only adds what the whole day's
+  // rounding has not charged yet.
+  const partial = new Map<string, { tracked: number; billable: number }>();
+  for (const saved of data.billed?.charges ?? []) {
+    const day = cal.parse(saved.date);
+    if (day < since || day >= until) continue;
+    const charge: Charge & Partial<BilledCharge> = { ...saved, day, billed: saved.lockId };
+    delete charge.lockId;
+    delete charge.date;
+    delete charge.spans;
+    rows.push(charge);
+    if (charge.method !== 'daily') continue;
+    const key = charge.projectId + ':' + day;
+    const prior = partial.get(key) ?? { tracked: 0, billable: 0 };
+    prior.tracked += charge.tracked;
+    prior.billable += charge.billable;
+    partial.set(key, prior);
+  }
+  const split: Piece[] = [];
+  for (const group of days.values()) {
+    if (held.has(group.projectId)) split.push(group);
+    else group.billable = rounded(group.tracked, policy(group.projectId, group.day).rounding);
+  }
+  for (const group of split.sort((a, b) => a.start - b.start)) {
+    const key = group.projectId + ':' + group.day;
+    const prior = partial.get(key) ?? { tracked: 0, billable: 0 };
+    prior.tracked += group.tracked;
+    const total = rounded(prior.tracked, policy(group.projectId, group.day).rounding);
+    group.billable = Math.max(0, total - prior.billable);
+    prior.billable += group.billable;
+    partial.set(key, prior);
+  }
+  // The time zone may have changed since a charge was billed. Its date decides.
   return {
-    rows: rows.sort((a, b) => a.end - b.end || a.start - b.start || a.projectId - b.projectId),
+    rows: rows.sort(
+      (a, b) => a.day - b.day || a.end - b.end || a.start - b.start || a.projectId - b.projectId,
+    ),
     policy,
     calendarDay,
     localDay,
-    days,
+    spans,
+    dailyTracked: (id: number, day: number) =>
+      (partial.get(id + ':' + day) ?? days.get(id + ':' + day))?.tracked ?? 0,
   };
 }
 
@@ -190,7 +380,12 @@ function before(rows: Balance[], day: number) {
   }
   return rows[low - 1] ?? empty;
 }
-function account(row: Piece, meter: Meter | undefined, decisions: Map<string, string>): Charge {
+function account(
+  row: Piece,
+  meter: Meter | undefined,
+  decisions: Map<string, string>,
+  dateKey: Calendar['dateKey'],
+): Charge {
   const line: Charge = { ...row, eligible: row.billable, amount: null, over: 0 };
   if (row.method === 'running') return line;
   if (meter) {
@@ -199,7 +394,7 @@ function account(row: Piece, meter: Meter | undefined, decisions: Map<string, st
       from,
       until,
       used,
-      budget: { minutes, basis, overage },
+      budget: { minutes, basis, overage, period },
     } = meter;
     const remaining = Math.max(0, minutes * minute - used);
     line.over = Math.max(0, row[basis] - remaining);
@@ -210,12 +405,13 @@ function account(row: Piece, meter: Meter | undefined, decisions: Map<string, st
       else {
         // A correction or a change in the excess must never implicitly
         // approve new work using an old decision.
+        // Calendar dates keep the decision when the computer's time zone
+        // changes. The start and end are instants in any time zone.
         const key = [
-          from,
-          until,
+          ...(period === 'lifetime' ? [period, period] : [dateKey(from), dateKey(until)]),
           basis,
           minutes,
-          row.day,
+          dateKey(row.day),
           row.entryId ?? 'day',
           row.start,
           row.end,
@@ -243,7 +439,16 @@ function account(row: Piece, meter: Meter | undefined, decisions: Map<string, st
   return line;
 }
 export function ledger(data: LedgerData, from: number, until: number, now: number, chargeFrom = from) {
-  const { rows, policy, calendarDay, localDay, days } = pieces(data, from, until, now, chargeFrom);
+  const calendar = calendarFor(data.billing?.zone);
+  const week = weekHistory(data);
+  const { rows, policy, calendarDay, localDay, dailyTracked, spans } = pieces(
+    data,
+    from,
+    until,
+    now,
+    chargeFrom,
+    calendar,
+  );
   const balances = new Map<number, Balance[]>();
   const decisions = new Map(data.billing?.reviews.map((r) => [r.projectId + ':' + r.key, r.decision]));
   const result: Charge[] = [];
@@ -254,8 +459,8 @@ export function ledger(data: LedgerData, from: number, until: number, now: numbe
     const { next, periods } = localDay(day);
     const period =
       budget.period === 'custom'
-        ? budgetPeriod(budget, asOf, data.settings.sundayStart)
-        : (periods[budget.period] ??= budgetPeriod(budget, asOf, data.settings.sundayStart));
+        ? budgetPeriod(budget, asOf, week, calendar)
+        : (periods[budget.period] ??= budgetPeriod(budget, asOf, week, calendar));
     if (!period) return;
     const history = balances.get(projectId) ?? [];
     const end = before(history, next);
@@ -265,7 +470,10 @@ export function ledger(data: LedgerData, from: number, until: number, now: numbe
   }
   for (const row of rows) {
     // Older work contributes to usage but needs no amounts or review keys.
-    if (row.day >= chargeFrom) result.push(account(row, meter(row.projectId, row.day), decisions));
+    if (row.day >= chargeFrom)
+      result.push(
+        'billed' in row ? row : account(row, meter(row.projectId, row.day), decisions, calendar.dateKey),
+      );
     if (row.method === 'running') continue;
     const history = balances.get(row.projectId) ?? [];
     const last = history.at(-1) ?? empty;
@@ -287,7 +495,9 @@ export function ledger(data: LedgerData, from: number, until: number, now: numbe
         .filter(({ day }) => day >= from && day <= asOf)
         .map((row) => ({ day: row.day, used: row[basis] - prior }));
     },
-    dailyTracked: (id: number, day: number) => days.get(id + ':' + day)?.tracked ?? 0,
+    dailyTracked,
+    spans,
+    calendar,
   };
 }
 
@@ -325,7 +535,7 @@ export function historyEntries(
 
 // The epoch can fall partway through a local calendar day. The ledger
 // counts days starting on or after the period boundary.
-export function trackedStart(from: number) {
+export function trackedStart(from: number, { dayStart, addDays }: Calendar) {
   const midnight = dayStart(from);
   return midnight < from ? addDays(midnight, 1) : from;
 }
@@ -339,6 +549,9 @@ export function historyStart(
   ranges?: HistoryRanges,
 ) {
   const { starts, tracked } = ranges ?? {};
+  const calendar = calendarFor(data.billing?.zone);
+  const week = weekHistory(data);
+  const billed = new Set(data.billing?.locks?.map((lock) => lock.projectId));
   let first = from;
   const ending = new Map<number, number>();
   for (const {
@@ -347,24 +560,25 @@ export function historyStart(
     terms: { budget },
   } of data.billing?.policies.toSorted((a, b) => b.effective.localeCompare(a.effective)) ?? []) {
     const end = ending.get(projectId) ?? until;
-    const start = Date.parse(effective + 'T00:00:00');
+    const start = calendar.parse(effective);
     ending.set(projectId, start);
     if (!budget || end <= from) continue;
     const at = Math.max(from, start);
     if (at >= until) continue;
-    const period = budgetPeriod(budget, at, data.settings.sundayStart);
+    const period = budgetPeriod(budget, at, week, calendar);
     if (period) {
       if (
         tracked &&
         budget.basis === 'tracked' &&
+        !billed.has(projectId) &&
         period.from < from &&
         data.since !== undefined &&
         period.from < data.since
       ) {
-        tracked.set(projectId, trackedStart(period.from));
+        tracked.set(projectId, trackedStart(period.from, calendar));
         continue;
       }
-      const since = dayStart(period.from);
+      const since = calendar.dayStart(period.from);
       first = Math.min(first, since);
       if (starts && since < (starts.get(projectId) ?? from)) starts.set(projectId, since);
     }

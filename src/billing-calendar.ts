@@ -63,7 +63,9 @@ function zoneCalendar(timeZone: string): Calendar {
   });
   function offset(t: number) {
     const [month, day, year, h, m, s] = format.format(t).match(/\d+/g)!.map(Number);
-    return utc(year, month - 1, day) * msPerDay + ((h * 60 + m) * 60 + s) * 1000 - Math.floor(t / 1000) * 1000;
+    return (
+      utc(year, month - 1, day) * msPerDay + ((h * 60 + m) * 60 + s) * 1000 - Math.floor(t / 1000) * 1000
+    );
   }
   const starts = new Map<number, number>();
   function midnight(date: number) {
@@ -181,8 +183,8 @@ export function weekTurns(changes: WeekChange[], calendar: Calendar) {
     const day = calendar.parse(effective);
     const start = calendar.weekStart(day, sunday);
     const from = start === day ? day : calendar.addDays(start, 7);
-    // A change that never took effect leaves no period behind.
-    while (turns.at(-1)!.from >= from) turns.pop();
+    // A change replaced before its first week leaves no period behind.
+    while (turns.at(-1)!.from >= day) turns.pop();
     if (turns.at(-1)!.sunday !== sunday) turns.push({ from, sunday });
   }
   return turns;

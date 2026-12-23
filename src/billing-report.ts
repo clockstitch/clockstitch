@@ -1,25 +1,21 @@
+import { credit, interval, indexPolicies, price, type Money, type Period } from './billing';
+import { calendarFor, type Calendar } from './billing-calendar';
+import { loadBilled } from './billing-locks';
 import {
-  dateKey,
-  credit,
-  interval,
-  monthStart,
-  indexPolicies,
-  price,
-  type Money,
-  type Period,
-} from './billing';
-import {
+  completed,
   ledger,
   historyEntries,
   historyStart,
   billableHoursMs,
+  locksBetween,
   type Charge,
   type HistoryStore,
   type HistoryRanges,
   type LedgerData,
+  type LockChange,
   type Meter,
 } from './ledger';
-import { addDays, dayStart, summary, type Data } from './model';
+import { summary, type Data } from './model';
 import { minute } from './duration';
 
 export type BillingQuery = { day: number; period: Period };
@@ -45,6 +41,8 @@ type Contribution = { tracked: number; billable?: number; earnings: Money };
 export type ChartPoint = Pick<Totals, 'tracked' | 'billable' | 'earnings'> & {
   byProject: Record<number, Contribution>;
 };
+// `change` is set when the entries behind the lock were edited afterwards.
+export type BilledPeriod = { id: number; start: string; end: string; created: number; change?: LockChange };
 export type ProjectSummary = Totals & {
   projectId: number;
   rates: { rate: number | null; currency: string }[];
@@ -55,6 +53,9 @@ export type ProjectSummary = Totals & {
   continued: boolean;
   count: number;
   days: { day: number; billable: number; tracked: number }[];
+  // Present once part of the period has been marked as billed, along with the
+  // finished charges that have not.
+  billed?: { periods: BilledPeriod[]; open: { count: number; billable: number; earnings: Money } };
 };
 export type BudgetPace = Meter & { days: { day: number; used: number }[] };
 export type BillingReport = {
@@ -70,10 +71,10 @@ export type BillingReport = {
   projection?: Money;
   missingFutureRate?: boolean;
   entries: Record<number, Charge>;
+  // Present when billing uses another time zone than this computer. All other
+  // days are midnights on this computer. These are the instants they stand for.
+  zone?: { from: number; until: number; today: number };
 };
-function completed(r: Charge) {
-  return r.method === 'entry' || r.method === 'daily' || r.method === 'override';
-}
 function addChartTotals(t: Contribution, r: Charge) {
   t.tracked += r.tracked;
   if (completed(r)) t.billable = (t.billable ?? 0) + billableHoursMs(r);
@@ -104,11 +105,12 @@ function forecast(
   totals: Totals,
   now: number,
   until: number,
-  meter: ReturnType<typeof ledger>['meter'],
+  { meter, calendar }: Pick<ReturnType<typeof ledger>, 'meter' | 'calendar'>,
 ) {
+  const { addDays, dateKey, dayStart } = calendar;
   const earnings = { ...totals.earnings };
   let missingFutureRate = false;
-  const elapsed = new Date(now).getDate();
+  const elapsed = Number(dateKey(now).slice(-2));
   const policies = indexPolicies(data.billing);
   const archived = new Set(data.projects.filter((p) => p.archived).map((p) => p.id));
   const remaining = [];
@@ -151,9 +153,10 @@ export function reportWindow(
   purpose: Purpose = 'report',
   ranges?: HistoryRanges,
 ) {
-  const { from, until } = interval(day, period, data.settings.sundayStart);
+  const calendar = calendarFor(data.billing?.zone);
+  const { from, until } = interval(calendar.fromLocal(day), period, data.settings.sundayStart, calendar);
   // Only the on-screen monthly trend needs the preceding five months.
-  const chargeFrom = purpose === 'report' && period === 'month' ? monthStart(from, -5) : from;
+  const chargeFrom = purpose === 'report' && period === 'month' ? calendar.monthStart(from, -5) : from;
   return {
     from,
     until,
@@ -163,11 +166,38 @@ export function reportWindow(
 }
 export function reportRows(data: LedgerData, query: BillingQuery, now: number, purpose: Purpose = 'report') {
   const { from, until, first, chargeFrom } = reportWindow(data, query, purpose);
-  const { rows, meter, usageByDay } = ledger(data, first, until, now, chargeFrom);
-  return { from, until, rows, meter, usageByDay };
+  return { from, until, ...ledger(data, first, until, now, chargeFrom) };
+}
+
+// Hand dates to the window as its own midnights, so labels, charts and
+// navigation keep working in any billing time zone.
+export function localMeter<T extends Meter>(meter: T, { toLocal }: Calendar): T {
+  return { ...meter, from: toLocal(meter.from), until: toLocal(meter.until) };
+}
+function localize(view: BillingReport, rows: Charge[], now: number, calendar: Calendar): BillingReport {
+  const { toLocal } = calendar;
+  const local = <T extends { day: number }>(item: T) => ({ ...item, day: toLocal(item.day) });
+  // Reviews, entries and daily totals share these rows.
+  for (const row of rows) row.day = toLocal(row.day);
+  const { from, until } = view;
+  return {
+    ...view,
+    from: toLocal(from),
+    until: toLocal(until),
+    zone: { from, until, today: toLocal(calendar.dayStart(now)) },
+    trend: view.trend.map((point) => ({ ...point, month: toLocal(point.month) })),
+    week: view.week.map(local),
+    budgets: view.budgets.map((pace) => ({ ...localMeter(pace, calendar), days: pace.days.map(local) })),
+    projects: view.projects.map((item) => ({
+      ...item,
+      ...(item.meter && { meter: localMeter(item.meter, calendar) }),
+      days: item.days.map(local),
+    })),
+  };
 }
 export function report(data: LedgerData, query: BillingQuery, now: number): BillingReport {
-  const { from, until, rows, meter, usageByDay } = reportRows(data, query, now);
+  const { from, until, rows, meter, usageByDay, calendar } = reportRows(data, query, now);
+  const { addDays, monthStart, parse } = calendar;
   const { counts, elapsed } = summary(data.entries, from, until, now);
   const totals = blank();
   const byProject = new Map<number, ProjectSummary>();
@@ -195,6 +225,32 @@ export function report(data: LedgerData, query: BillingQuery, now: number): Bill
       : [];
   const entries: Record<number, Charge> = {};
   const asOf = Math.max(from, Math.min(until - 1, now));
+  function summarize(projectId: number) {
+    const project: ProjectSummary = {
+      ...blank(),
+      projectId,
+      meter: meter(projectId, asOf),
+      rates: [],
+      overages: [],
+      continued: false,
+      count: counts.get(projectId) ?? 0,
+      days: [],
+    };
+    byProject.set(projectId, project);
+    return project;
+  }
+  const last = addDays(until, -1);
+  const shown = new Set(data.billing?.locks && rows.map((r) => (r.day >= from ? r.billed : undefined)));
+  for (const lock of data.billing?.locks ?? []) {
+    if (parse(lock.start) > last || parse(lock.end) < from) continue;
+    const change = data.billed?.changes?.get(lock.id);
+    // Show a project whose billed work was removed or added on another day.
+    if (!change && !shown.has(lock.id)) continue;
+    const project = byProject.get(lock.projectId) ?? summarize(lock.projectId);
+    project.billed ??= { periods: [], open: { count: 0, billable: 0, earnings: {} } };
+    const { id, start, end, created } = lock;
+    project.billed.periods.push({ id, start, end, created, ...(change && { change }) });
+  }
   for (const r of rows) {
     const point = trend.findLast((t) => t.month <= r.day) ?? byDay.get(r.day);
     if (point) {
@@ -210,20 +266,7 @@ export function report(data: LedgerData, query: BillingQuery, now: number): Bill
     )
       entries[r.entryId] = r;
     const { projectId } = r;
-    let project = byProject.get(projectId);
-    if (!project) {
-      project = {
-        ...blank(),
-        projectId,
-        meter: meter(projectId, asOf),
-        rates: [],
-        overages: [],
-        continued: false,
-        count: counts.get(projectId) ?? 0,
-        days: [],
-      };
-      byProject.set(projectId, project);
-    }
+    const project = byProject.get(projectId) ?? summarize(projectId);
     if (query.period === 'day' && r.method === 'daily') project.daily = r;
     if (r.method === 'continued') project.continued = true;
     if (r.over) project.overages.push(r);
@@ -238,6 +281,12 @@ export function report(data: LedgerData, query: BillingQuery, now: number): Bill
     current.billable += billableHoursMs(r);
     add(project, r);
     add(totals, r);
+    if (project.billed && r.billed === undefined && completed(r)) {
+      const { open } = project.billed;
+      open.count++;
+      open.billable += billableHoursMs(r);
+      if (r.amount !== null) credit(open.earnings, r.currency, r.amount);
+    }
   }
   const projects = [...byProject.values()].sort((a, b) => b.tracked - a.tracked || a.projectId - b.projectId);
   // Include unused budgets without adding zero-hour projects to the report.
@@ -252,9 +301,9 @@ export function report(data: LedgerData, query: BillingQuery, now: number): Bill
   }
   const projected =
     query.period === 'month' && from === monthStart(now)
-      ? forecast(data, projects, totals, now, until, meter)
+      ? forecast(data, projects, totals, now, until, { meter, calendar })
       : undefined;
-  return {
+  const view: BillingReport = {
     at: now,
     from,
     until,
@@ -267,13 +316,34 @@ export function report(data: LedgerData, query: BillingQuery, now: number): Bill
     entries,
     elapsed,
   };
+  return calendar.zoned ? localize(view, rows, now, calendar) : view;
+}
+// Load a range of billing dates for marking work as billed.
+export function loadDates(store: HistoryStore, dates: { from: string; to: string }, now: number) {
+  const data = store.current();
+  const { addDays, dateKey, parse } = calendarFor(data.billing?.zone);
+  if (dates.from > dates.to || dates.to > dateKey(now)) throw Error('Choose dates through today.');
+  const from = parse(dates.from),
+    until = addDays(parse(dates.to), 1);
+  const starts = new Map<number, number>();
+  const first = historyStart(data, from, until, { starts });
+  const entries = historyEntries(store, data, { first, visible: from, until, starts });
+  const loaded: LedgerData = { ...data, entries };
+  return { from, until, data: { ...loaded, billed: loadBilled(store, loaded, first, until, now) } };
 }
 export function loadPeriod(
   store: HistoryStore,
   query: BillingQuery,
   purpose: Purpose = 'report',
+  now = Date.now(),
 ): LedgerData {
   const data = store.current();
+  const period = loadEntries(store, data, query, purpose);
+  if (purpose === 'tracking' || !data.billing?.locks) return period;
+  const { from, until, first } = reportWindow(data, query, purpose);
+  return { ...period, billed: loadBilled(store, period, first, until, now, { from, until }) };
+}
+function loadEntries(store: HistoryStore, data: Data, query: BillingQuery, purpose: Purpose): LedgerData {
   const starts = new Map<number, number>();
   const tracked = query.period === 'day' && store.trackedUsage ? new Map<number, number>() : undefined;
   const { first, until, chargeFrom } = reportWindow(data, query, purpose, { starts, tracked });
@@ -282,7 +352,10 @@ export function loadPeriod(
     visible: chargeFrom,
     until,
     starts,
-    visibleOnly: query.period === 'day' || purpose === 'export',
+    // A project can still have billed charges after its entries were deleted.
+    visibleOnly:
+      (query.period === 'day' || purpose === 'export') &&
+      !locksBetween(data.billing, chargeFrom, until).length,
   });
   // Day reports never plot earlier days. Bring forward only the elapsed
   // time of projects visible today. Week and month charts need daily detail.
