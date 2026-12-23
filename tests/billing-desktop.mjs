@@ -206,6 +206,8 @@ try {
   await point(75).click();
   await point(50).click();
   const sendDesktop = dialog.getByLabel('Send desktop alerts');
+  assert.equal(await sendDesktop.isChecked(), true, 'A new budget starts with desktop alerts');
+  await sendDesktop.uncheck();
   assert.equal(await dialog.getByRole('button', { name: 'Test alert' }).count(), 0);
   await app.evaluate(({ ipcMain, shell }) => {
     ipcMain.removeHandler('check-alert-permission');
@@ -804,6 +806,14 @@ try {
     assert.ok(await shortcut.evaluate((el) => document.activeElement === el));
   }
   await go('Reports');
+  // An alert is only sent once. It outlasts the usual toast and page changes.
+  const notice = p.locator('.budget-notice');
+  assert.match(await notice.innerText(), /Budget alerts for 2 projects/);
+  await p.waitForTimeout(4000);
+  assert.match(await notice.innerText(), /Budget alerts for 2 projects/);
+  await audit('Budget alert');
+  await go('Dismiss budget alert');
+  await notice.waitFor({ state: 'detached' });
   if (offset) await p.getByTitle('Previous month').click();
   await go('Review overages');
   await p.locator('.review-line:visible').first().waitFor();
@@ -873,31 +883,36 @@ try {
   assert.ok((await directoryBox()).x >= desktopTrend.x + desktopTrend.width, 'Keep desktop side by side');
 
   // Keep the controls under the pointer when switching periods or leaving a date field.
-  const reportControls = async () => {
+  const reportControls = async (billed) => {
     await p.locator('.billing-totals').waitFor();
-    return p.locator('.report-toolbar').evaluate((bar) => {
+    // Dates from before anything was billable have no amounts to hide.
+    assert.equal(await p.locator('.privacy-control').count(), billed ? 1 : 0);
+    return p.locator('.report-toolbar').evaluate((bar, billed) => {
       const bounds = bar.getBoundingClientRect();
-      return ['h1', '.picker > .iconbutton', '.seg', '.privacy-control', '.outline'].map((selector) => {
+      const controls = ['h1', '.picker > .iconbutton', '.seg', '.outline'];
+      return [...controls, ...(billed ? ['.privacy-control'] : [])].map((selector) => {
         const rect = bar.querySelector(selector).getBoundingClientRect();
         if (rect.right > bounds.right + 1 || rect.left < bounds.left - 1)
           throw Error(selector + ' outside report header');
         return [rect.x, rect.y - bounds.y, bounds.height].map(Math.round);
       });
-    });
+    }, billed);
   };
-  for (const width of [1056, 900, 901, 680, 404, 1024]) {
-    await p.setViewportSize({ width, height: 720 });
-    await go('Month');
-    const monthControls = await reportControls();
-    await p.getByLabel('Choose month', { exact: true }).focus();
-    assert.deepEqual(await reportControls(), monthControls, 'Month field focus at ' + width);
-    for (const name of ['Week', 'Day']) {
-      await go(name);
-      await p.getByRole('button', { name, exact: true, pressed: true }).waitFor();
-      assert.deepEqual(await reportControls(), monthControls, name + ' controls at ' + width);
-    }
+  for (const billed of [true, false]) {
     // Include a week long enough to display two years and the return-to-current shortcut.
-    if (width === 1056) await chooseDay.fill('2024-12-30');
+    if (!billed) await chooseDay.fill('2024-12-30');
+    for (const width of [1056, 900, 901, 680, 404, 1024]) {
+      await p.setViewportSize({ width, height: 720 });
+      await go('Month');
+      const monthControls = await reportControls(billed);
+      await p.getByLabel('Choose month', { exact: true }).focus();
+      assert.deepEqual(await reportControls(billed), monthControls, 'Month field focus at ' + width);
+      for (const name of ['Week', 'Day']) {
+        await go(name);
+        await p.getByRole('button', { name, exact: true, pressed: true }).waitFor();
+        assert.deepEqual(await reportControls(billed), monthControls, name + ' controls at ' + width);
+      }
+    }
   }
   await go('Today');
   await p.setViewportSize({ width: 1040, height: 840 });
@@ -1091,6 +1106,9 @@ try {
   await styleSelect.selectOption('bars');
   await p.locator('.stacked-bar').first().waitFor();
   await styleSelect.selectOption('lines');
+  // Alerts from the projects added above take space until they are dismissed.
+  if (await notice.count()) await go('Dismiss budget alert');
+  await notice.waitFor({ state: 'detached' });
   await snap('multi-currency-compact');
   const multiCurrencyTrend = await trendBox();
   assert.ok(multiCurrencyTrend.y + multiCurrencyTrend.height <= smallWindow.height);
@@ -1534,12 +1552,16 @@ try {
   assert.equal(await p.getByText('No time tracked in this period').count(), 0);
   assert.equal(await p.locator('.project-table .billing-project,.share-ring').count(), 0);
   await go('6-month trend');
+  // Nothing was billable yet, so only tracked time can be plotted here.
+  assert.equal(await p.getByRole('button', { name: 'Billable', exact: true }).count(), 0);
+  await p.getByRole('button', { name: 'Export time CSV', exact: true }).waitFor();
+  await assertPicked('Lines');
+  await go('This month');
   await assertPicked('Billable');
   await assertPicked('Lines');
   await go('Compare hours');
   await go('Bars');
   assert.equal(await p.locator('.trend-bars').count(), 6);
-  await go('This month');
   await selectedMonth.waitFor();
   console.log(
     'Report graphs, table sorting, price privacy, project selection, threshold dates and currency separation passed.',

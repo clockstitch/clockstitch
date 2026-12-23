@@ -344,6 +344,39 @@ try {
   await close();
   await go('Timeline');
   await checkTime('timeline');
+  // The dates that were billed keep their amounts after billing is turned off
+  // or the project is archived. Everything else stays free of billing.
+  const pastBilling = async () => {
+    await go('Reports');
+    for (const period of ['Day', 'Week', 'Month']) {
+      await go(period);
+      if (period === 'Day') await p.getByLabel('Choose day', { exact: true }).fill(day);
+      await p.locator('.billing-totals').filter({ hasText: '210.00 USD' }).waitFor();
+      await button('Export billing CSV').waitFor();
+    }
+    await go('Projects');
+  };
+  await pastBilling();
+  await checkTime('projects-after-billing');
+  const setArchived = async (archived) => {
+    const reply = await p.evaluate(async (archived) => {
+      const api = window.clockstitch;
+      const result = await api.dispatch((await api.get()).revision, { kind: 'archive', id: 1, archived });
+      return { ...result, revision: (await api.get()).revision };
+    }, archived);
+    assert.equal(reply.error, undefined);
+    await p.locator('[data-revision="' + reply.revision + '"]').waitFor();
+  };
+  await setArchived(true);
+  await pastBilling();
+  await setArchived(false);
+  // Without billable terms on those dates, reports are about time only again.
+  await edit();
+  await go('Billing');
+  await dialog.getByLabel('Apply changes from').fill(day);
+  await dialog.getByLabel('Billable project').uncheck();
+  await go('Save');
+  await close();
   await go('Reports');
   await go('Day');
   await p.getByLabel('Choose day', { exact: true }).fill(day);

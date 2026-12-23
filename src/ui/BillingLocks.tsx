@@ -84,6 +84,7 @@ export function BilledStatus({
     for (const [code, amount] of Object.entries(item.open.earnings))
       earnings[code] = (earnings[code] ?? 0) + amount;
   }
+  // The totals above already show the amounts until part of them is billed.
   return (
     <div className="spread billed-status" tabIndex={-1}>
       <p>
@@ -91,7 +92,8 @@ export function BilledStatus({
         <strong>{!open.length ? 'Billed' : marked ? 'Partly billed' : 'Not billed yet'}</strong>
         <span>
           {open.length
-            ? openTotals({ count: open.length, billable, earnings }, showMoney) + (marked ? ' left' : '')
+            ? openTotals({ count: open.length, billable, earnings }, showMoney && marked) +
+              (marked ? ' left' : '')
             : 'All finished billable work in this period is marked as billed.'}
         </span>
       </p>
@@ -147,7 +149,7 @@ export function BilledDetails({
           <small>
             {periods.length ? 'Left to bill' : 'Not billed yet'} · {openTotals(open, showMoney)}
           </small>
-          <button className="outline" aria-label={'Mark ' + project.name + ' as billed'} onClick={mark}>
+          <button className="outline" aria-label={'Mark as billed, ' + project.name} onClick={mark}>
             Mark as billed
           </button>
         </div>
