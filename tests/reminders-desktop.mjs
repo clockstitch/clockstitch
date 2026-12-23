@@ -182,12 +182,10 @@ try {
   const folder = resolve('plugins/clockstitch');
   const [published] = JSON.parse(await readFile(join(folder, 'hooks/hooks.json'), 'utf8')).hooks.Stop[0]
     .hooks;
-  const plugin = (shell) => ({
-    ...published,
-    shell,
-    command: published.command.replaceAll('${CLAUDE_PLUGIN_ROOT}', folder.replaceAll('\\', '/')),
-  });
+  const plugin = (shell) => ({ ...published, shell });
+  // Run the published command unchanged. Claude Code also gives hooks the plugin folder in this variable.
   const options = {
+    CLAUDE_PLUGIN_ROOT: folder.replaceAll('\\', '/'),
     CLAUDE_PLUGIN_OPTION_PROFILE: profile,
     CLAUDE_PLUGIN_OPTION_HELPER: helper.replaceAll(process.platform === 'win32' ? "''" : "'\\''", "'"),
   };
