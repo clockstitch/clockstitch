@@ -56,9 +56,9 @@ test('a real MCP client can use, lose and regain the bundled connector', { timeo
         name: 'fast-progress',
         setup: (b) =>
           b.onLoad({ filter: /[\\/]approval\.ts$/ }, ({ path }) => {
-            // An instrumented source has a counter before the value.
-            const contents = readFileSync(path, 'utf8').replace(/(progressMs = .*?)10_000/, '$140');
-            assert.match(contents, /progressMs = .*?\b40\b/);
+            // Instrumented source has other spacing and a counter before the value.
+            const contents = readFileSync(path, 'utf8').replace(/(\bprogressMs\s*=[^;]*?)10_000/, '$140');
+            assert.match(contents, /\bprogressMs\s*=[^;]*\b40\b/);
             return { contents, loader: 'ts' };
           }),
       },
