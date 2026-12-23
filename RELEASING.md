@@ -60,6 +60,10 @@ No PR title convention or label is required. For a user-facing highlight, add on
 
 For changes without a highlight, Git supplies up to ten recent first-parent commit titles touching `src/` or `assets/` since the previous release source. A comparison link covers every change, including dependencies, packaging and CI. Mention important changes outside those directories explicitly in the changelog. The preview and published notes share the installation instructions, signing warning, screenshots and test link.
 
+#### Copy the notes back to main
+
+Publishing writes the release notes and highlight history only to the tagged tree. Afterwards, the **Prepare release notes for main** job pushes a `release-notes/vX.Y.Z` branch and links a pull request for you to open in its summary. Review and merge it so main stops listing shipped changes as unreleased. If the job fails, run `npm run release:sync` on a branch from an up-to-date main with all tags fetched, then open the PR yourself.
+
 ### Approval and credentials
 
 Maintain the `release` environment with only the `main` branch allowed, the release owner as required reviewer and administrator bypass disabled. Allow self-review so the owner can approve their own merge. Store the PEM as the environment secret `CLOCKSTITCH_UPDATE_PRIVATE_KEY`. For an encrypted PEM, also set `CLOCKSTITCH_PUBLISH_PASSPHRASE`. Keep a secure offline recovery copy. Only the approved publisher step receives those values. It runs without installing dependencies or writing a key file. This signs the update manifest. Windows and Apple signing remain separate.
