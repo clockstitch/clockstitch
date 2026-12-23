@@ -1291,13 +1291,12 @@ export function Settings({ ui }: { ui: UI }) {
                 Copy diagnostics
               </button>
             </Setting>
-            {diagnostics && (
-              <div role={diagnostics === 'failed' ? 'alert' : 'status'}>
-                {diagnostics === 'failed'
-                  ? 'Could not copy diagnostics. Try again.'
-                  : 'Diagnostics copied. Read the text before you share it.'}
-              </div>
-            )}
+            <div className="error" role="alert">
+              {diagnostics === 'failed' ? 'Could not copy diagnostics. Try again.' : ''}
+            </div>
+            <div className="on" role="status">
+              {diagnostics === 'copied' ? 'Diagnostics copied. Read the text before you share it.' : ''}
+            </div>
           </section>
           <section aria-labelledby="connections">
             <h2 tabIndex={-1} id="connections">

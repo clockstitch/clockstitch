@@ -227,7 +227,7 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
             </strong>
           </div>
           {status.damaged && (
-            <div className="stack note" role="alert">
+            <div className="backup-damage" role="alert">
               <p>
                 Clockstitch can’t read part of its database, so it has stopped making backups. Restore a
                 recent backup to fix this. You can review it first. Clockstitch keeps the damaged files in a
