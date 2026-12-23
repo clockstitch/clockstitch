@@ -20,9 +20,9 @@ Find the copy in [**Settings → Manage backups**](../screenshots/backups.png). 
 
 Select the pencil beside a running timer to change its project, start or note. If you forgot to stop it, enter the time under **Stopped at** to finish it there. **Discard timer** removes it after telling you how much time you’ll lose. You can’t move it to a project that already has a running timer.
 
-To add a note without opening the editor, select **Add note** under the project in Timers or the mini timer. Press Enter to save or Escape to cancel. Stopping the timer saves the note.
+To add a note without opening the editor, select **Add note** under the project in Timers or the mini timer. Press Enter to save or Escape to cancel. Stopping the timer in the same window saves the note. An unsaved note stays while you visit other pages.
 
-If you close a form with unsaved changes, Clockstitch asks before discarding them. If an entry changes elsewhere while you’re editing it, choose **Keep my edits** or **Load new values**.
+If you close a form with unsaved changes, or archive a project while editing it, Clockstitch asks before discarding them. If an entry changes elsewhere while you’re editing it, choose **Keep my edits** or **Load new values**.
 
 ### Time away from the computer
 
@@ -46,7 +46,7 @@ Choose **Search** in **Time entries**. Every word you type must appear in the no
 
 ## Set your clock and shortcuts
 
-**Settings → Clock** follows your computer or uses a 12-hour or 24-hour clock in the app. In **Add time**, choose **Set end time** to fill in the duration. An end earlier than the start means the next day.
+**Settings → Clock** follows your computer or uses a 12-hour or 24-hour clock in the app. In **Add time**, choose **Set end time** to enter when you finished. With a start time, it fills in the duration. With a duration, it moves the suggested start. An end earlier than the start means the next day.
 
 **Settings → Mini timer shortcut** opens the mini timer from any app. It starts off and needs at least two modifier keys and another key. If another app already uses the keys, Clockstitch asks you to choose different ones. **Help → Keyboard shortcuts** lists every shortcut.
 

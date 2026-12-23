@@ -45,6 +45,8 @@ Run `npm run build` before running the visual, crash or performance checks indiv
 
 [Timer correction tests](tests/timer-corrections.mjs) cover editing and discarding running timers, time away, idle time, undo, unsaved changes, lasting messages and the mini timer shortcut. System dialogs, idle time and the global shortcut are simulated.
 
+[Unsaved change tests](tests/unsaved-desktop.mjs) type times and dates key by key and check note drafts, notes saved with a stop and questions about unsaved changes.
+
 [Search and shortcut tests](tests/finding-desktop.mjs) cover search, notes on running timers, **Start again**, end times, the clock setting, project filters, deleting projects, menus and the shortcuts dialog. They check accessibility and overflow in both themes at three window sizes.
 
 [Time-only desktop tests](tests/tracking-only.mjs) run in the same suites. Both desktop suites run in the Mac and Windows visual jobs on pull requests. After a build, use `node tests/tracking-only.mjs` to check tracked overage review, chart visibility preferences, daily entries including overnight work, keyboard navigation, accessibility and narrow layouts. The test enables billing, archives and restores the project, then switches billing off and checks historical entries and CSV exports for all three report periods. Screenshots go to `.cache/tracking-only/`.
