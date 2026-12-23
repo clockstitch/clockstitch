@@ -2,10 +2,11 @@
 // depend on the computer's time zone, and billed work must never change.
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
-import { dateKey } from '../src/billing';
+import { parse } from 'csv-parse/sync';
+import { currencyDigits, dateKey } from '../src/billing';
 import { calendarFor, budgetWeek, localCalendar, type WeekChange } from '../src/billing-calendar';
-import { reportCsv } from '../src/billing-csv';
-import type { BillingTerms, Budget } from '../src/billing-model';
+import { billingCsv, reportCsv } from '../src/billing-csv';
+import type { BillingQuery, BillingTerms, Budget } from '../src/billing-model';
 import { loadPeriod, report, type BillingReport } from '../src/billing-report';
 import { loadMeters, usage } from '../src/budget';
 import { minute } from '../src/duration';
@@ -332,6 +333,87 @@ test('reports, meters and CSV files match the billing zone from any computer', (
       const context = JSON.stringify({ seed, zone, machine });
       assert.deepEqual(meters(), expectedMeters, context);
       for (const [i, value] of all().entries()) assert.deepEqual(value, expected[i], context + i);
+    }
+    store.close();
+  }
+});
+
+test('custom dates and chosen projects add up to the same charges as every other report', (t) => {
+  const setZone = useZone(t);
+  for (let seed = 1; seed <= 24; seed++) {
+    setZone(zones[seed % zones.length]);
+    const p = profile(seed);
+    const { store, clock, rnd, base } = p;
+    mark(p, rnd.between(0, 2));
+    if (rnd.next() < 0.5) store.commit({ kind: 'start', id: rnd.between(1, 3) });
+    clock.now += rnd.between(1, 30) * hour;
+    if (rnd.next() < 0.5) setZone(machines[seed % machines.length]);
+    const custom = (query: BillingQuery) => {
+      const view = report(loadPeriod(live(store), query, 'report', clock.now), query, clock.now);
+      const data = loadPeriod(live(store), query, 'export', clock.now);
+      const rows = parse<Record<string, string>>(billingCsv(data, query, clock.now), {
+        bom: true,
+        columns: true,
+      });
+      return { view, rows };
+    };
+    for (let i = 0; i < 6; i++) {
+      const [a, b, c] = Array.from({ length: 3 }, () => rnd.between(0, 60)).sort((a, b) => b - a);
+      const date = (back: number) => dateKey(addDays(base, -back));
+      const context = JSON.stringify({ seed, i, dates: [a, b, c].map(date) });
+      const range = { period: 'custom', from: date(a), to: date(c) } as const;
+      const all = custom(range);
+
+      // Two ranges that meet hold the rows of the range that covers both.
+      const parts = [custom({ ...range, to: date(b) })];
+      if (b > c) parts.push(custom({ ...range, from: date(b - 1) }));
+      assert.deepEqual(
+        parts.flatMap((part) => part.rows),
+        all.rows,
+        context,
+      );
+
+      const projects = [1, 2, 3].filter(() => rnd.next() < 0.5);
+      if (!projects.length) projects.push(rnd.between(1, 3));
+      const some = custom({ ...range, projects });
+      assert.deepEqual(
+        some.view.projects,
+        all.view.projects.filter((item) => projects.includes(item.projectId)),
+        context,
+      );
+      const names = projects.map((id) => 'P' + id);
+      assert.deepEqual(
+        some.rows,
+        all.rows.filter((row) => names.includes(row.Project)),
+        context,
+      );
+      for (const { view, rows } of [all, some]) {
+        const sum = (name: string) => {
+          const totals: Record<string, number> = {};
+          for (const row of rows)
+            if (Number(row[name]))
+              totals[row.Currency] =
+                (totals[row.Currency] ?? 0) +
+                Math.round(Number(row[name]) * 10 ** currencyDigits(row.Currency));
+          return totals;
+        };
+        const paid = (money: Record<string, number>) =>
+          Object.fromEntries(Object.entries(money).filter(([, amount]) => amount));
+        assert.deepEqual(sum('Estimated amount'), paid(view.totals.earnings), context);
+        assert.deepEqual(sum('Pending amount'), paid(view.totals.held), context);
+        const time = rows.reduce((total, row) => total + Number(row['Tracked hours']), 0);
+        assert.ok(Math.abs(time * hour - view.totals.tracked) < 1000, context);
+      }
+    }
+    // One day and one calendar month give the totals of those periods.
+    const month = dateKey(base).slice(0, 7);
+    const last = dateKey(addDays(localCalendar.monthStart(base, 1), -1));
+    for (const [period, from, to] of [
+      ['day', dateKey(base), dateKey(base)],
+      ['month', month + '-01', last],
+    ] as const) {
+      const { view: same } = custom({ period: 'custom', from, to });
+      assert.deepEqual(same.totals, view(p, Date.parse(from + 'T00:00'), period).totals, period + seed);
     }
     store.close();
   }

@@ -1,9 +1,14 @@
 import { dialog, ipcMain } from 'electron';
 import { dateKey, hasBillingIn } from '../billing';
-import { billingQuerySchema, reportExportSchema } from '../billing-model';
+import { billingQuerySchema, reportExportSchema, type BillingQuery } from '../billing-model';
 import type { TransferResult } from '../model';
 import type { Context } from './context';
 import { trusted } from './windows';
+
+const fileDate = (query: BillingQuery) =>
+  query.period === 'custom'
+    ? query.from + (query.from === query.to ? '' : '-to-' + query.to)
+    : query.period + '-' + dateKey(query.day);
 
 export function registerReportIpc(ctx: Context) {
   ipcMain.handle('billing-report', async (e, request, revision) => {
@@ -23,24 +28,23 @@ export function registerReportIpc(ctx: Context) {
     if (ctx.transferring || ctx.quitting || state.pending)
       return { error: 'Finish the current request first.' };
     if (state.revision !== revision) return { error: 'The report changed. Try again.' };
-    const { trackingOnly: requestedTime, ...query } = reportExportSchema.parse(request);
+    const { trackingOnly: requestedTime, notes = false, ...query } = reportExportSchema.parse(request);
     // Never expand the export chosen in the window if a policy changes at midnight.
     const trackingOnly = requestedTime || !hasBillingIn(state, query);
     const hidden = !!state.billing?.hideAmounts;
     ctx.transferring = true;
     try {
       const result = await dialog.showSaveDialog(ctx.main, {
-        title: trackingOnly
-          ? 'Export tracked time'
-          : hidden
-            ? 'Export billing hours only'
-            : 'Export billing hours, rates and amounts',
+        title:
+          (trackingOnly
+            ? 'Export tracked time'
+            : hidden
+              ? 'Export billing hours only'
+              : 'Export billing hours, rates and amounts') + (notes ? ', with notes' : ''),
         defaultPath:
           'Clockstitch-' +
           (trackingOnly ? 'time-' : hidden ? 'hours-' : 'billing-') +
-          query.period +
-          '-' +
-          dateKey(query.day) +
+          fileDate(query) +
           '.csv',
         filters: [{ name: 'CSV', extensions: ['csv'] }],
       });
@@ -53,6 +57,7 @@ export function registerReportIpc(ctx: Context) {
         file: result.filePath,
         hidden,
         trackingOnly,
+        notes,
       });
       return reply.error ? { error: reply.error } : {};
     } catch {

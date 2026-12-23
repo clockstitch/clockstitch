@@ -371,6 +371,12 @@ export class Tracker {
     ).all(JSON.stringify(ids));
     return new Set(rows.map((row) => Number(row.id)));
   }
+  notes(ids: number[]) {
+    const rows = this.stmt(
+      "SELECT id, note FROM sessions WHERE id IN (SELECT value FROM json_each(?)) AND note<>''",
+    ).all(JSON.stringify(ids));
+    return new Map(rows.map((row) => [Number(row.id), String(row.note)]));
+  }
   // Collects each changed time entry in rows when the caller wants to undo it.
   commit(input: Action, change?: Change, rows: RowChange[] = []): DataPatch | undefined {
     let projectId: number | undefined, entry: Entry | undefined;

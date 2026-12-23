@@ -2,7 +2,7 @@ import type { Action, ResumeOverlap } from './validation';
 export type { Action, Tool } from './validation';
 import type { BillingQuery, BillingReport } from './billing-report';
 import type { AlertDelivery, AlertPermission, BudgetUpdate } from './budget';
-import type { BillingData } from './billing-model';
+import type { BillingData, ReportExport } from './billing-model';
 import type { DeviceSettings } from './device-settings';
 import type { UndoOffer } from './history-undo';
 export type { DeviceSettings } from './device-settings';
@@ -273,7 +273,7 @@ export function unpackWeek(reply: HistoryReply) {
 
 export type Bridge = {
   billingReport: (query: BillingQuery, revision: number) => Promise<BillingReport>;
-  billingCsv: (query: BillingQuery & { trackingOnly: boolean }, revision: number) => Promise<TransferResult>;
+  billingCsv: (query: ReportExport, revision: number) => Promise<TransferResult>;
   budgets: () => Promise<BudgetUpdate | undefined>;
   checkAlertPermission: () => Promise<AlertPermission>;
   openNotificationSettings: () => Promise<boolean>;

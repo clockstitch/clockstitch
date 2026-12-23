@@ -58,6 +58,7 @@ import {
   ReportExport,
   ReportProject,
 } from './BillingReport';
+import { RangePicker, ReportOptions, reportQuery, ReportScopeNote } from './ReportOptions';
 import { trackedWeek } from '../report-graphs';
 import { ReportCharts, useReportCharts } from './ReportCharts';
 import { TrendAmount, type ProjectTrend } from './SeriesLegend';
@@ -525,7 +526,7 @@ export function History({ ui }: { ui: UI }) {
   );
   const billing = ui.billingEnabled;
   const ledgerClass = billing ? ' ledger-row' : '';
-  const { report, failed, retry } = useReport(ui, 'day', billing);
+  const { report, failed, retry } = useReport(ui, { day: ui.date, period: 'day' }, billing);
   const [expanded, setExpanded] = useState<string>();
   const dailyCharges = useMemo(() => new Map(report?.projects.map((p) => [p.projectId, p.daily])), [report]);
   const byId = useMemo(() => new Map(state.projects.map((p) => [p.id, p])), [state.projects]);
@@ -716,7 +717,7 @@ export function Day({ ui }: { ui: UI }) {
     hour = 3600000;
   const es = useDayEntries(state.entries, date, until, now);
   const data = summary(es, date, until, now);
-  const { report } = useReport(ui, 'day', ui.billingEnabled);
+  const { report } = useReport(ui, { day: ui.date, period: 'day' }, ui.billingEnabled);
   const projects = [
     ...ordered(state.projects),
     ...state.projects.filter((p) => p.archived && data.totals.has(p.id)),
@@ -948,11 +949,14 @@ function TimeReport({
 export function Reports({ ui: app }: { ui: UI }) {
   // The dates on screen decide whether billing shows, so past amounts stay
   // here after a project is archived or its billing ends.
-  const { state, date: day, period } = app;
+  const { state } = app;
+  const query = reportQuery(app);
+  const scope = JSON.stringify(query);
   const billingEnabled = useMemo(
-    () => hasBillingIn(state, { day, period }),
-    [state.billing, state.settings.sundayStart, day, period],
+    () => hasBillingIn(state, query),
+    [state.billing, state.settings.sundayStart, scope],
   );
+  const [notes, setNotes] = useState(false);
   const ui = { ...app, billingEnabled };
   const dayTab = useRef<HTMLButtonElement>(null);
   const charts = useReportCharts();
@@ -966,7 +970,7 @@ export function Reports({ ui: app }: { ui: UI }) {
   const hasBudgets = ui.state.billing?.policies.some((p) => p.terms.budget?.basis === 'tracked');
   const periods = (
     <div className="seg" role="group" aria-label="Report period">
-      {(['day', 'week', 'month'] as const).map((v) => (
+      {(['day', 'week', 'month', 'custom'] as const).map((v) => (
         <button
           key={v}
           ref={v === 'day' ? dayTab : undefined}
@@ -979,20 +983,36 @@ export function Reports({ ui: app }: { ui: UI }) {
       ))}
     </div>
   );
-  const picker = monthly ? <MonthPicker ui={ui} /> : <Picker ui={ui} weekly={week} />;
-  const detailed = monthly || billingEnabled || hasBudgets || calendarFor(state.billing?.zone).zoned;
+  const custom = ui.period === 'custom';
+  const picker = custom ? (
+    <RangePicker ui={ui} />
+  ) : monthly ? (
+    <MonthPicker ui={ui} />
+  ) : (
+    <Picker ui={ui} weekly={week} />
+  );
+  const detailed =
+    monthly ||
+    custom ||
+    !!query.projects ||
+    billingEnabled ||
+    hasBudgets ||
+    calendarFor(state.billing?.zone).zoned;
   return (
     <>
       <div className="report-toolbar">
         <h1 tabIndex={-1}>{pages.reports[0]}</h1>
         {picker}
         {periods}
-        <ReportExport key={ui.period + ':' + ui.date + ':' + ui.billingEnabled} ui={ui} />
+        <ReportExport ui={ui} notes={notes}>
+          <ReportOptions ui={ui} notes={notes} setNotes={setNotes} />
+        </ReportExport>
       </div>
+      <ReportScopeNote ui={ui} notes={notes} />
       <HistoryStatus ui={ui} />
       {ui.undo && <UndoNotice {...ui.undo} />}
       {detailed ? (
-        <BillingReportView ui={ui} openDay={openDay} charts={charts} />
+        <BillingReportView key={String(query.projects)} ui={ui} openDay={openDay} charts={charts} />
       ) : (
         ui.historyStatus !== 'loading' &&
         ui.historyStatus !== 'error' && <TimeReport ui={ui} charts={charts} openDay={openDay} />

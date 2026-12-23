@@ -78,6 +78,59 @@ test('report IPC checks revisions, input and cancellation before showing an expo
   );
 });
 
+test('custom dates, chosen projects and notes reach the export only as requested', async (t) => {
+  const { calls, invoke, act, dialog } = await desktop(t);
+  const terms = { billable: true, rate: null, currency: 'USD', rounding: exact, budget: null };
+  act({ ...create, billing: { effective: '2020-01-01', terms } });
+  const jobs = [];
+  calls.worker.reply = (job) => {
+    jobs.push(job);
+    return { report: {} };
+  };
+  const titles = [];
+  dialog.showSaveDialog = async (_win, opts) => {
+    titles.push(opts.title);
+    return { filePath: opts.defaultPath };
+  };
+  const custom = { period: 'custom', from: '2026-11-01', to: '2026-11-14' };
+  const save = (options) => invoke('billing-csv', { ...custom, ...options }, 1);
+  for (const [options, file, title] of [
+    [{}, 'billing-2026-11-01-to-2026-11-14', 'Export billing hours, rates and amounts'],
+    [
+      { to: custom.from, notes: true },
+      'billing-2026-11-01',
+      'Export billing hours, rates and amounts, with notes',
+    ],
+    [{ trackingOnly: true, notes: true }, 'time-2026-11-01-to-2026-11-14', 'Export tracked time, with notes'],
+    // Billing decides what a file holds for the chosen projects alone.
+    [{ projects: [2] }, 'time-2026-11-01-to-2026-11-14', 'Export tracked time'],
+  ]) {
+    assert.deepEqual(await save(options), {});
+    const job = jobs.at(-1);
+    assert.equal(job.file, 'Clockstitch-' + file + '.csv');
+    assert.equal(titles.at(-1), title);
+    assert.equal(job.notes, options.notes ?? false);
+    assert.deepEqual(job.query.projects, options.projects);
+  }
+  await invoke('billing-report', { ...custom, projects: [1] }, 1);
+  assert.deepEqual(jobs.at(-1).query, { ...custom, projects: [1] });
+  const before = jobs.length;
+  for (const bad of [
+    { to: '2026-10-31' },
+    { from: '2025-11-13' },
+    { from: '1969-12-31', to: '1969-12-31' },
+    { to: '2026-02-30' },
+    { to: undefined },
+    { day: query.day },
+    { projects: [] },
+    { projects: ['1'] },
+  ])
+    for (const channel of ['billing-report', 'billing-csv'])
+      await assert.rejects(invoke(channel, { ...custom, ...bad }, 1), JSON.stringify(bad));
+  await assert.rejects(save({ notes: 'yes' }));
+  assert.equal(jobs.length, before);
+});
+
 test('the export dialog offers only tracked time when no billable project is active', async (t) => {
   const { calls, invoke, act, dialog } = await desktop(t);
   act(create);

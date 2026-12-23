@@ -18,7 +18,7 @@ import {
 } from '../src/billing';
 import { minute } from '../src/duration';
 import { historyStart, ledger } from '../src/ledger';
-import { report, reportRows, loadPeriod, type BillingQuery } from '../src/billing-report';
+import { report, reportRows, loadPeriod } from '../src/billing-report';
 import { billingCsv, reportCsv, reportCsvBlocks } from '../src/billing-csv';
 import {
   budgetAlerts,
@@ -34,7 +34,7 @@ import { BudgetMonitor } from '../src/budget-monitor';
 const day = new Date(2026, 11, 14).getTime();
 const now = day + 22 * hour;
 const earlier = addDays(day, -1);
-const month: BillingQuery = { day, period: 'month' };
+const month = { day, period: 'month' } as const;
 const rule = { mode: 'up', scope: 'entry', increment: 30 } as const;
 const allowance: Budget = {
   basis: 'billable',

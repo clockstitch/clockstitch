@@ -29,6 +29,7 @@ import {
   type BillableWork,
 } from './BillingLocks';
 import { zoneLabel } from './BillingSettings';
+import { reportQuery } from './ReportOptions';
 import { BudgetChart } from './BudgetChart';
 import { type Metric, withLiveTime } from '../report-graphs';
 import {
@@ -543,8 +544,16 @@ function ProjectDetails({
   );
 }
 
-export function ReportExport({ ui }: { ui: UI }) {
+export function ReportExport({ ui, notes, children }: { ui: UI; notes: boolean; children: ReactNode }) {
+  const query = reportQuery(ui);
+  // A result belongs to the report that was on screen when it was exported.
+  const view = JSON.stringify([query, ui.billingEnabled, notes]);
+  const shown = useRef(view);
   const [status, setStatus] = useState('');
+  useLayoutEffect(() => {
+    shown.current = view;
+    setStatus('');
+  }, [view]);
   const busy = status === 'Saving…';
   const hidden = !!ui.state.billing?.hideAmounts;
   const exportLabel = !ui.billingEnabled
@@ -554,15 +563,16 @@ export function ReportExport({ ui }: { ui: UI }) {
       : 'Export billing CSV';
   const saved = !ui.billingEnabled ? 'Time CSV saved' : hidden ? 'Hours CSV saved' : 'Billing CSV saved';
   async function save() {
+    const finish = (message: string) => shown.current === view && setStatus(message);
     setStatus('Saving…');
     try {
       const result = await api.billingCsv(
-        { day: ui.date, period: ui.period, trackingOnly: !ui.billingEnabled },
+        { ...query, trackingOnly: !ui.billingEnabled, notes },
         ui.state.revision,
       );
-      setStatus(result.error ?? (result.canceled ? '' : saved));
+      finish(result.error ?? (result.canceled ? '' : saved));
     } catch {
-      setStatus('Could not save the report CSV. Try again.');
+      finish('Could not save the report CSV. Try again.');
     }
   }
   return (
@@ -583,7 +593,13 @@ export function ReportExport({ ui }: { ui: UI }) {
             {hidden ? 'Show amounts' : 'Hide amounts'}
           </button>
         )}
-        <button className="outline" title={exportLabel} disabled={busy} onClick={save}>
+        {children}
+        <button
+          className="outline"
+          title={exportLabel + (notes ? ' with notes' : '')}
+          disabled={busy}
+          onClick={save}
+        >
           <Download />
           {exportLabel}
         </button>
@@ -604,7 +620,7 @@ export function BillingReportView({
   openDay: (day: number) => void;
   charts: ChartState;
 }) {
-  const { report, failed, retry } = useReport(ui, ui.period);
+  const { report, failed, retry } = useReport(ui, reportQuery(ui));
   const container = useRef<HTMLDivElement>(null);
   const [sort, setSort] = useState<{ metric: Metric; descending: boolean; currency?: string }>({
     metric: 'tracked',
@@ -676,7 +692,9 @@ export function BillingReportView({
   // fixed while the displayed project hours follow the same clock as Timers.
   const range = report.zone ?? { from, until };
   const today = report.zone?.today ?? dayStart(ui.now);
-  const extra = summary(ui.state.entries, Math.max(at, range.from), range.until, ui.now);
+  const { projects: chosen } = ui.reportScope;
+  const shown = chosen ? ui.state.entries.filter((e) => chosen.includes(e.projectId)) : ui.state.entries;
+  const extra = summary(shown, Math.max(at, range.from), range.until, ui.now);
   const financial = ui.billingEnabled;
   const monthly = ui.period === 'month';
   const running = t.running + extra.total;
@@ -981,7 +999,9 @@ export function BillingReportView({
         </div>
         {!!unused.length && (
           <section className="unused-budgets" aria-label="Other project budgets">
-            <div className="groupname">Projects without entries this {ui.period}</div>
+            <div className="groupname">
+              Projects without entries {ui.period === 'custom' ? 'in these dates' : 'this ' + ui.period}
+            </div>
             {unused.map((meter) => {
               const p = byId.get(meter.projectId)!;
               return (
@@ -1048,7 +1068,7 @@ export function BillingReportView({
         )}
       </Stats>
 
-      {ui.period === 'day' ? (
+      {ui.period === 'day' || ui.period === 'custom' ? (
         <>
           {notices}
           {list()}
