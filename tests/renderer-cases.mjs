@@ -101,6 +101,12 @@ try {
       ipcMain.handle('open-data-folder', () => {
         throw Error('Folder unavailable');
       });
+      f.pages = [];
+      f.plans = [];
+      f.installs = [];
+      ipcMain.handle('activity', (_, limit) => defer(f.pages, limit));
+      ipcMain.handle('preview-undo', (_, scope, revision) => defer(f.plans, { scope, revision }));
+      ipcMain.handle('install-assistant', (_, id) => defer(f.installs, id));
       ipcMain.handle('copy', (_, key, id) => {
         f.copies.push({ key, id });
         if (key === 'prompt') throw Error('Clipboard unavailable');
@@ -689,6 +695,27 @@ try {
   await see('Connect with Codex');
   await go('Copy install command');
   await see('Copy failed. Try again.');
+  for (const [assistant, app] of [
+    ['cursor', 'Cursor'],
+    ['vscode', 'VS Code'],
+    ['claudeDesktop', 'Claude Desktop'],
+  ]) {
+    await update({ clients: [grok, { ...cli, assistant }] });
+    await see('Connect with ' + app);
+    await page.getByText(/asks before (adding it|installing)\. Clockstitch does not change/).waitFor();
+    await go('Open in ' + app);
+    assert.equal(await reply('installs', 'opened'), 2);
+    await see('Finish the setup in ' + app + '.');
+    await go('Open in ' + app);
+    await reply('installs', 'failed');
+    await page.getByText('Could not open ' + app, { exact: false }).waitFor();
+  }
+  await go('Open in Claude Desktop');
+  await reply('installs', 'folder');
+  await page.getByText(/opened the folder with the extension file/).waitFor();
+  await go('Open in Claude Desktop');
+  await reply('installs', Error('This connection no longer exists.'));
+  await page.getByText(/Could not open Claude Desktop/).waitFor();
   await update({ clients: [grok, { id: 2, name: 'Work', access: 'ask' }], projects, entries });
   await see('Finish setup in your assistant');
 
@@ -751,6 +778,130 @@ try {
     assert.equal(undo.action.overlap, overlap);
     await gone(dialog);
   }
+  // The state carries 30 changes. Older ones load on demand and follow later revisions.
+  const row = (id, extra) => ({
+    ...started,
+    id,
+    op: 'add',
+    end: now,
+    clientId: 1,
+    source: 'Grok Bot',
+    project: 'Change ' + id,
+    ...extra,
+  });
+  const newest = Array.from({ length: 30 }, (_, i) => row(90 - i));
+  const earlier = Array.from({ length: 50 }, (_, i) => row(60 - i));
+  await update({ activity: newest, clients: [{ ...grok, access: 'routine' }] });
+  const shown = page.locator('.assistant-row');
+  assert.equal(await shown.count(), 30);
+  await go('Show more');
+  assert.equal(await reply('pages', Error('Unavailable')), 80);
+  await see('Could not load older changes. Try again.');
+  await go('Show more');
+  assert.equal(await reply('pages', { rows: [...newest, ...earlier, row(10)], more: false }), 130);
+  assert.equal(await shown.count(), 81);
+  assert.equal(await page.getByText('Could not load older changes', { exact: false }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Show more' }).count(), 0);
+  await go('Undo Added 0h 01m for Change 40');
+  assert.equal((await reply('actions', {})).action.id, 40);
+  await update({ activity: newest });
+  await reply('pages', {
+    rows: [
+      ...newest,
+      ...earlier.map((r) => (r.id === 40 ? { ...r, undone: true, canUndo: false } : r)),
+      row(10),
+    ],
+    more: false,
+  });
+  assert.equal(await shown.count(), 81);
+  await shown.filter({ hasText: 'Change 40' }).getByText('Undone').waitFor();
+
+  await go('Undo several');
+  await dialog.getByText('Checking changes…').waitFor();
+  const plan = { add: 0, timers: 0, running: 0, create: 0, stopped: 0, changed: 0 };
+  const undoButton = dialog.getByRole('button', { name: /^Undo / });
+  let undoRequest = await reply('plans', plan);
+  assert.deepEqual(undoRequest.scope, { source: 'Grok Bot', client: 1, since: now - 3600000 });
+  assert.equal(undoRequest.revision, state.revision);
+  await dialog.getByText('There is nothing to undo here.').waitFor();
+  assert.ok(await undoButton.isDisabled());
+  await dialog.getByLabel('Since').selectOption('custom');
+  await dialog.getByLabel('Date and time').fill('');
+  await dialog.getByText('Choose a date and time.').waitFor();
+  await app.evaluate(() => (globalThis.fixture.plans.length = 0));
+  await dialog.getByLabel('Since').selectOption('week');
+  // Never offer the counts from an earlier choice while the new ones load.
+  assert.ok(await undoButton.isDisabled());
+  undoRequest = await reply('plans', { add: 41, timers: 1, running: 1, create: 0, stopped: 2, changed: 1 });
+  assert.equal(undoRequest.scope.since, now - 7 * 86400000);
+  await dialog.getByText('41 added time entries').waitFor();
+  await dialog.getByText('1 running timer, including the time so far').waitFor();
+  await dialog.getByText('1 change will stay because the records have changed since.').waitFor();
+  await dialog.getByText(/2 stopped timers will stay stopped/).waitFor();
+  await update({ activity: newest });
+  await app.evaluate(() => (globalThis.fixture.pages.length = 0));
+  assert.ok(await undoButton.isDisabled());
+  await reply('plans', Error('Activity changed'));
+  await dialog.getByText(/Could not check these changes/).waitFor();
+  await dialog.getByLabel('Since').selectOption('today');
+  await reply('plans', { ...plan, create: 1 });
+  await go('Undo 1 change');
+  const undone = await reply('actions', {});
+  assert.deepEqual(undone.action, {
+    kind: 'undoSince',
+    source: 'Grok Bot',
+    client: 1,
+    since: new Date(2026, 6, 15).getTime(),
+  });
+  await gone(dialog);
+  await see('Automatic changes undone');
+  console.log('Older activity and bulk undo passed');
+  for (const [extra, text] of [
+    [
+      { end: now, note: 'New text', replacesNote: true },
+      /The time stays unchanged\. The note below replaces/,
+    ],
+    [{ end: now, note: '', replacesNote: true }, /This removes the current note/],
+    [{ end: now, note: '', replacesNote: false }, /There is no note to remove/],
+    [
+      { end: now - 5000, note: 'New text', replacesNote: false, overlap: true },
+      /This overlaps another project/,
+    ],
+    [{ end: now, limited: true }, /reached its limit of 100 automatic changes an hour or 300 a day/],
+  ]) {
+    await update({
+      pending: {
+        id: 'note',
+        source: 'Work',
+        expires: now + 125000,
+        op: 'edit',
+        projectId: projects[0].id,
+        entryId: 1,
+        start: now - 60000,
+        previousEnd: now,
+        ...extra,
+      },
+    });
+    await dialog.getByText(text).waitFor();
+    await dialog.getByText('Expires in 2m 5s').waitFor();
+    assert.equal(await dialog.locator('.request-note').count(), extra.note ? 1 : 0);
+    await update({ pending: null });
+    await gone(dialog);
+  }
+  await update({
+    pending: {
+      id: 'started',
+      source: 'Work',
+      expires: now + 30000,
+      op: 'start',
+      projectId: projects[2].id,
+      note: '<b>Plan</b>',
+    },
+  });
+  // Text from an assistant is shown exactly as text.
+  await dialog.locator('.request-note').getByText('<b>Plan</b>', { exact: true }).waitFor();
+  await update({ pending: null });
+  await gone(dialog);
   for (const [op, warning] of [
     ['add', /This overlaps another project/],
     ['edit', /The note stays unchanged/],

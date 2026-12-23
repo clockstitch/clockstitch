@@ -1096,6 +1096,9 @@
     font-size: 13px;
     overflow-wrap: anywhere;
   }
+  .request-note p {
+    color: var(--ink);
+  }
   .toast {
     display: flex;
     align-items: center;
