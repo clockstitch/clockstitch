@@ -1,7 +1,8 @@
 import { app, dialog, ipcMain, shell } from 'electron';
 import { promises as originalFs } from 'node:original-fs';
 import { join } from 'node:path';
-import { macUpdate, windowsUpdate } from '../install-update';
+import { macUpdate, pruneMacUpdates, reportMacStart, windowsUpdate } from '../install-update';
+import { databasePath } from '../profile';
 import { publicKeys } from '../update-key.json';
 import { InstallError, ManualInstallError, Updates, releases } from '../updates';
 import { scheduleBackups } from './backup-tasks';
@@ -9,10 +10,23 @@ import { mac, type Context } from './context';
 import { closeResources, prepareToQuit } from './lifecycle';
 import { trusted } from './windows';
 
+// The update helper restores the previous Mac app unless this one reports a start.
+export function reportStart() {
+  if (mac) reportMacStart(process.execPath, process.argv);
+}
+
+export function pruneInterruptedUpdates() {
+  // Reading another folder, such as Downloads, could show a macOS permission prompt.
+  if (mac && app.isPackaged && app.isInApplicationsFolder())
+    void pruneMacUpdates(process.execPath, { remove: originalFs.rm });
+}
+
 export function enableUpdates(ctx: Context) {
   const updates = new Updates({
     current: app.getVersion(),
     restartFailed: process.argv.includes('--update-failed'),
+    restored: process.argv.includes('--update-restored'),
+    autoDownload: () => ctx.device.autoDownload,
     publicKeys,
     windows: !mac,
     cache: join(ctx.dir, 'Updates'),
@@ -58,10 +72,15 @@ export function enableUpdates(ctx: Context) {
         throw new ManualInstallError('Only installed copies of Clockstitch can restart to update.');
       if (mac) {
         // Remove the staged app.asar as a file, not Electron's virtual directory.
-        await macUpdate(file, process.execPath, version, restart, { remove: originalFs.rm });
+        await macUpdate(file, process.execPath, version, restart, {
+          remove: originalFs.rm,
+          database: databasePath(ctx.dir),
+        });
       } else await restart(windowsUpdate(file, process.execPath, process.env.LOCALAPPDATA ?? ''));
     },
   });
+  // The database is open by now. The window's document has loaded once this fires.
+  ctx.main.webContents.once('did-finish-load', reportStart);
   ipcMain.handle('updates', async (e, op) => {
     trusted(ctx, e);
     if (e.sender !== ctx.main.webContents) throw Error('Use the main window.');
@@ -75,7 +94,7 @@ export function enableUpdates(ctx: Context) {
       }
       return updates.status();
     }
-    if (op !== 'check' && op !== 'install') throw Error('Unknown update operation.');
+    if (op !== 'check' && op !== 'download' && op !== 'install') throw Error('Unknown update operation.');
     return updates.run(op);
   });
   if (app.isPackaged && process.env.CLOCKSTITCH_NO_UPDATE_CHECK !== '1') {

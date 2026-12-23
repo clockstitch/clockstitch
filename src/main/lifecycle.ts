@@ -1,6 +1,7 @@
 import { app, ipcMain, powerMonitor } from 'electron';
 import { stopBudgets } from './alerts';
 import type { Context } from './context';
+import { reportStart } from './updater';
 import { showMain, trusted } from './windows';
 
 export async function prepareToQuit(ctx: Context) {
@@ -33,6 +34,8 @@ export function closeResources(ctx: Context) {
 export function registerQuit(ctx: Context) {
   app.on('before-quit', (event) => {
     if (ctx.flushed || !ctx.backupTimer) return;
+    // Someone may quit a working new version before its window has loaded.
+    reportStart();
     event.preventDefault();
     if (ctx.quitting) return;
     void prepareToQuit(ctx)
