@@ -103,12 +103,16 @@ export class WorkerHost<Job, Reply extends object> {
   private arm(task: Task<Job, Reply>, ms: number) {
     clearTimeout(task.timer);
     if (ms <= 0) return;
-    task.timer = setTimeout(() => {
-      if (this.running !== task) return;
+    // After this thread was busy or the computer slept, timers run before any
+    // message that already arrived. Let a reply or a commit notice go first.
+    const timer = setTimeout(() => setImmediate(expire), ms);
+    const expire = () => {
+      if (this.running !== task || task.timer !== timer) return;
       if (task.committing) void this.worker?.terminate();
       else this.abandon();
-    }, ms);
-    task.timer.unref();
+    };
+    timer.unref();
+    task.timer = timer;
   }
   private finish() {
     clearTimeout(this.running?.timer);
@@ -138,10 +142,15 @@ export class WorkerHost<Job, Reply extends object> {
       this.arm(task, this.options.timeout(task.job));
     }
   }
-  private detach() {
+  private detach(leave = 0) {
     const worker = this.worker;
     this.worker = undefined;
-    if (worker) this.blocked.set(worker, worker.terminate());
+    if (!worker) return;
+    const exited = new Promise((resolve) => worker.once('exit', resolve));
+    this.blocked.set(
+      worker,
+      leave ? within(exited, leave).then(() => worker.terminate()) : worker.terminate(),
+    );
   }
   // Give up on the running job. The jobs behind it continue in a new worker.
   abandon() {
@@ -154,10 +163,12 @@ export class WorkerHost<Job, Reply extends object> {
   hurry(ms: number) {
     if (this.running && !this.running.committing) this.arm(this.running, ms);
   }
-  // Waits briefly for the thread to end. A stuck one is left behind.
-  async stop(ms: number) {
+  // Waits briefly for the thread to end. A stuck one is left behind. A worker
+  // that is leaving has done its last job and ends itself. Terminating it at
+  // once would cut off its exit, or not, depending on which thread is faster.
+  async stop(ms: number, leaving = false) {
     const waiting = this.waiting.splice(0);
-    this.detach();
+    this.detach(leaving && !this.running ? ms : 0);
     this.stopTask('exited');
     for (const task of waiting) task.resolve(this.options.stopped(task.job, 'exited'));
     await within(Promise.all(this.blocked.values()), ms);

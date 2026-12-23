@@ -60,7 +60,7 @@ function useResults(query: Omit<SearchQuery, 'limit' | 'before'> | undefined, re
       current = false;
       clearTimeout(timer);
     };
-  }, [key]);
+  }, [key, filters, revision]);
   async function more() {
     const last = results?.entries.at(-1);
     if (!results || !last || results.key !== key) return;
@@ -81,8 +81,10 @@ function useResults(query: Omit<SearchQuery, 'limit' | 'before'> | undefined, re
 const dateValue = (day?: number) => (day === undefined ? '' : local(day).slice(0, 10));
 function readDate(value: string) {
   const day = Date.parse(value + 'T00:00');
-  return Number.isFinite(day) && day >= 0 ? dayStart(day) : undefined;
+  return day >= 0 ? dayStart(day) : undefined;
 }
+const names = { from: 'From', to: 'To' };
+type Side = keyof typeof names;
 
 export function SearchEntries({ ui, search }: { ui: UI; search: Search }) {
   const { state, now } = ui;
@@ -96,14 +98,43 @@ export function SearchEntries({ ui, search }: { ui: UI; search: Search }) {
     input.current!.select();
   }, [search.focus]);
   const set = (change: Partial<Search>) => ui.setSearch({ ...search, ...change });
+  // Typing a year passes through years like 0002. Hold such text here and keep
+  // searching with the last usable date until the field is left.
+  const [typed, setTyped] = useState<Partial<Record<Side, string>>>({});
+  const [left, setLeft] = useState<Partial<Record<Side, boolean>>>({});
+  const [cleared, setCleared] = useState(0);
+  const bad = (['from', 'to'] as const).find((side) => typed[side] !== undefined && left[side]);
+  const dateField = (side: Side) => (
+    <label key={side + cleared}>
+      {names[side]}
+      <input
+        type="date"
+        min="1970-01-01"
+        max={dateValue(now)}
+        value={typed[side] ?? dateValue(search[side])}
+        aria-invalid={bad === side || undefined}
+        onChange={(e) => {
+          const value = e.target.value;
+          const day = readDate(value);
+          const usable = !value || day !== undefined;
+          setTyped({ ...typed, [side]: usable ? undefined : value });
+          setLeft({ ...left, [side]: false });
+          if (usable) set({ [side]: day });
+        }}
+        onBlur={() => setLeft({ ...left, [side]: true })}
+      />
+    </label>
+  );
   function leave() {
     ui.setSearch(undefined);
     requestAnimationFrame(() => document.querySelector<HTMLElement>('.open-search')?.focus());
   }
   const reversed = from !== undefined && to !== undefined && from > to;
   const filtered = projectId !== undefined || from !== undefined || to !== undefined;
+  const clearable =
+    projectId !== undefined || [from, to, typed.from, typed.to].some((value) => value !== undefined);
   const query =
-    (text.trim() || filtered) && !reversed
+    (text.trim() || filtered) && !reversed && !bad
       ? {
           text: text.trim(),
           projectId,
@@ -200,29 +231,18 @@ export function SearchEntries({ ui, search }: { ui: UI; search: Search }) {
                 )}
               </select>
             </label>
-            <label>
-              From
-              <input
-                type="date"
-                max={dateValue(now)}
-                value={dateValue(from)}
-                onChange={(e) => set({ from: readDate(e.target.value) })}
-              />
-            </label>
-            <label>
-              To
-              <input
-                type="date"
-                max={dateValue(now)}
-                value={dateValue(to)}
-                onChange={(e) => set({ to: readDate(e.target.value) })}
-              />
-            </label>
-            {filtered && (
+            {dateField('from')}
+            {dateField('to')}
+            {clearable && (
               <button
                 type="button"
                 className="tlink"
-                onClick={() => set({ projectId: undefined, from: undefined, to: undefined })}
+                onClick={() => {
+                  setTyped({});
+                  // A half-typed date has no value to reset, so replace the fields.
+                  setCleared(cleared + 1);
+                  set({ projectId: undefined, from: undefined, to: undefined });
+                }}
               >
                 Clear filters
               </button>
@@ -230,7 +250,9 @@ export function SearchEntries({ ui, search }: { ui: UI; search: Search }) {
           </div>
         </form>
       </EntriesHeader>
-      {reversed ? (
+      {bad ? (
+        <p role="alert">Enter a {names[bad]} date from 1970 or later.</p>
+      ) : reversed ? (
         <p role="alert">Choose a From date on or before the To date.</p>
       ) : (
         status === 'failed' && (
@@ -242,15 +264,10 @@ export function SearchEntries({ ui, search }: { ui: UI; search: Search }) {
           </p>
         )
       )}
-      <div className="groupname" role="status">
-        {query && totals ? (
-          <>
-            <span>{count}</span>
-            <span>{span(tracked!)} tracked</span>
-          </>
-        ) : (
-          status === 'loading' && <span>Searching…</span>
-        )}
+      <div className="groupname">
+        {/* The total can grow every minute. Announce only the count. */}
+        <span role="status">{query && totals ? count : status === 'loading' && 'Searching…'}</span>
+        {query && totals && <span>{span(tracked!)} tracked</span>}
       </div>
       {query && (
         <div aria-busy={status === 'loading'}>
@@ -298,13 +315,15 @@ export function SearchEntries({ ui, search }: { ui: UI; search: Search }) {
             </section>
           ))}
           {results?.more && (
-            <button className="outline show-more" disabled={status === 'loading'} onClick={more}>
+            <button className="outline show-more" disabled={status === 'loading'} onClick={() => void more()}>
               Show more
             </button>
           )}
         </div>
       )}
-      {!query && !reversed && <Empty>Search notes and project names, or choose a project or dates.</Empty>}
+      {!query && !reversed && !bad && (
+        <Empty>Search notes and project names, or choose a project or dates.</Empty>
+      )}
       {query && totals?.count === 0 && status !== 'failed' && <Empty>No matching time entries</Empty>}
     </div>
   );

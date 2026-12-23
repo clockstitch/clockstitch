@@ -30,6 +30,7 @@ import {
 } from './BillingLocks';
 import { zoneLabel } from './BillingSettings';
 import { reportQuery } from './ReportOptions';
+import { DateInput } from './TimeInput';
 import { BudgetChart } from './BudgetChart';
 import { type Metric, withLiveTime } from '../report-graphs';
 import {
@@ -65,15 +66,17 @@ export function MonthPicker({ ui }: { ui: UI }) {
       </button>
       <label className="datelabel">
         <span aria-live="polite">{monthName(month)}</span>
-        <input
+        <DateInput
           type="month"
           aria-label="Choose month"
           value={dateKey(month).slice(0, 7)}
           max={dateKey(latest).slice(0, 7)}
           min="1970-01"
-          onChange={(e) => {
-            const t = Date.parse(e.target.value + '-01T00:00');
-            if (t >= 0 && t <= latest) select(t);
+          change={(value) => {
+            const t = Date.parse(value + '-01T00:00');
+            const valid = t >= 0 && t <= latest;
+            if (valid) select(t);
+            return valid;
           }}
         />
       </label>
@@ -587,7 +590,7 @@ export function ReportExport({ ui, notes, children }: { ui: UI; notes: boolean; 
                 ? 'Show rates and earnings and include them in CSV exports'
                 : 'Hide rates and earnings and export hours only'
             }
-            onClick={() => ui.act({ kind: 'hideAmounts', value: !hidden })}
+            onClick={() => void ui.act({ kind: 'hideAmounts', value: !hidden })}
           >
             {hidden ? <Eye /> : <EyeOff />}
             {hidden ? 'Show amounts' : 'Hide amounts'}
@@ -598,7 +601,7 @@ export function ReportExport({ ui, notes, children }: { ui: UI; notes: boolean; 
           className="outline"
           title={exportLabel + (notes ? ' with notes' : '')}
           disabled={busy}
-          onClick={save}
+          onClick={() => void save()}
         >
           <Download />
           {exportLabel}

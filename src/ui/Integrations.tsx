@@ -45,20 +45,21 @@ function CopyButton({
   children: ReactNode;
 }) {
   const [result, setResult] = useState('');
+  async function copy() {
+    try {
+      await api.copy(k, client);
+      setResult('Copied');
+    } catch {
+      setResult('Copy failed. Try again.');
+    }
+    setTimeout(() => setResult(''), 2200);
+  }
   return (
     <button
       className={primary ? 'primary' : 'outline'}
       autoFocus={primary && k === 'prompt'}
       aria-live="polite"
-      onClick={async () => {
-        try {
-          await api.copy(k, client);
-          setResult('Copied');
-        } catch {
-          setResult('Copy failed. Try again.');
-        }
-        setTimeout(() => setResult(''), 2200);
-      }}
+      onClick={() => void copy()}
     >
       {result === 'Copied' ? <Check /> : <Copy />}
       {result || children}
@@ -79,7 +80,7 @@ function TestHelper({ id }: { id: number }) {
   return (
     <>
       <div className="row">
-        <button className="outline" disabled={result === 'Testing…'} onClick={test}>
+        <button className="outline" disabled={result === 'Testing…'} onClick={() => void test()}>
           Test local helper
         </button>
       </div>
@@ -173,19 +174,15 @@ const canInstall = (assistant: Assistant): assistant is keyof typeof installs =>
 function InstallApp({ client, assistant }: { client: Client; assistant: keyof typeof installs }) {
   const [result, setResult] = useState<InstallResult | 'working'>();
   const app = assistants[assistant];
+  async function install() {
+    setResult('working');
+    setResult(await api.installAssistant(client.id).catch(() => 'failed' as const));
+  }
   return (
     <>
       <p>{installs[assistant]} Clockstitch does not change that app’s settings itself.</p>
       <div className="row">
-        <button
-          className="primary"
-          autoFocus
-          disabled={result === 'working'}
-          onClick={async () => {
-            setResult('working');
-            setResult(await api.installAssistant(client.id).catch(() => 'failed' as const));
-          }}
-        >
+        <button className="primary" autoFocus disabled={result === 'working'} onClick={() => void install()}>
           <ExternalLink />
           Open in {app}
         </button>
@@ -361,10 +358,13 @@ function UndoSeveral({ ui, origins, close }: { ui: UI; origins: Origin[]; close:
     return () => {
       active = false;
     };
-  }, [key, valid]);
+  }, [key, valid, source, client, from, revision]);
   const plan = valid && preview?.key === key ? preview.plan : undefined;
   const parts = plan ? undoParts(plan) : [];
   const total = plan ? plan.add + plan.timers + plan.running + plan.create : 0;
+  async function undo() {
+    if (await ui.act({ kind: 'undoSince', source, client, since: from })) close();
+  }
   return (
     <Dialog title="Undo several changes" close={close}>
       <div className="undo-fields">
@@ -425,13 +425,7 @@ function UndoSeveral({ ui, origins, close }: { ui: UI; origins: Origin[]; close:
         <button className="ghost" data-initial onClick={close}>
           Cancel
         </button>
-        <button
-          className="primary"
-          disabled={!total}
-          onClick={async () => {
-            if (await ui.act({ kind: 'undoSince', source, client, since: from })) close();
-          }}
-        >
+        <button className="primary" disabled={!total} onClick={() => void undo()}>
           {total ? 'Undo ' + plural(total, 'change') : 'Undo changes'}
         </button>
       </div>
@@ -501,7 +495,7 @@ function Changes({ ui, activity: recent }: { ui: UI; activity: Activity[] }) {
                   onClick={() =>
                     item.op === 'start' || item.op === 'stop'
                       ? setSelection({ id: item.id, revision: ui.state.revision })
-                      : ui.act({ kind: 'undoAutomatic', id: item.id })
+                      : void ui.act({ kind: 'undoAutomatic', id: item.id })
                   }
                 >
                   <Undo2 />
@@ -561,10 +555,11 @@ function Changes({ ui, activity: recent }: { ui: UI; activity: Activity[] }) {
             </button>
             <button
               className="primary"
-              onClick={async () => {
-                await ui.act({ kind: 'undoAutomatic', id: timer.id, overlap: timer.overlap });
-                setSelection(undefined);
-              }}
+              onClick={() =>
+                void ui
+                  .act({ kind: 'undoAutomatic', id: timer.id, overlap: timer.overlap })
+                  .then(() => setSelection(undefined))
+              }
             >
               {timer.op === 'start'
                 ? 'Discard time'
@@ -608,14 +603,17 @@ function NewConnection({ ui, onClose }: { ui: UI; onClose: (name?: string) => vo
     if (!name.trim() || (assistant && name === suggestion(assistant))) setName(suggestion(next));
     setAssistant(next);
   }
+  async function connect() {
+    const chosen = name.trim();
+    if (chosen && assistant && (await ui.act({ kind: 'connect', name: chosen, assistant, access })))
+      onClose(chosen);
+  }
   return (
     <form
       className="assistant-new"
-      onSubmit={async (event) => {
+      onSubmit={(event) => {
         event.preventDefault();
-        const chosen = name.trim();
-        if (chosen && assistant && (await ui.act({ kind: 'connect', name: chosen, assistant, access })))
-          onClose(chosen);
+        void connect();
       }}
     >
       <h2>Connect an assistant</h2>
@@ -861,18 +859,17 @@ export function Bot({ ui, back }: { ui: UI; back?: { label: string; go: () => vo
             </button>
             <button
               className="primary"
-              onClick={async () => {
-                if (
-                  await ui.act(
+              onClick={() =>
+                void ui
+                  .act(
                     confirm.kind === 'off'
                       ? { kind: 'disconnectAll' }
                       : confirm.kind === 'routine'
                         ? { kind: 'permission', id: confirm.client.id, access: 'routine' }
                         : { kind: 'disconnect', id: confirm.client.id },
                   )
-                )
-                  close();
-              }}
+                  .then((ok) => ok && close())
+              }
             >
               {confirm.kind === 'off'
                 ? 'Disconnect all'

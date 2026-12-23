@@ -16,7 +16,7 @@ const map = coverage.createCoverageMap({});
 function run(...args) {
   const result = spawnSync(process.execPath, args, {
     cwd: work,
-    env: { ...process.env, CLOCKSTITCH_COVERAGE_DIR: raw },
+    env: { ...process.env, CLOCKSTITCH_COVERAGE_DIR: raw, CLOCKSTITCH_ORIGINAL_SOURCE: resolve('src') },
     stdio: 'inherit',
   });
   if (result.error) throw result.error;
@@ -91,6 +91,7 @@ try {
   run('tests/report-options.mjs');
   run('tests/tracking-only.mjs');
   run('tests/finding-desktop.mjs');
+  run('tests/unsaved-desktop.mjs');
 
   for (const file of await readdir(raw)) map.merge(JSON.parse(await readFile(join(raw, file), 'utf8')));
   const context = report.createContext({ dir: output, coverageMap: map });

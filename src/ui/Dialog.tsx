@@ -68,19 +68,28 @@ export function ErrorLine({ error }: { error: string }) {
   );
 }
 
-// Use close for Cancel, Escape and the X. Render confirm inside the dialog, after its form.
+// Use close for Cancel, Escape and the X, and leave for any other action that
+// drops the edits. Render confirm inside the dialog, after its form.
 export function useUnsaved(close: () => void, changed: () => boolean) {
-  const [asking, ask] = useState(false);
+  const [asking, ask] = useState<{ proceed: () => void }>();
+  const leave = (proceed: () => void) => (changed() ? ask({ proceed }) : proceed());
   return {
-    close: () => (changed() ? ask(true) : close()),
+    leave,
+    close: () => leave(close),
     confirm: asking && (
-      <Dialog title="Discard your changes?" close={() => ask(false)}>
+      <Dialog title="Discard your changes?" close={() => ask(undefined)}>
         <p className="dialogcopy">What you entered hasn’t been saved.</p>
         <div className="right">
-          <button className="ghost danger" onClick={close}>
+          <button
+            className="ghost danger"
+            onClick={() => {
+              ask(undefined);
+              asking.proceed();
+            }}
+          >
             Discard changes
           </button>
-          <button className="primary" data-initial onClick={() => ask(false)}>
+          <button className="primary" data-initial onClick={() => ask(undefined)}>
             Keep editing
           </button>
         </div>

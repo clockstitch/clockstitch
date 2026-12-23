@@ -28,6 +28,11 @@ export const projectFields = {
     .max(symbolNames.length - 1),
   pinned: z.boolean(),
 };
+// Notes still being typed for the timers that an action stops.
+const notes = z
+  .array(z.strictObject({ id, note: z.string().trim().max(500) }))
+  .max(100000)
+  .optional();
 const undoScope = { source: z.string().min(1).max(64), client: id.nullable(), since: instant };
 export const undoScopeSchema = z.strictObject(undoScope);
 const clientAccess = z.enum(['read', 'ask', 'routine']);
@@ -50,6 +55,7 @@ export const schema = z.discriminatedUnion('kind', [
     pinned: projectFields.pinned.optional(),
     start: z.boolean(),
     mode,
+    notes,
     billing: billingChangeSchema.optional(),
   }),
   z.strictObject({
@@ -63,9 +69,9 @@ export const schema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('deleteProject'), id }),
   // Every active project, top to bottom.
   z.strictObject({ kind: z.literal('reorder'), ids: z.array(id).min(1).max(100000) }),
-  z.strictObject({ kind: z.literal('start'), id, mode, note: z.string().trim().max(500).optional() }),
-  z.strictObject({ kind: z.literal('stop'), id }),
-  z.strictObject({ kind: z.literal('stopAll') }),
+  z.strictObject({ kind: z.literal('start'), id, mode, note: z.string().trim().max(500).optional(), notes }),
+  z.strictObject({ kind: z.literal('stop'), id, notes }),
+  z.strictObject({ kind: z.literal('stopAll'), notes }),
   z.strictObject({
     kind: z.literal('save'),
     id: id.optional(),

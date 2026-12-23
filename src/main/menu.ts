@@ -45,11 +45,11 @@ export const viewMenu = (ctx: Context): MenuItemConstructorOptions => ({
 export const helpMenu = (ctx: Context): MenuItemConstructorOptions => ({
   label: 'Help',
   submenu: [
-    { label: 'User guide', click: () => openLink('guide') },
+    { label: 'User guide', click: () => void openLink('guide') },
     { label: 'Keyboard shortcuts', accelerator: 'CmdOrCtrl+/', click: () => showMain(ctx, 'shortcuts') },
     { label: 'What’s new', click: () => showMain(ctx, 'highlights') },
     { label: 'Local backups and integrations', click: () => showMain(ctx, 'settings') },
     { type: 'separator' },
-    { label: 'Report a problem', click: () => openLink('issues') },
+    { label: 'Report a problem', click: () => void openLink('issues') },
   ],
 });

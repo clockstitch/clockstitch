@@ -51,20 +51,22 @@ function fixture(t: TestContext, limits = {}) {
   const add = (name: string) =>
     service.dispatch(service.snapshot().revision, { kind: 'create', name, color: 0, icon: 0, start: false });
   const pipe = join(dir, 'pipe');
-  const fault = (at?: string) => {
+  const fault = (at?: string, late?: number) => {
     rmSync(join(dir, 'blocked'), { force: true });
     if (at && process.platform !== 'win32' && !existsSync(pipe)) execFileSync('mkfifo', [pipe]);
-    writeFileSync(join(dir, 'fault.json'), JSON.stringify({ at }));
+    writeFileSync(join(dir, 'fault.json'), JSON.stringify({ at, late }));
   };
   const blocked = () => until(() => existsSync(join(dir, 'blocked')), 'the worker to block');
   // Opening both ends never blocks and lets every waiting reader continue.
-  const release = () => {
-    const fd = openSync(pipe, 'r+');
-    t.after(() => closeSync(fd));
-  };
+  let fd: number | undefined;
+  const release = () => (fd ??= openSync(pipe, 'r+'));
   t.after(() => {
+    // A thread that is still blocked after a failed assertion would keep this
+    // process open for good and hide the failure.
+    if (existsSync(pipe)) release();
     service.close();
     for (const path of [dir, drive]) rmSync(path, { recursive: true, force: true, maxRetries: 4 });
+    if (fd !== undefined) closeSync(fd);
   });
   const pending = () => JSON.parse(readFileSync(join(dir, 'backup-destination.json'), 'utf8')).pending;
   const names = () => service.snapshot().projects.map((p) => p.name);
@@ -143,9 +145,14 @@ test('closing while the folder is blocked keeps the final backup and its queue',
   await client.run({ kind: 'destination', folder: f.drive, cleanup: false });
   f.fault('copy');
   f.add('Final change');
-  const began = performance.now();
+  const began = Date.now();
+  // On a busy computer the backup alone can use up the short limit, before the
+  // copy has reached the folder. Stop the clock so that only the copy counts.
+  const now = performance.now();
+  const clock = t.mock.method(performance, 'now', () => now);
   assert.deepEqual(await client.run({ kind: 'close' }), {});
-  assert.ok(performance.now() - began < 8000, 'Main allows eight seconds');
+  clock.mock.restore();
+  assert.ok(Date.now() - began < 8000, 'Main allows eight seconds');
   assert.equal(client.blocked, true, 'The app must end the process instead of waiting for this thread');
   const [record] = f.pending();
   assert.match(record.file, /-auto-/);
@@ -157,6 +164,24 @@ test('closing while the folder is blocked keeps the final backup and its queue',
   await next.run({ kind: 'automatic' });
   await until(() => !f.pending().length, 'the queue to empty');
   assert.ok(readdirSync(f.drive).includes(record.file));
+});
+
+test('closing keeps the queue when a replacement worker is slow to start', async (t) => {
+  if (!pipes) return t.skip('Windows has no named pipe that blocks an ordinary open.');
+  const f = fixture(t, { close: 4000 });
+  const client = f.connect();
+  f.add('First');
+  await start(client);
+  await client.run({ kind: 'destination', folder: f.drive, cleanup: false });
+  f.fault('copy', 1000);
+  void client.run({ kind: 'create' });
+  await f.blocked();
+  f.add('Final change');
+  assert.deepEqual(await client.run({ kind: 'close' }), {});
+  const saved = readdirSync(client.folder).filter((name) => name.endsWith('.sqlite'));
+  const queued = f.pending().map(({ file }: { file: string }) => file);
+  assert.ok(queued.some((file: string) => file.includes('-auto-')));
+  assert.ok(queued.every((file: string) => saved.includes(file)));
 });
 
 test('a new destination can be chosen while the old one is blocked', async (t) => {

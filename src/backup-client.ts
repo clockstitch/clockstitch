@@ -91,6 +91,8 @@ export class BackupClient {
   private flushing?: Promise<boolean>;
   private announcing = false;
   private closing = false;
+  // Saving the list of files to copy never touches the extra folder.
+  private queuing = false;
   private stale = false;
   // A folder that hung. Leave it alone until its stopped worker has exited.
   private unresponsive?: string;
@@ -126,8 +128,8 @@ export class BackupClient {
   get blocked() {
     return this.database.stuck || this.copies.stuck;
   }
-  async terminate() {
-    await Promise.all([this.database.stop(1000), this.copies.stop(1000)]);
+  async terminate(closed = false) {
+    await Promise.all([this.database.stop(1000, closed), this.copies.stop(1000)]);
   }
   // Workers cache the time zone they started in.
   refreshTimeZone() {
@@ -198,7 +200,15 @@ export class BackupClient {
       const records = this.created.splice(0);
       const folder = this.destination?.folder;
       if (!folder) return changed;
-      if (records.length) await this.copies.run({ kind: 'queue', records });
+      if (records.length) {
+        this.queuing = true;
+        const { stopped } = await this.copies.run({ kind: 'queue', records });
+        this.queuing = false;
+        if (stopped) {
+          this.created.unshift(...records);
+          return changed;
+        }
+      }
       if (this.closing || (this.unresponsive === folder && this.copies.stuck)) return changed;
       const reply = await this.copies.run({ kind: 'flush' });
       if (reply.stopped) {
@@ -239,17 +249,20 @@ export class BackupClient {
   }
   private async close(): Promise<WorkerReply> {
     const deadline = performance.now() + this.limits.close;
+    // A blocked copy has to be replaced by a new worker that saves the queue.
+    // Starting one takes a while on a busy computer.
+    const saving = Math.min(2500, this.limits.close * 0.4);
     // A job stuck on another drive must not cost the final backup.
     this.database.hurry(2000);
     const reply = await this.database.run({ kind: 'close' });
     const copying = this.flush();
-    if ((await within(copying, Math.max(0, deadline - performance.now()))) === undefined) {
+    if ((await within(copying, Math.max(0, deadline - saving - performance.now()))) === undefined) {
       // Save what is left to copy. The next launch continues with it.
       this.closing = true;
-      this.copies.abandon();
-      await within(copying, 500);
+      if (!this.queuing) this.copies.abandon();
+      await within(copying, Math.max(500, deadline + 500 - performance.now()));
     }
-    await this.terminate();
+    await this.terminate(true);
     this.closing = false;
     return reply;
   }

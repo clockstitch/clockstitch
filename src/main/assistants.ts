@@ -64,8 +64,9 @@ export function registerAssistantIpc(ctx: Context) {
     if (e.sender !== ctx.main.webContents) throw Error('Use the main window to copy setup instructions.');
     const code = ctx.service.connectionCode(client);
     const assistant = ctx.service.snapshot().clients?.find((c) => c.id === client)?.assistant;
-    if (key === 'skill') clipboard.writeText(assistant === 'grok' ? skillRequest(skill) : skill);
-    else if (key === 'mcp' || key === 'prompt' || key === 'helper') {
+    // The window reports a failure, so it has to wait for the clipboard.
+    if (key === 'skill') return clipboard.writeText(assistant === 'grok' ? skillRequest(skill) : skill);
+    if (key === 'mcp' || key === 'prompt' || key === 'helper') {
       saveProfile(ctx.dir, code);
       const base = app.isPackaged ? process.resourcesPath : __dirname;
       const instructions = assistantSetup(
@@ -77,7 +78,8 @@ export function registerAssistantIpc(ctx: Context) {
         assistant,
         process.env.LOCALAPPDATA,
       );
-      clipboard.writeText(instructions[key]);
-    } else throw Error('Unknown setup option.');
+      return clipboard.writeText(instructions[key]);
+    }
+    throw Error('Unknown setup option.');
   });
 }

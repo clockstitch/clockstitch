@@ -178,6 +178,13 @@
     min-height: 61px;
     scroll-margin-block: 16px;
   }
+  @container stage (width >= 900px) {
+    /* Room for the words in Start again. */
+    .ledger-row.groupname,
+    .entry.ledger-row:has(.name) {
+      grid-template-columns: minmax(0, 1fr) minmax(175px, 19%) minmax(84px, 12%) minmax(103px, 14%) 140px;
+    }
+  }
   @container stage (width < 820px) {
     .ledger-row.groupname,
     .entry.ledger-row:has(.name) {
