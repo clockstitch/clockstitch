@@ -17,6 +17,7 @@ import catalog from '../src/ui/highlights.json' with { type: 'json' };
 import history from '../src/ui/highlight-history.json' with { type: 'json' };
 import { sharedUpdateKeys, supportedTags, signedManifest } from '../scripts/upgrade-policy.mjs';
 import keys from '../src/update-key.json' with { type: 'json' };
+import policy from '../scripts/update-policy.json' with { type: 'json' };
 
 if (process.env.CLOCKSTITCH_UPDATE_PRIVATE_KEY || process.env.CLOCKSTITCH_PUBLISH_PASSPHRASE)
   throw Error('Remove release credentials before testing historical builds.');
@@ -27,6 +28,7 @@ sharedUpdateKeys(
   keys.publicKeys,
   tags,
   (tag) => JSON.parse(git('show', 'refs/tags/' + tag + ':src/update-key.json')).publicKeys,
+  policy.minimumVersion,
 );
 const root = resolve('.cache');
 mkdirSync(root, { recursive: true });
