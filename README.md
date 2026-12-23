@@ -49,16 +49,18 @@ Open **Color and icon** to choose from 12 colors and 24 icons. Preview your choi
 
 ### Switch projects or run both
 
-Click **Start** beside another project. Choose **Run both** to track them together or **Switch projects** to stop the first timer as the second starts. [See the choices](screenshots/switch.png).
+Click **Start** beside another project. Choose **Run both** to track them together or **Switch projects** to stop the first timer as the second starts. [See the choices](screenshots/switch.png). Select **Remember my choice** to skip the question, or change it later under **Settings → When another timer is running**.
 
 Open the [mini timer](screenshots/README.md#mini-tracker) from the Windows system tray or Mac menu bar. Closing the window, quitting the app or putting your computer to sleep leaves timers running. Use **Stop** or **Stop all** to finish tracking.
 
 ### Add or correct time
 
 - **Missed a timer?** Choose [**Add time**](screenshots/add-time.png), select a project and enter a duration. Enter hours and minutes separately, or type `1.5` or `1:30` in Hours for an hour and a half. Review the suggested time range before saving.
-- **Left a timer running?** Stop it, then select the entry in **Time entries → List** or the [Timeline](screenshots/day.png). Edit the duration or choose **Adjust times** to set the exact start and end.
+- **Left a timer running?** Select the pencil beside it to change the project, start or note, enter when you really stopped under **Stopped at**, or discard the timer. For a finished entry, select it in **Time entries → List** or the [Timeline](screenshots/day.png), then edit the duration or choose **Adjust times**.
+- **Stepped away?** If your computer was locked or asleep for 30 minutes, Clockstitch asks whether to keep the time, remove it or stop the timer when you left. Turn on **Settings → Ask about idle time** to be asked sooner.
 - **Just stopped a 15-minute timer and meant to record 30 minutes?** Enter 30 minutes. If extending the end would run into the future or another entry on the project, Clockstitch previews an earlier start. If neither range fits, you can use the longest available duration or adjust the times yourself. Nothing moves until you save.
-- **Deleted an entry by mistake?** For a finished entry on an active project, choose **Undo** at the top of **Time entries** before making another change or quitting.
+- **Made a mistake?** Choose **Undo** in the message after you start, stop, switch, add, edit, delete or discard. It takes back your last change until you make another or quit.
+- **Looking for older work?** Choose **Search** in **Time entries** to find entries by note, project or date. Select **Start again** to track more time with the same project and note.
 
 ### Read your totals
 
@@ -79,14 +81,18 @@ Use **Reports → Month** to compare estimated earnings, see a month-end project
 | Action | Windows | macOS |
 | --- | --- | --- |
 | Start or stop a project in list order | 1–9 | 1–9 |
-| Open Timers | Ctrl+1 | ⌘1 |
+| New project | Ctrl+N | ⌘N |
+| Add time | Ctrl+T | ⌘T |
+| Search time entries | Ctrl+F | ⌘F |
+| Open Timers, Time entries, Projects or Reports | Ctrl+1 to Ctrl+4 | ⌘1 to ⌘4 |
 | Show or hide the mini timer | Ctrl+Shift+T | ⌘⇧T |
 | Open Settings | Ctrl+, | ⌘, |
+| Show keyboard shortcuts | Ctrl+/ | ⌘/ |
 | Close a dialog or hide the mini timer | Esc | Esc |
 | Hide the current window | Ctrl+W | ⌘W |
 | Zoom in, out or reset | Ctrl+Plus, Ctrl+Minus, Ctrl+0 | ⌘Plus, ⌘Minus, ⌘0 |
 
-Shortcuts work while Clockstitch has focus. Number keys work in the mini timer and on today’s **Timers** and **Timeline** views, except while typing or when a dialog is open. Turn them off in **Settings → Number shortcuts**.
+Shortcuts work while Clockstitch has focus. Number keys work in the mini timer and on today’s **Timers** and **Timeline** views, except while typing or when a dialog is open. Turn them off in **Settings → Number shortcuts**. To open the mini timer from any app, set your own keys in **Settings → Mini timer shortcut**.
 
 ## FAQ
 
