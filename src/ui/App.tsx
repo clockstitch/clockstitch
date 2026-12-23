@@ -130,11 +130,15 @@ function UpdateBanner({ update, busy }: { update: UpdateStatus; busy: boolean })
         ? 'Installing…'
         : stage === 'restarting'
           ? 'Restarting…'
-          : stage === 'ready'
-            ? 'Restart to update'
-            : latest
-              ? 'Retry update'
-              : 'Check for updates';
+          : stage === 'downloading'
+            ? 'Downloading…'
+            : stage === 'available'
+              ? 'Download update'
+              : stage === 'ready'
+                ? 'Restart to update'
+                : latest
+                  ? 'Retry update'
+                  : 'Check for updates';
   return (
     <section className="update-banner" aria-label="Clockstitch update">
       {failed ? <TriangleAlert /> : <CircleArrowUp />}
@@ -146,14 +150,23 @@ function UpdateBanner({ update, busy }: { update: UpdateStatus; busy: boolean })
               ? 'Checking for updates.'
               : busy
                 ? 'Updating Clockstitch to ' + latest + '.'
-                : 'Clockstitch ' + latest + ' is ready.'}
+                : stage === 'downloading'
+                  ? 'Downloading Clockstitch ' + latest + '.'
+                  : 'Clockstitch ' + latest + (stage === 'available' ? ' is available.' : ' is ready.')}
         </strong>{' '}
-        <span>{error ?? (latest ? 'Timers keep running while the app restarts.' : '')}</span>
+        <span>
+          {error ??
+            (stage === 'available' || stage === 'downloading'
+              ? 'You can keep working while it downloads.'
+              : latest
+                ? 'Timers keep running while the app restarts.'
+                : '')}
+        </span>
       </div>
       <button
         className="primary"
-        disabled={busy || stage === 'checking'}
-        onClick={() => void api.updates(stage === 'ready' ? 'install' : 'check')}
+        disabled={busy || stage === 'checking' || stage === 'downloading'}
+        onClick={() => void api.updates(stage === 'ready' ? 'install' : latest ? 'download' : 'check')}
       >
         {stage === 'ready' && <RotateCw />}
         {label}
@@ -180,15 +193,24 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   // Keep the banner through a re-check after an expired offer or failed restart,
   // so the check's progress and any error stay where the user clicked.
   const [updateBannerVisible, setUpdateBannerVisible] = useState(false);
+  // An automatic download stays out of the way. One the user chose keeps its banner.
+  const chosenDownload = useRef(false);
   function receive(value: UpdateStatus) {
     setUpdate(value);
+    if (value.stage === 'available') chosenDownload.current = true;
+    else if (!['checking', 'downloading', 'error'].includes(value.stage)) chosenDownload.current = false;
+    const chosen = chosenDownload.current;
     setUpdateBannerVisible(
       (shown) =>
+        value.stage === 'available' ||
         value.stage === 'ready' ||
         value.stage === 'installing' ||
         value.stage === 'restarting' ||
-        !!value.manualDownload ||
-        (shown && (value.stage === 'checking' || value.stage === 'error')),
+        (!!value.manualDownload && value.stage !== 'withdrawn') ||
+        (shown &&
+          (value.stage === 'checking' ||
+            value.stage === 'error' ||
+            (chosen && value.stage === 'downloading'))),
     );
   }
   const updating = update?.stage === 'installing' || update?.stage === 'restarting';
@@ -462,6 +484,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         } else notify('Time entry deleted');
       }
       if (a.kind === 'undoAutomatic') notify('Automatic change undone');
+      if (a.kind === 'undoSince') notify('Automatic changes undone');
       if (a.kind === 'answer' && state.pending) {
         const messages = {
           start: 'Timer started',

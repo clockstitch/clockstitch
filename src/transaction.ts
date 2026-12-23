@@ -1,11 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { advice, classify } from './failures';
 
-function transaction<T>(db: DatabaseSync, begin: string, work: () => T) {
+function transaction<T>(db: DatabaseSync, begin: string, work: () => T, end = 'COMMIT') {
   try {
     db.exec(begin);
     const result = work();
-    db.exec('COMMIT');
+    db.exec(end);
     return result;
   } catch (error) {
     // SQLite has already rolled back after some errors, such as a full disk.
@@ -36,4 +36,9 @@ export function write<T>(db: DatabaseSync, work: () => T) {
     if (kind === 'damaged') throw Error('This change was not saved. ' + advice.damaged, { cause: error });
     throw error;
   }
+}
+
+// Do the work of a write and undo it, to show what it would change.
+export function preview<T>(db: DatabaseSync, work: () => T) {
+  return transaction(db, 'BEGIN IMMEDIATE', work, 'ROLLBACK');
 }

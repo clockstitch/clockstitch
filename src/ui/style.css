@@ -160,6 +160,29 @@
   .assistant-note {
     margin-top: 18px;
   }
+  .undo-several,
+  .show-older {
+    margin-top: 14px;
+  }
+  .undo-fields {
+    display: grid;
+    gap: 7px;
+  }
+  .undo-fields label {
+    font-weight: 720;
+    font-size: 13px;
+  }
+  .undo-fields label:not(:first-child) {
+    margin-top: 7px;
+  }
+  .undo-plan {
+    display: grid;
+    gap: 8px;
+  }
+  .undo-plan ul {
+    margin: 0;
+    padding-left: 20px;
+  }
   @container connections (max-width:570px) {
     .assistant-fields {
       grid-template-columns: minmax(0, 1fr);
@@ -1064,6 +1087,17 @@
   .dialogcopy {
     font-size: 14px;
     overflow-wrap: anywhere;
+  }
+  .request-note {
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--panel);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .request-note p {
+    color: var(--ink);
   }
   .toast {
     display: flex;

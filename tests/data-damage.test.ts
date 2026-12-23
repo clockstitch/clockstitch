@@ -21,7 +21,7 @@ import { databasePath } from '../src/profile';
 import { restoreSelected } from '../src/restore';
 import { Service } from '../src/service';
 import { Tracker } from '../src/store';
-import { read, write } from '../src/transaction';
+import { preview, read, write } from '../src/transaction';
 
 const hour = 3600000;
 const page = 4096;
@@ -235,6 +235,27 @@ test('a rollback problem never hides the first error, and reads roll back too', 
     /reader/,
   );
   assert.equal(db.isTransaction, false);
+  db.exec('CREATE TABLE a(id)');
+  const count = () => db.prepare('SELECT COUNT(*) AS n FROM a').get()!.n;
+  const add = () => db.exec('INSERT INTO a VALUES(1)');
+  assert.equal(
+    preview(db, () => {
+      add();
+      return count();
+    }),
+    1,
+  );
+  assert.equal(count(), 0);
+  assert.throws(
+    () =>
+      preview(db, () => {
+        db.exec('ROLLBACK');
+        throw Error('preview');
+      }),
+    /^Error: preview$/,
+  );
+  write(db, add);
+  assert.equal(count(), 1);
   db.close();
 });
 

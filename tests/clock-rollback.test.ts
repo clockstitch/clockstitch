@@ -64,7 +64,7 @@ const stops: Record<string, (f: ReturnType<typeof fixture>) => void | Promise<un
       new AbortController().signal,
       service.connectionCode(1),
     );
-    assert.match((reply as { note: string }).note, /clock moved back while “One”/);
+    assert.match((reply as { warning: string }).warning, /clock moved back while “One”/);
   },
 };
 
@@ -207,5 +207,25 @@ test('a reopened timer is watched from the moment it was resumed', async (t) => 
   f.setClock(-90 * minute);
   f.act({ kind: 'stop', id: 1 });
   assert.match(f.updates.at(-1)!.notice!, /moved back about 1h 30m/);
+  f.check();
+});
+
+test('an assistant that switches timers is told about the clock', async (t) => {
+  const f = fixture(t);
+  f.act({ kind: 'connect', name: 'Helper', access: 'ask' });
+  f.act({ kind: 'start', id: 1 });
+  f.work(2 * hour);
+  f.setClock(-3 * hour);
+  const reply = f.service.tool(
+    'Local MCP',
+    { op: 'start', id: 2 },
+    new AbortController().signal,
+    f.service.connectionCode(1),
+  );
+  const { id } = f.service.snapshot().pending!;
+  f.act({ kind: 'answer', request: id, decision: 'switch' });
+  const result = (await reply) as { warning: string; stopped: { start: string; end: string }[] };
+  assert.match(result.warning, /clock moved back while “One”/);
+  assert.equal(Date.parse(result.stopped[0].end) - Date.parse(result.stopped[0].start), 2 * hour);
   f.check();
 });

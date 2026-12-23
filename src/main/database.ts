@@ -14,7 +14,7 @@ function openTracker(ctx: Context) {
     ctx.service = new Service(
       store,
       (state, patch) => broadcast(ctx, state, patch),
-      45000,
+      undefined,
       (op, signal, clientId) => requestedTransfer(ctx, op, signal, clientId),
     );
   } catch (e) {

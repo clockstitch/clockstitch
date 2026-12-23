@@ -13,6 +13,8 @@ import * as diagnostics from '../src/diagnostics.ts';
 import * as restore from '../src/restore.ts';
 import * as timeZone from '../src/time-zone.ts';
 import * as profiles from '../src/helper-profiles.ts';
+import * as approvalAlert from '../src/approval-alert.ts';
+import * as assistantInstall from '../src/assistant-install.ts';
 import * as assistantSetup from '../src/assistant-setup.ts';
 import * as installation from '../src/install-update.ts';
 import { InstallError, ManualInstallError } from '../src/updates.ts';
@@ -115,6 +117,7 @@ export async function desktop(t, options = {}) {
     getVersion: () => '1.0.0',
     getLoginItemSettings: () => ({ wasOpenedAtLogin: login, openAtLogin: login }),
     requestSingleInstanceLock: () => !locked,
+    isInApplicationsFolder: () => !!options.installed,
     whenReady: () => Promise.resolve(),
     relaunch(options) {
       calls.relaunch = options;
@@ -125,6 +128,7 @@ export async function desktop(t, options = {}) {
     quit() {
       calls.quits++;
     },
+    dock: { bounce() {}, setBadge: (text) => (calls.badge = text) },
   });
   t.after(() => {
     if (calls.exitCode === undefined) app.emit('will-quit');
@@ -162,6 +166,16 @@ export async function desktop(t, options = {}) {
     }
     isVisible() {
       return this.visible;
+    }
+    isFocused() {
+      return !!this.focused;
+    }
+    showInactive() {
+      this.visible = true;
+      calls.revealed = (calls.revealed ?? 0) + 1;
+    }
+    flashFrame(on) {
+      calls.flashing = on;
     }
     isFullScreen() {
       return false;
@@ -254,6 +268,9 @@ export async function desktop(t, options = {}) {
       show() {
         if (options.notifications === 'denied') throw Error('OS refusal');
         (calls.notifications ??= []).push(this);
+      }
+      close() {
+        this.closed = true;
       }
     },
     clipboard: {
@@ -348,6 +365,8 @@ export async function desktop(t, options = {}) {
     './budget-monitor': budgetMonitor,
     './helper-profiles': profiles,
     './assistant-setup': assistantSetup,
+    './assistant-install': assistantInstall,
+    './approval-alert': approvalAlert,
     '../skills/clockstitch/SKILL.md': readFileSync('skills/clockstitch/SKILL.md', 'utf8'),
     './recovery': recovery,
     './backup-client': { BackupClient, folderResponds: async (folder) => !!folder },
@@ -419,6 +438,7 @@ export async function desktop(t, options = {}) {
     app,
     calls,
     dialog,
+    shell,
     main,
     windows,
     paths,

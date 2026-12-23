@@ -28,6 +28,8 @@ Run the command for your system in the download folder. Compare the full hash wi
 - **Windows PowerShell** — `Get-FileHash .\Clockstitch-Setup.exe -Algorithm SHA256`
 - **Mac Terminal** — `shasum -a 256 Clockstitch.dmg`
 
+With [GitHub CLI](https://cli.github.com), you can also run `gh attestation verify <file> --repo clockstitch/clockstitch` to confirm that this repository’s workflow built the file. This does not add Apple or Windows publisher trust.
+
 Stop if the hashes differ, your computer reports malware or an administrator blocks installation. Leave system protections on. You don’t need to install a certificate. For help with an unrecognized app, see [Microsoft SmartScreen](https://learn.microsoft.com/en-us/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/) or [Apple’s guide to opening apps](https://support.apple.com/en-us/102445).
 
 </details>
@@ -98,7 +100,7 @@ Shortcuts work while Clockstitch has focus. Number keys work in the mini timer a
 
 **How do I change the theme?** Choose **Settings → Appearance** and select **Light**, **Dark** or **System**.
 
-**How do I update?** Open **Settings** to see **Current version** or choose **Check for updates**. If you see **Install update**, select it to download, verify and install the update. If Clockstitch downloads the update in the background, you can keep working until you choose [**Restart to update**](screenshots/update.png). Timers keep counting through the restart.
+**How do I update?** Open **Settings** to see **Current version** or choose **Check for updates**. Clockstitch downloads updates in the background, and you can keep working until you choose [**Restart to update**](screenshots/update.png). To choose when each download starts, turn off **Download updates automatically** in Settings, then select **Download update** when a new version appears. Timers keep counting through the restart.
 
 If automatic installation fails, quit Clockstitch, close local clients and [install the latest release](#download).
 

@@ -32,7 +32,7 @@ Then try “Add 30 minutes to Studio for yesterday.” Use your own project and 
 
 ## Choose how often to approve
 
-- **In Clockstitch**, choose **Allow routine changes** for this connection if you want it to add time, start and stop timers or create projects without asking each time. You’ll still review overlaps, edits, deletions and CSV transfers. You can undo an automatic change in **Recent activity** while the affected records are unchanged.
+- **In Clockstitch**, choose **Allow routine changes** for this connection if you want it to add time, start and stop timers or create projects without asking each time. You’ll still review overlaps, edits, deletions and CSV transfers. After 100 changes in an hour or 300 in a day, Clockstitch asks about each one. You can undo an automatic change from the last 7 days in **Recent activity** while the affected records are unchanged.
 - **In Grok Bot**, keep **Settings → Computer → Your computer → Ask every time** for local execution. Choosing **Always allow** gives every bot on the account permission to run local commands. This is separate from what Clockstitch allows.
 
 Use **Add assistant** for each additional bot. Each has a separate name and permissions. **Disconnect** revokes one connection. Use **Disconnect all assistants** to revoke all connections. Local access stops when you disconnect the last one.

@@ -1,4 +1,5 @@
 import type { BrowserWindow, Tray } from 'electron';
+import type { ApprovalAlert } from '../approval-alert';
 import type { BackupClient } from '../backup-client';
 import type { LocalBridge } from '../bridge';
 import type { BudgetMonitor } from '../budget-monitor';
@@ -19,6 +20,7 @@ export class Context {
   backups!: BackupClient;
   budgets!: BudgetMonitor;
   bridge!: LocalBridge;
+  approvals!: ApprovalAlert;
   main!: BrowserWindow;
   tray!: Tray;
   // Created on first use and again after it closes.

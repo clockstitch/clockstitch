@@ -1,8 +1,9 @@
-import { app, clipboard, dialog, ipcMain } from 'electron';
+import { app, clipboard, dialog, ipcMain, shell } from 'electron';
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import skill from '../../skills/clockstitch/SKILL.md';
+import { installAssistant } from '../assistant-install';
 import { assistantSetup, skillRequest } from '../assistant-setup';
 import { LocalBridge } from '../bridge';
 import { profileId, saveProfile } from '../helper-profiles';
@@ -43,6 +44,20 @@ export function registerAssistantIpc(ctx: Context) {
       },
     );
     if (JSON.parse(stdout).ok !== true) throw Error('Invalid local response.');
+  });
+  ipcMain.handle('install-assistant', (e, client: number) => {
+    trusted(ctx, e);
+    if (e.sender !== ctx.main.webContents) throw Error('Use the main window to set up an assistant.');
+    const code = ctx.service.connectionCode(client);
+    saveProfile(ctx.dir, code);
+    const base = app.isPackaged ? process.resourcesPath : __dirname;
+    return installAssistant(
+      shell,
+      ctx.dir,
+      app.getVersion(),
+      ctx.service.snapshot().clients!.find((c) => c.id === client)!,
+      assistantSetup(mac, base, process.execPath, ctx.dir, code),
+    );
   });
   ipcMain.handle('copy', (e, key: unknown, client: number) => {
     trusted(ctx, e);

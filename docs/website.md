@@ -27,7 +27,7 @@ node -e "const html = require('node:fs').readFileSync('site/index.html', 'utf8')
 
 ## Releases
 
-The installer and checksum links use [GitHub’s latest-release URLs](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases). No site deployment is needed for a new version with the same filenames. Keep the links, structured data and tests aligned with [the publisher](../scripts/publish-update.mjs). Update installation warnings and OS requirements when they change.
+The installer and checksum links use [GitHub’s latest-release URLs](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases). No site deployment is needed for a new version with the same filenames. The site publishes as soon as a change merges, so describe only features in the latest published release. Keep the links, structured data and tests aligned with [the publisher](../scripts/publish-update.mjs). Update installation warnings and OS requirements when they change.
 
 On Mac and Windows the hero and download section link to the same installer. The matching requirements, test-build warning and checksum accompany the single download button. Other desktop systems use a manual Mac or Windows choice. The full release is linked for anyone downloading for a different computer.
 
@@ -58,5 +58,5 @@ The test serves local files to Playwright under the expected project URL. It che
 ## Assets
 
 - The mark uses the Clockstitch artwork in [assets](../assets/). The page follows the system color scheme. Both the dial and the linked timeline change with it, including when JavaScript is disabled. The dial illustrates 30 minutes of research within 45 minutes of design work.
-- The two timeline images come from the [light visual test](../tests/baselines/timeline.png) and the [dark screenshot gallery](../screenshots/day.png). Refresh them with `cwebp -lossless -m 6 tests/baselines/timeline.png -o site/assets/day.webp` and `cwebp -lossless -m 6 screenshots/day.png -o site/assets/day-dark.webp`. Keep their dimensions and the example in the tour consistent with the images.
+- The two timeline images come from the [light visual test](../tests/baselines/timeline.png) and the [dark screenshot gallery](../screenshots/day.png). Refresh them with `cwebp -lossless -z 9 tests/baselines/timeline.png -o site/assets/day.webp` and `cwebp -lossless -z 9 screenshots/day.png -o site/assets/day-dark.webp`. Keep their dimensions and the example in the tour consistent with the images.
 - DM Sans and Instrument Serif are self-hosted WOFF2 subsets from Fontsource with their SIL Open Font Licenses in `site/assets/`. The italic font includes just the characters used in “one click away.” Regenerate it with FontTools `pyftsubset` when changing that line, or replace it with the Latin italic WOFF2.

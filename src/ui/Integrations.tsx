@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Check,
   ChevronLeft,
@@ -14,6 +14,7 @@ import {
   Square,
   Pencil,
   Trash2,
+  ExternalLink,
 } from 'lucide-react';
 import {
   assistants,
@@ -22,8 +23,13 @@ import {
   type Activity,
   type Client,
   type ClientAccess,
+  type ActivityPage,
+  type InstallResult,
+  type UndoPlan,
+  dayStart,
+  routineLimits,
 } from '../model';
-import { dateFormatter, Heading, api, span, type UI } from './shared';
+import { dateFormatter, Heading, api, local, span, type UI } from './shared';
 import { Dialog } from './Dialogs';
 
 function CopyButton({
@@ -152,20 +158,67 @@ function GrokSetup({ client, project }: { client: Client; project?: string }) {
   );
 }
 
+// These apps can receive the setup directly. Each one shows it for review.
+const installs = {
+  claudeDesktop:
+    'Clockstitch creates a small extension for this connection and opens it. Claude Desktop shows what it adds and asks before installing.',
+  cursor:
+    'Clockstitch opens Cursor with this connection filled in. Cursor shows the server and asks before adding it.',
+  vscode:
+    'Clockstitch opens VS Code with this connection filled in. VS Code shows the server and asks before adding it.',
+};
+const canInstall = (assistant: Assistant): assistant is keyof typeof installs =>
+  Object.hasOwn(installs, assistant);
+function InstallApp({ client, assistant }: { client: Client; assistant: keyof typeof installs }) {
+  const [result, setResult] = useState<InstallResult | 'working'>();
+  const app = assistants[assistant];
+  return (
+    <>
+      <p>{installs[assistant]} Clockstitch does not change that app’s settings itself.</p>
+      <div className="row">
+        <button
+          className="primary"
+          autoFocus
+          disabled={result === 'working'}
+          onClick={async () => {
+            setResult('working');
+            setResult(await api.installAssistant(client.id).catch(() => 'failed' as const));
+          }}
+        >
+          <ExternalLink />
+          Open in {app}
+        </button>
+      </div>
+      <p role="status">
+        {result === 'opened'
+          ? 'Finish the setup in ' + app + '.'
+          : result === 'folder'
+            ? 'Clockstitch opened the folder with the extension file. In Claude Desktop, go to Settings → Extensions → Advanced settings → Install Extension and choose it.'
+            : result === 'failed'
+              ? 'Could not open ' + app + '. Check that it is installed, or copy the MCP config below.'
+              : ''}
+      </p>
+    </>
+  );
+}
+
 function Instructions({ client, project }: { client: Client; project?: string }) {
   const assistant = client.assistant ?? 'other';
   if (assistant === 'grok') return <GrokSetup client={client} project={project} />;
-  const cli = assistant !== 'other';
+  const app = canInstall(assistant);
+  const cli = !app && assistant !== 'other';
   return (
     <div className="assistant-help">
       <h2>
-        {cli
+        {cli || app
           ? 'Connect with ' + assistants[assistant]
           : client.connected
             ? 'Connection instructions'
             : 'Finish setup in your assistant'}
       </h2>
-      {cli ? (
+      {canInstall(assistant) ? (
+        <InstallApp client={client} assistant={assistant} />
+      ) : cli ? (
         <p>
           With {assistants[assistant]} installed, run this command in PowerShell on Windows or Terminal on
           Mac. It adds a local MCP server for your user account. Keep the command and your shell history
@@ -177,15 +230,17 @@ function Instructions({ client, project }: { client: Client; project?: string })
           connection’s local profile. Share it only with this assistant.
         </p>
       )}
-      <div className="row">
-        <CopyButton k="prompt" client={client.id}>
-          {cli ? 'Copy install command' : 'Copy setup instructions'}
-        </CopyButton>
-      </div>
+      {!app && (
+        <div className="row">
+          <CopyButton k="prompt" client={client.id}>
+            {cli ? 'Copy install command' : 'Copy setup instructions'}
+          </CopyButton>
+        </div>
+      )}
       <p>
         {client.connected
           ? 'This assistant has reached Clockstitch. Try asking “How much time did I log this week?”'
-          : cli
+          : cli || app
             ? 'Restart your assistant and ask “Which Clockstitch timers are running?” Look for “Connected this session” above.'
             : 'Your assistant will check which timers are running. Look for “Connected” above to confirm it worked.'}
       </p>
@@ -235,7 +290,174 @@ const stamp = dateFormatter({
   hour: 'numeric',
   minute: '2-digit',
 });
-function Changes({ ui, activity }: { ui: UI; activity: Activity[] }) {
+const newest = 30;
+// The state always carries the newest changes. Read older ones only when asked,
+// and again after a change, because it can decide what can still be undone.
+function useOlder(ui: UI, activity: Activity[]) {
+  const { revision } = ui.state;
+  const [limit, setLimit] = useState(newest);
+  const [page, setPage] = useState<ActivityPage>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (limit === newest) return;
+    let active = true;
+    api.activity(limit).then(
+      (next) => {
+        if (!active) return;
+        setPage(next);
+        setFailed(false);
+      },
+      () => {
+        if (active) setFailed(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [limit, revision]);
+  const last = activity.at(-1)?.id ?? 0;
+  return {
+    rows: [...activity, ...(page?.rows.filter((row) => row.id < last) ?? [])],
+    more: page?.more ?? activity.length >= newest,
+    failed,
+    show: () => setLimit(limit + 50),
+  };
+}
+
+const plural = (n: number, one: string, many = one + 's') => n + ' ' + (n === 1 ? one : many);
+function undoParts(plan: UndoPlan) {
+  return [
+    plan.add && plural(plan.add, 'added time entry', 'added time entries'),
+    plan.timers && plural(plan.timers, 'finished timer'),
+    plan.running && plural(plan.running, 'running timer') + ', including the time so far',
+    plan.create && plural(plan.create, 'new project'),
+  ].filter((part) => typeof part === 'string');
+}
+type Origin = { source: string; client: number | null };
+function UndoSeveral({ ui, origins, close }: { ui: UI; origins: Origin[]; close: () => void }) {
+  const { revision } = ui.state;
+  const [opened] = useState(() => Date.now());
+  const [chosen, setChosen] = useState(0);
+  const [since, setSince] = useState<'hour' | 'today' | 'week' | 'custom'>('hour');
+  const [custom, setCustom] = useState(() => local(opened - 3600000));
+  const [preview, setPreview] = useState<{ key: string; plan?: UndoPlan }>();
+  const { source, client } = origins[chosen];
+  const from = {
+    hour: opened - 3600000,
+    today: dayStart(opened),
+    week: opened - 7 * 86400000,
+    custom: Date.parse(custom),
+  }[since];
+  const valid = Number.isSafeInteger(from) && from >= 0;
+  const key = [revision, chosen, from].join();
+  useEffect(() => {
+    if (!valid) return;
+    let active = true;
+    const show = (plan?: UndoPlan) => {
+      if (active) setPreview({ key, plan });
+    };
+    api.previewUndo({ source, client, since: from }, revision).then(show, () => show());
+    return () => {
+      active = false;
+    };
+  }, [key, valid]);
+  const plan = valid && preview?.key === key ? preview.plan : undefined;
+  const parts = plan ? undoParts(plan) : [];
+  const total = plan ? plan.add + plan.timers + plan.running + plan.create : 0;
+  return (
+    <Dialog title="Undo several changes" close={close}>
+      <div className="undo-fields">
+        <label htmlFor="undo-assistant">Automatic changes from</label>
+        <select id="undo-assistant" value={chosen} onChange={(e) => setChosen(Number(e.target.value))}>
+          {origins.map((o, i) => (
+            <option key={i} value={i}>
+              {o.source}
+            </option>
+          ))}
+        </select>
+        <label htmlFor="undo-since">Since</label>
+        <select id="undo-since" value={since} onChange={(e) => setSince(e.target.value as typeof since)}>
+          <option value="hour">The last hour</option>
+          <option value="today">Today</option>
+          <option value="week">The last 7 days</option>
+          <option value="custom">Choose a time</option>
+        </select>
+        {since === 'custom' && (
+          <>
+            <label htmlFor="undo-time">Date and time</label>
+            <input
+              id="undo-time"
+              type="datetime-local"
+              value={custom}
+              onChange={(e) => setCustom(e.target.value)}
+            />
+          </>
+        )}
+      </div>
+      <div className="dialogcopy undo-plan" aria-live="polite">
+        {!valid ? (
+          <p>Choose a date and time.</p>
+        ) : preview?.key !== key ? (
+          <p>Checking changes…</p>
+        ) : !plan ? (
+          <p>Could not check these changes. Close this and try again.</p>
+        ) : (
+          <>
+            {total ? (
+              <>
+                <p>This removes:</p>
+                <ul>
+                  {parts.map((part) => (
+                    <li key={part}>{part}</li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <p>There is nothing to undo here.</p>
+            )}
+            {plan.changed > 0 && (
+              <p>{plural(plan.changed, 'change')} will stay because the records have changed since.</p>
+            )}
+            {plan.stopped > 0 && (
+              <p>
+                {plural(plan.stopped, 'stopped timer')} will stay stopped. To resume one and count the time
+                since, undo it from the list.
+              </p>
+            )}
+          </>
+        )}
+        <p>Changes you approved are not included.</p>
+      </div>
+      <div className="right">
+        <button className="ghost" data-initial onClick={close}>
+          Cancel
+        </button>
+        <button
+          className="primary"
+          disabled={!total}
+          onClick={async () => {
+            if (await ui.act({ kind: 'undoSince', source, client, since: from })) close();
+          }}
+        >
+          {total ? 'Undo ' + plural(total, 'change') : 'Undo changes'}
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+function Changes({ ui, activity: recent }: { ui: UI; activity: Activity[] }) {
+  const older = useOlder(ui, recent);
+  const activity = older.rows;
+  const [several, setSeveral] = useState<Origin[]>();
+  const origins = () => {
+    const found = new Map<string, Origin>();
+    const include = (source: string, client: number | null) =>
+      found.set(client + ':' + source, { source, client });
+    for (const row of activity) if (row.automatic && !row.undone) include(row.source, row.clientId ?? null);
+    for (const c of ui.state.clients ?? []) if (c.access === 'routine') include(c.name, c.id);
+    return [...found.values()];
+  };
   const [selection, setSelection] = useState<{ id: number; revision: number }>();
   const timer =
     selection?.revision === ui.state.revision
@@ -244,9 +466,17 @@ function Changes({ ui, activity }: { ui: UI; activity: Activity[] }) {
   return (
     <div>
       <p>
-        Recent project and time changes. You can undo automatic changes while the affected records are
-        unchanged.
+        Recent project and time changes. You can undo automatic changes from the last 7 days while the
+        affected records are unchanged.
       </p>
+      {activity.some((row) => row.automatic && !row.undone) && (
+        <div className="row undo-several">
+          <button className="outline" onClick={() => setSeveral(origins())}>
+            <Undo2 />
+            Undo several
+          </button>
+        </div>
+      )}
       {activity.length === 0 && <div className="blank">No assistant changes yet.</div>}
       {activity.map((item) => {
         const Icon = icons[item.op];
@@ -289,6 +519,15 @@ function Changes({ ui, activity }: { ui: UI; activity: Activity[] }) {
           </div>
         );
       })}
+      {older.more && (
+        <div className="row show-older">
+          <button className="outline" onClick={older.show}>
+            Show more
+          </button>
+        </div>
+      )}
+      <p role="status">{older.failed && 'Could not load older changes. Try again.'}</p>
+      {several && <UndoSeveral ui={ui} origins={several} close={() => setSeveral(undefined)} />}
       {timer && (
         <Dialog
           title={
@@ -436,13 +675,16 @@ function NewConnection({ ui, onClose }: { ui: UI; onClose: (name?: string) => vo
       <div className="access-summary" id="access-summary">
         <ShieldCheck aria-hidden="true" />
         <div>
-          <p>This assistant can read project names, running timers and totals. Notes stay private.</p>
+          <p>
+            This assistant can read project names, timers, time entries and totals. It can see that an entry
+            has a note, but not what the note says.
+          </p>
           <p aria-live="polite">
             {access === 'ask'
               ? 'Clockstitch will ask you to approve each change.'
               : access === 'read'
                 ? 'This assistant can’t make changes.'
-                : 'It can add time, start and stop timers and create projects without asking. You’ll still approve overlaps, edits, deletions and CSV transfers.'}
+                : `It can add time, start and stop timers and create projects without asking, up to ${routineLimits.hour} changes an hour and ${routineLimits.day} a day. You’ll still approve overlaps, edits, deletions and CSV transfers.`}
           </p>
         </div>
       </div>
@@ -579,7 +821,9 @@ export function Bot({ ui, back }: { ui: UI; back?: { label: string; go: () => vo
             ))}
             <p className="assistant-note">
               <strong>Routine changes</strong> include adding time, starting or stopping a timer and creating
-              a project. You’ll still approve overlaps, edits, deletions and CSV transfers.
+              a project. After {routineLimits.hour} changes in an hour or {routineLimits.day} in a day,
+              Clockstitch asks about each one. You’ll still approve overlaps, edits, deletions and CSV
+              transfers.
             </p>
             {clients.length > 1 && (
               <button className="tlink assistant-off" onClick={() => setConfirm({ kind: 'off' })}>
@@ -607,8 +851,9 @@ export function Bot({ ui, back }: { ui: UI; back?: { label: string; go: () => vo
             ) : confirm.kind === 'routine' ? (
               <>
                 <b>{confirm.client.name}</b> can add time, start and stop timers and create projects without
-                asking. You’ll still review overlaps, edits, deletions and CSV transfers. Anyone using this
-                setup code on this computer gets the same access.
+                asking, up to {routineLimits.hour} changes an hour and {routineLimits.day} a day. You’ll still
+                review overlaps, edits, deletions and CSV transfers. Anyone using this setup code on this
+                computer gets the same access.
               </>
             ) : (
               <>
