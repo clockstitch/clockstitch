@@ -352,6 +352,31 @@ try {
   await p.keyboard.press('Escape');
   await p.keyboard.press('Escape');
   await closed();
+  // Billed time stays in reports after its entry is deleted, so its project stays too.
+  const start5 = await day(5);
+  await act({
+    kind: 'create',
+    name: 'Billed client',
+    color: 1,
+    icon: 1,
+    start: false,
+    billing: {
+      effective: past,
+      terms: { billable: true, rate: 100, currency: 'USD', rounding: null, budget: null },
+    },
+  });
+  const client = (await getState(p)).projects.at(-1).id;
+  await act({ kind: 'save', projectId: client, start: start5, end: start5 + 600000, note: '' });
+  const work = (await getState(p)).entries.find((e) => e.projectId === client);
+  await act({ kind: 'markBilled', from: past, to: past, projectIds: [client] });
+  await act({ kind: 'delete', id: work.id });
+  await p.getByTitle('Edit Billed client').last().click();
+  await go('Delete');
+  await p.getByRole('heading', { name: 'This project has billed time' }).waitFor();
+  assert.equal(await p.getByRole('button', { name: 'Delete project' }).count(), 0);
+  await p.keyboard.press('Escape');
+  await p.keyboard.press('Escape');
+  await closed();
   console.log('Project filter and deletion OK');
 
   await menu('Keyboard shortcuts');

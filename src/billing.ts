@@ -6,41 +6,53 @@ import {
   type Budget,
   type Rounding,
 } from './billing-model';
-import { addDays, dayStart, weekStart, type Data } from './model';
+import {
+  budgetWeek,
+  calendarFor,
+  dateKey,
+  localCalendar,
+  monthStart,
+  type Calendar,
+  type WeekStart,
+} from './billing-calendar';
+import type { Data } from './model';
 import { minute } from './duration';
-import { pad } from './time-format';
 
+export { dateKey, monthStart };
 export const hour = 60 * minute;
-export const dateKey = (t: number) => {
-  const d = new Date(t);
-  return [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join('-');
-};
-export function monthStart(t: number, offset = 0) {
-  const d = new Date(t);
-  return new Date(d.getFullYear(), d.getMonth() + offset, 1).getTime();
-}
 export type Period = 'day' | 'week' | 'month';
-export function interval(t: number, period: Period, sunday = false) {
+export function interval(t: number, period: Period, sunday = false, calendar: Calendar = localCalendar) {
+  const { addDays, dayStart, monthStart, weekStart } = calendar;
   const from = period === 'day' ? dayStart(t) : period === 'week' ? weekStart(t, sunday) : monthStart(t);
   return { from, until: period === 'month' ? monthStart(from, 1) : addDays(from, period === 'day' ? 1 : 7) };
 }
-export function budgetPeriod(b: Budget, t: number, sunday: boolean) {
+// Reports follow the current display setting. Weekly budgets follow the dated
+// history, or the same setting while it has never changed.
+export const weekHistory = ({ billing, settings }: Pick<Data, 'billing' | 'settings'>): WeekStart =>
+  billing?.weeks ?? settings.sundayStart;
+export function budgetPeriod(b: Budget, t: number, week: WeekStart, calendar: Calendar = localCalendar) {
+  const { addDays, monthStart, parse } = calendar;
   switch (b.period) {
     case 'lifetime':
       return { from: 0, until: Infinity };
     case 'custom': {
-      const from = Date.parse(b.start + 'T00:00:00'),
-        until = addDays(Date.parse(b.end + 'T00:00:00'), 1);
+      const from = parse(b.start!),
+        until = addDays(parse(b.end!), 1);
       return from <= t && t < until ? { from, until } : undefined;
     }
     case 'quarter': {
-      const from = monthStart(t, -(new Date(t).getMonth() % 3));
+      const month = Number(calendar.dateKey(t).slice(5, 7)) - 1;
+      const from = monthStart(t, -(month % 3));
       return { from, until: monthStart(from, 3) };
     }
+    case 'week':
+      return budgetWeek(t, week, calendar);
     default:
-      return interval(t, b.period, sunday);
+      return interval(t, b.period, false, calendar);
   }
 }
+// The date used for effective terms, whatever this computer's time zone is.
+export const billingDate = (data: BillingData | undefined, t: number) => calendarFor(data?.zone).dateKey(t);
 
 function effective<T extends { effective: string }>(rows: T[] | undefined, day: string) {
   let match: T | undefined;
@@ -50,17 +62,78 @@ function effective<T extends { effective: string }>(rows: T[] | undefined, day: 
 export function defaultAt(data: BillingData | undefined, day: string): Rounding {
   return effective(data?.defaults, day)?.rounding ?? exact;
 }
+// Whether this time, or only another part of its billing dates, has been
+// marked as billed.
+export function billedDuring(
+  billing: BillingData | undefined,
+  projectId: number,
+  from: number,
+  until: number,
+): 'time' | 'day' | undefined {
+  const locks = billing?.locks?.filter((lock) => lock.projectId === projectId) ?? [];
+  if (!locks.length) return;
+  if (locks.some((lock) => lock.from < until && lock.until > from)) return 'time';
+  const { dayStart, addDays } = calendarFor(billing!.zone);
+  const first = dayStart(from),
+    last = addDays(dayStart(Math.max(from, until - 1)), 1);
+  return locks.some((lock) => lock.from < last && lock.until > first) ? 'day' : undefined;
+}
+// Automatic changes must not touch billed work, a finished budget period or one
+// with overage decisions.
+export function openToRoutine(
+  data: Pick<Data, 'billing' | 'settings'>,
+  projectId: number,
+  t: number,
+  now: number,
+) {
+  const { billing } = data;
+  if (!billing) return true;
+  const calendar = calendarFor(billing.zone);
+  const { dateKey, dayStart, addDays } = calendar;
+  const day = dayStart(t);
+  if (billedDuring(billing, projectId, day, addDays(day, 1))) return false;
+  const { budget } = policyAt(billing, projectId, dateKey(day));
+  const period = budget ? budgetPeriod(budget, day, weekHistory(data), calendar) : undefined;
+  if (!period) return true;
+  if (period.until <= dayStart(now)) return false;
+  const prefix =
+    budget!.period === 'lifetime'
+      ? 'lifetime|lifetime|'
+      : dateKey(period.from) + '|' + dateKey(period.until) + '|';
+  return !billing.reviews.some((r) => r.projectId === projectId && r.key.startsWith(prefix));
+}
 // Project settings have effective dates. A previous rate, an archived project
 // or a tracked-hour budget alone should not switch on billing throughout the app.
 export function hasBillableProject(data: Pick<Data, 'projects' | 'billing'>, now: number) {
   if (!data.billing?.policies.length) return false;
-  const today = dateKey(now);
+  const today = billingDate(data.billing, now);
   const current = new Map<number, BillingData['policies'][number]>();
   for (const rule of data.billing.policies) {
     if (rule.effective <= today && rule.effective > (current.get(rule.projectId)?.effective ?? ''))
       current.set(rule.projectId, rule);
   }
   return data.projects.some((p) => !p.archived && current.get(p.id)?.terms.billable);
+}
+
+// Reports and exports decide from the dates they cover, so archiving a project
+// or ending its billing never hides what it charged before.
+export function hasBillingBetween({ billing }: Pick<Data, 'billing'>, from: string, to: string) {
+  if (!billing) return false;
+  if (billing.locks?.some((lock) => lock.start <= to && lock.end >= from)) return true;
+  const last = new Map<number, BillingData['policies'][number]>();
+  for (const rule of billing.policies.toSorted((a, b) => a.effective.localeCompare(b.effective))) {
+    if (rule.effective > to) break;
+    if (rule.effective > from && last.get(rule.projectId)?.terms.billable) return true;
+    last.set(rule.projectId, rule);
+  }
+  return [...last.values()].some((rule) => rule.terms.billable);
+}
+export function hasBillingIn(
+  data: Pick<Data, 'billing' | 'settings'>,
+  { day, period }: { day: number; period: Period },
+) {
+  const { from, until } = interval(day, period, data.settings.sundayStart);
+  return hasBillingBetween(data, dateKey(from), dateKey(until - 1));
 }
 
 export function termsAt(data: BillingData | undefined, projectId: number, day: string): BillingTerms {

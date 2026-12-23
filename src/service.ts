@@ -2,7 +2,8 @@ import { projectDefaults } from './project-style';
 import { entryLimit, schema, toolSchema, undoScopeSchema } from './validation';
 import { randomUUID } from 'node:crypto';
 import { minute, suggestRange } from './duration';
-import { budgetPeriod, dateKey, policyAt } from './billing';
+import { billedDuring, dateKey, openToRoutine } from './billing';
+import { calendarFor } from './billing-calendar';
 import { approvalMs } from './approval';
 import { automaticTotal, type Change } from './connections';
 import { Tracker } from './store';
@@ -94,7 +95,9 @@ export class Service {
   }
   history(day: number, revision: number) {
     if (revision !== this.revision) throw Error('History changed');
-    return this.store.history(day, this.data.since!, this.data.settings.sundayStart);
+    const { since, settings, billing } = this.data;
+    const margin = calendarFor(billing?.zone).zoned ? 1 : 0;
+    return this.store.history(day, since!, settings.sundayStart, margin);
   }
   // State carries only the newest changes. Read further back on demand.
   activityPage(limit: number) {
@@ -342,6 +345,8 @@ export class Service {
         throw Error('This project already has a time entry during that time.');
       facts.push(this.store.overlapsOthers(r.projectId, r.start, r.end));
     }
+    const until = 'previousEnd' in r ? Math.max(r.end, r.previousEnd) : r.end;
+    facts.push(billedDuring(this.data.billing, r.projectId, r.start, until));
     return JSON.stringify(facts);
   }
   private stillValid(p: Pending) {
@@ -418,14 +423,8 @@ export class Service {
   private routineAddAllowed(projectId: number, day: number, now: number) {
     const today = dayStart(now);
     if (day < addDays(today, -14)) return false;
-    const billing = this.data.billing;
-    if (!billing) return true;
-    const { budget } = policyAt(billing, projectId, dateKey(day));
-    const period = budget ? budgetPeriod(budget, day, this.data.settings.sundayStart) : undefined;
-    if (!period) return true;
-    if (period.until <= today) return false;
-    const prefix = `${period.from}|${period.until}|`;
-    return !billing.reviews.some((r) => r.projectId === projectId && r.key.startsWith(prefix));
+    // One date here can touch two dates in the billing time zone.
+    return [day, addDays(day, 1) - 1].every((t) => openToRoutine(this.data, projectId, t, now));
   }
   private range(from: string, to: string, days: number) {
     const first = localDay(from);

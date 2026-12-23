@@ -1,6 +1,8 @@
 import { dirname, join } from 'node:path';
+import { classify } from './failures';
 import { DatabaseSync } from 'node:sqlite';
 import { saveLocalBackup } from './backups';
+import { adoptZone, createLockTables } from './billing-store';
 import { pruneActivity, requestDigest } from './connections';
 
 // Append steps in order. A release may include any number of schema changes.
@@ -107,9 +109,13 @@ const migrations = [
     },
   },
   {
-    // PLACEHOLDER, replaced by the parallel change that owns version 7.
     version: 7,
-    apply() {},
+    apply(db: DatabaseSync) {
+      // Billing days no longer follow the computer's time zone or the current
+      // first day of the week. Billed work keeps a copy of its charges.
+      createLockTables(db);
+      adoptZone(db);
+    },
   },
   {
     version: 8,
@@ -194,7 +200,16 @@ export function migrate(db: DatabaseSync, file: string) {
       throw Error('The upgraded database did not pass integrity checks.');
     db.exec('COMMIT');
   } catch (error) {
-    if (db.isTransaction) db.exec('ROLLBACK');
+    try {
+      if (db.isTransaction) db.exec('ROLLBACK');
+    } catch {
+      /* Report the original failure. */
+    }
+    if (classify(error).kind === 'full')
+      throw Error(
+        'The disk is full, so Clockstitch could not upgrade your data. Nothing was changed. Free up some space, then reopen Clockstitch.',
+        { cause: error },
+      );
     throw error;
   }
 }

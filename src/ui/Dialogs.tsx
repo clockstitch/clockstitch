@@ -25,6 +25,7 @@ import {
 import { readLocal } from '../time-format';
 import { BillingFields } from './BillingSettings';
 import { BillableField, invalidMinutes } from './Billing';
+import { billedDuring } from '../billing';
 import type { BillingChange } from '../billing-model';
 import {
   type UI,
@@ -195,6 +196,15 @@ export function RequestDialog({ ui }: { ui: UI }) {
       />
     );
   const note = 'note' in r ? r.note : undefined;
+  const billed =
+    r.op === 'add' || r.op === 'delete' || (r.op === 'edit' && r.end !== r.previousEnd)
+      ? billedDuring(
+          ui.state.billing,
+          r.projectId,
+          r.start,
+          r.op === 'add' ? r.end : Math.max(r.end, r.previousEnd),
+        )
+      : undefined;
   return (
     <Dialog
       title={
@@ -278,6 +288,13 @@ export function RequestDialog({ ui }: { ui: UI }) {
         )}
       </p>
       {note && <ProposedNote text={note} />}
+      {billed && (
+        <p className="dialogcopy">
+          {billed === 'time'
+            ? 'You already marked this period as billed. The billed charges stay the same, and Reports will show that its entries changed.'
+            : 'You already marked another part of this day as billed. The billed charges stay the same.'}
+        </p>
+      )}
       {r.limited && (
         <p className="dialogcopy">
           This assistant reached its limit of {routineLimits.hour} automatic changes an hour or{' '}

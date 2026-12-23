@@ -15,7 +15,8 @@ import { ArrowUpRight, Clock3, Search } from 'lucide-react';
 import type { LiveMeter } from '../budget';
 import type { Charge } from '../ledger';
 import type { State } from '../model';
-import { indexPolicies, dateKey } from '../billing';
+import { billingDate, hasBillingIn, indexPolicies } from '../billing';
+import { calendarFor } from '../billing-calendar';
 import {
   type UI,
   pages,
@@ -48,7 +49,7 @@ import { addDays, ordered, dayStart, summary, weekStart, type Project, type Entr
 import { cycle } from './clock';
 import { Dialog } from './Dialogs';
 import { BackupSettings, BackupDestination } from './Backups';
-import { BillingSettings } from './BillingSettings';
+import { BillingSettings, ZoneSetting } from './BillingSettings';
 import {
   BillingReportView,
   DailyBreakdown,
@@ -120,6 +121,7 @@ const ProjectRow = memo(function ProjectRow({
   loading,
   failed,
   now,
+  date,
   columns,
   order,
   dragging,
@@ -136,10 +138,11 @@ const ProjectRow = memo(function ProjectRow({
   loading: boolean;
   failed?: boolean;
   now: number;
+  date: string;
   columns: string;
 }) {
   const { archived } = p;
-  const policy = policies.at(p.id, dateKey(now));
+  const policy = policies.at(p.id, date);
   const edit = () => open({ kind: 'project', project: p });
   return (
     <div
@@ -320,6 +323,7 @@ export function Projects({ ui }: { ui: UI }) {
   const meters = useProjectMeters(ui.budgets);
   const today = dayStart(now);
   const policies = useMemo(() => indexPolicies(state.billing), [state.billing]);
+  const date = billingDate(state.billing, now);
   const data = summary(state.entries, today, now, now);
   return (
     <>
@@ -354,6 +358,7 @@ export function Projects({ ui }: { ui: UI }) {
           billingEnabled={billingEnabled}
           meters={meters.get(p.id)}
           now={live(state, p) ? now : today}
+          date={date}
           loading={!ui.budgets}
           failed={ui.budgets?.failed}
           active={!!live(state, p)}
@@ -465,6 +470,8 @@ const EntryRow = memo(function EntryRow({
   billing,
   row,
   daily,
+  chargeUntil,
+  elsewhere,
   loading,
   expanded,
   setExpanded,
@@ -481,6 +488,8 @@ const EntryRow = memo(function EntryRow({
   billing: boolean;
   row?: Charge;
   daily?: Charge;
+  chargeUntil: number;
+  elsewhere?: string;
   loading: boolean;
   expanded?: State;
   setExpanded: (id?: string) => void;
@@ -505,7 +514,7 @@ const EntryRow = memo(function EntryRow({
             daily && {
               charge: daily,
               // Only the last contributing interval carries the shared amount.
-              primary: daily.end === Math.min(end, until),
+              primary: daily.end === Math.min(end, chargeUntil),
               name: p.name,
               detailId,
               open: !!expanded,
@@ -514,6 +523,7 @@ const EntryRow = memo(function EntryRow({
           }
           running={e.end === null}
           loading={loading}
+          elsewhere={elsewhere}
         />
       )}
       <div className="entry-actions">
@@ -548,6 +558,9 @@ export function History({ ui }: { ui: UI }) {
   const start = useRowAction(ui.act);
   const dailyCharges = useMemo(() => new Map(report?.projects.map((p) => [p.projectId, p.daily])), [report]);
   const byId = useMemo(() => new Map(state.projects.map((p) => [p.id, p])), [state.projects]);
+  // A billing date in another time zone starts and ends during these entries.
+  const zone = report?.zone;
+  const calendar = calendarFor(state.billing?.zone);
   if (ui.historyStatus === 'loading' || ui.historyStatus === 'error') return <EntriesHeader ui={ui} />;
   return (
     <>
@@ -562,7 +575,7 @@ export function History({ ui }: { ui: UI }) {
               <span>
                 <b>{span(total)}</b> tracked
               </span>
-              {report && (
+              {report && !zone && (
                 <span>
                   <b>{span(report.totals.billable)}</b> billable
                 </span>
@@ -585,7 +598,12 @@ export function History({ ui }: { ui: UI }) {
       {es.map((e) => {
         const p = byId.get(e.projectId)!;
         const row = report?.entries[e.id];
-        const daily = !row && e.end !== null && e.end > e.start ? dailyCharges.get(e.projectId) : undefined;
+        const elsewhere =
+          zone && ((e.end ?? now) <= zone.from || e.start >= zone.until)
+            ? dateLabel(calendar.toLocal(calendar.dayStart(e.start)), true)
+            : undefined;
+        const daily =
+          !row && !elsewhere && e.end !== null && e.end > e.start ? dailyCharges.get(e.projectId) : undefined;
         const length = Math.min(until, e.end ?? now) - Math.max(e.start, date);
         const short = e.end !== null && length < 60_000;
         return (
@@ -604,6 +622,8 @@ export function History({ ui }: { ui: UI }) {
             billing={billing}
             row={row}
             daily={daily}
+            chargeUntil={zone?.until ?? until}
+            elsewhere={elsewhere}
             loading={!report}
             expanded={expanded === 'rounding-' + date + '-' + e.id ? state : undefined}
             setExpanded={setExpanded}
@@ -842,7 +862,7 @@ export function Day({ ui }: { ui: UI }) {
         </div>
         {!projects.length && <Empty>Add a project to see your timeline</Empty>}
         <div className="footday">
-          <Stats data={data} billable={report?.totals.billable} />
+          <Stats data={data} billable={report?.zone ? undefined : report?.totals.billable} />
           {today ? (
             <Running ui={ui} />
           ) : (
@@ -958,7 +978,15 @@ function TimeReport({
     </>
   );
 }
-export function Reports({ ui }: { ui: UI }) {
+export function Reports({ ui: app }: { ui: UI }) {
+  // The dates on screen decide whether billing shows, so past amounts stay
+  // here after a project is archived or its billing ends.
+  const { state, date: day, period } = app;
+  const billingEnabled = useMemo(
+    () => hasBillingIn(state, { day, period }),
+    [state.billing, state.settings.sundayStart, day, period],
+  );
+  const ui = { ...app, billingEnabled };
   const dayTab = useRef<HTMLButtonElement>(null);
   const charts = useReportCharts();
   function openDay(day: number) {
@@ -985,7 +1013,7 @@ export function Reports({ ui }: { ui: UI }) {
     </div>
   );
   const picker = monthly ? <MonthPicker ui={ui} /> : <Picker ui={ui} weekly={week} />;
-  const detailed = monthly || ui.billingEnabled || hasBudgets;
+  const detailed = monthly || billingEnabled || hasBudgets || calendarFor(state.billing?.zone).zoned;
   return (
     <>
       <div className="report-toolbar">
@@ -995,6 +1023,7 @@ export function Reports({ ui }: { ui: UI }) {
         <ReportExport key={ui.period + ':' + ui.date + ':' + ui.billingEnabled} ui={ui} />
       </div>
       <HistoryStatus ui={ui} />
+      {ui.undo && <UndoNotice {...ui.undo} />}
       {detailed ? (
         <BillingReportView ui={ui} openDay={openDay} charts={charts} />
       ) : (
@@ -1099,6 +1128,8 @@ export function Settings({ ui }: { ui: UI }) {
     }
   }
   if (backups) return <BackupSettings ui={ui} back={() => setBackups(false)} />;
+  const billingSection = settingsBilling(ui);
+  const weeklyBudgets = ui.state.billing?.policies.some((p) => p.terms.budget?.period === 'week');
   const update = ui.update;
   const downloading = update?.stage === 'downloading';
   return (
@@ -1115,7 +1146,7 @@ export function Settings({ ui }: { ui: UI }) {
         </button>
       </Heading>
       <div className="preferences">
-        <SettingsNavigation billingEnabled={ui.billingEnabled} />
+        <SettingsNavigation billing={billingSection} />
         <div className="settings-groups">
           <section aria-labelledby="general">
             <h2 tabIndex={-1} id="general">
@@ -1248,6 +1279,14 @@ export function Settings({ ui }: { ui: UI }) {
               </Setting>
             </section>
           )}
+          {!ui.billingEnabled && billingSection && (
+            <section aria-labelledby="billing">
+              <h2 tabIndex={-1} id="billing">
+                {billingSection}
+              </h2>
+              <ZoneSetting ui={ui} />
+            </section>
+          )}
           <section aria-labelledby="tracking">
             <h2 tabIndex={-1} id="tracking">
               Time tracking
@@ -1257,7 +1296,12 @@ export function Settings({ ui }: { ui: UI }) {
             </Setting>
             <Setting
               label="Start weeks on Sunday"
-              sub="Reports and the local connector use Monday by default."
+              sub={
+                'Reports and the local connector use Monday by default.' +
+                (weeklyBudgets
+                  ? ' Weekly budgets switch when the next new week starts, so the current one can end early.'
+                  : '')
+              }
             >
               <Switch ui={ui} k="sundayStart" label="Start weeks on Sunday" />
             </Setting>
@@ -1404,7 +1448,17 @@ export function Settings({ ui }: { ui: UI }) {
   );
 }
 
-function SettingsNavigation({ billingEnabled }: { billingEnabled: boolean }) {
+// Hour budgets use the billing time zone too, even if nothing is billable.
+function settingsBilling({ billingEnabled, state, now }: UI) {
+  if (billingEnabled) return 'Billing';
+  const { zone } = state.billing ?? {};
+  if (!zone) return;
+  const policies = indexPolicies(state.billing);
+  const date = billingDate(state.billing, now);
+  const budgets = state.projects.some((p) => !p.archived && policies.at(p.id, date).budget);
+  return budgets || calendarFor(zone).zoned ? 'Budgets & reports' : undefined;
+}
+function SettingsNavigation({ billing }: { billing?: string }) {
   const nav = useRef<HTMLElement>(null);
   const [active, setActive] = useState<string>('general');
   useLayoutEffect(() => {
@@ -1429,11 +1483,11 @@ function SettingsNavigation({ billingEnabled }: { billingEnabled: boolean }) {
       root.removeEventListener('scroll', markSection);
       observer.disconnect();
     };
-  }, [billingEnabled]);
+  }, [billing]);
   return (
     <nav ref={nav} className="settings-navigation" aria-label="Settings sections">
       {icons.settings
-        .filter(([id]) => billingEnabled || id !== 'billing')
+        .filter(([id]) => billing || id !== 'billing')
         .map(([id, title, symbol]) => (
           <button
             type="button"
@@ -1447,7 +1501,7 @@ function SettingsNavigation({ billingEnabled }: { billingEnabled: boolean }) {
             }}
           >
             {symbol}
-            {title}
+            {id === 'billing' ? billing : title}
           </button>
         ))}
     </nav>

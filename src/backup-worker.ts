@@ -50,6 +50,9 @@ function openProfile() {
     current,
     entriesBetween: store.entriesBetween.bind(store),
     trackedUsage: store.trackedUsage.bind(store),
+    billedCharges: store.billedCharges.bind(store),
+    projectTimes: store.projectTimes.bind(store),
+    workDigest: store.workDigest.bind(store),
   };
   const forget = () => {
     cache = undefined;
@@ -72,17 +75,16 @@ function runDatabase() {
       case 'search':
         return { search: store.readTransaction(() => store.search(job.query)) };
       case 'billing-report': {
-        const data = store.readTransaction(() => loadPeriod(reports, job.query));
-        return { report: report(data, job.query, Date.now()) };
+        const now = Date.now();
+        const data = store.readTransaction(() => loadPeriod(reports, job.query, 'report', now));
+        return { report: report(data, job.query, now) };
       }
       case 'billing-csv': {
+        const now = Date.now();
         const data = store.readTransaction(() =>
-          loadPeriod(reports, job.query, job.trackingOnly ? 'tracking' : 'export'),
+          loadPeriod(reports, job.query, job.trackingOnly ? 'tracking' : 'export', now),
         );
-        transfers.writeCsv(
-          job.file,
-          reportCsvBlocks(data, job.query, Date.now(), job.hidden, job.trackingOnly),
-        );
+        transfers.writeCsv(job.file, reportCsvBlocks(data, job.query, now, job.hidden, job.trackingOnly));
         return {};
       }
       case 'csv-write':

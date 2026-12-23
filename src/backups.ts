@@ -35,8 +35,15 @@ import {
 import { advice, classify, plainMessage, type FailureKind } from './failures';
 import type { Tracker } from './store';
 import { hasProjectOrder, naturalOrder, snapshotRows } from './rows';
-import { billingSchema, overrideSchema } from './billing-model';
-import { billingTables, hasBillingTables } from './billing-store';
+import { billingSchema, currencySchema, overrideSchema, type BillingLock } from './billing-model';
+import {
+  hasBillingTables,
+  hasLockTables,
+  lockTableColumns,
+  lockTables,
+  termTables,
+  type ChargeRow,
+} from './billing-store';
 
 const filePattern = /^Clockstitch-(\d{13})-(auto|manual|safety|import|upgrade)-[a-f0-9]{8}\.sqlite$/;
 const baseTables = ['clockstitch_backup', 'preferences', 'projects', 'sessions'];
@@ -52,6 +59,7 @@ const tableColumns: Record<string, readonly string[]> = {
   billing_overrides: ['entryId', 'minutes'],
   billing_policies: ['projectId', 'effective', 'terms'],
   billing_reviews: ['projectId', 'key', 'decision'],
+  ...lockTableColumns,
 };
 const allowedIndexes = new Set([
   'CREATE UNIQUE INDEX one_running ON sessions(projectId) WHERE end IS NULL',
@@ -59,8 +67,28 @@ const allowedIndexes = new Set([
   'CREATE INDEX by_end ON sessions(end,start)',
   'CREATE INDEX by_project_end ON sessions(projectId,end)',
 ]);
-const safeChecks =
-  /\bCHECK\s*\(\s*(?:end\s+IS\s+NULL\s+OR\s+end\s*>=\s*start|minutes\s+BETWEEN\s+0\s+AND\s+60000000|decision\s+IN\s*\(\s*'bill'\s*,\s*'exclude'\s*\))\s*\)/gi;
+const safeChecks = new RegExp(
+  String.raw`\bCHECK\s*\(\s*(?:${[
+    'end IS NULL OR end>=start',
+    'minutes BETWEEN 0 AND 60000000',
+    "decision IN ('bill','exclude')",
+    'id=1',
+    'sunday IN (0,1)',
+    'spans IN (0,1)',
+    'closes>opens',
+    "method IN ('daily','entry','override','continued','nonbillable')",
+    "basis IN ('tracked','billable')",
+    "status IN ('warn','capped','bill','exclude','reviewed')",
+  ]
+    .map((check) =>
+      check
+        .replace(/[()]/g, '\\$&')
+        .replace(/ /g, '\\s+')
+        .replace(/(>=|=|>|,)/g, '\\s*$1\\s*'),
+    )
+    .join('|')})\s*\)`,
+  'gi',
+);
 const noFollow = process.platform === 'win32' ? 0 : constants.O_NOFOLLOW;
 const hour = 3600000;
 const isId = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
@@ -88,40 +116,50 @@ const invalid = 'Choose an intact Clockstitch backup. This file is damaged or ha
 type Rows = ReturnType<typeof snapshotRows>;
 
 function hashRows(
-  { data, entries, hasOverrides }: Rows,
+  { data, entries, hasOverrides, charges }: Rows,
   created: number,
   kind: BackupKind,
   visit?: (entry: Entry) => void,
+  visitCharge?: (charge: ChargeRow) => void,
 ) {
   // Plain profiles keep working with older builds. Never drop billing
   // history or an explicit override, including a zero-minute override.
-  // Format 3 adds a custom project order to format 2.
+  // Format 3 adds a custom project order to format 2. Format 4 adds the billing
+  // time zone, dated week starts and billed work, with either project order.
+  const { billing } = data;
   const ordered = data.projects.some((p) => p.position !== undefined);
-  const version = ordered ? 3 : data.billing || hasOverrides ? 2 : 1;
+  const version =
+    billing?.zone || billing?.weeks || billing?.locks ? 4 : ordered ? 3 : billing || hasOverrides ? 2 : 1;
   // Preserve the format-1 and format-2 JSON byte stream, including the order and brackets
   // of its entries array, without allocating one string for the whole history.
   const hash = createHash('sha256');
   hash.update(JSON.stringify([version, created, kind, data.projects]).slice(0, -1));
   hash.update(',[');
-  const batch: Entry[] = [];
-  let first = true;
-  function flush() {
-    if (!first) hash.update(',');
-    hash.update(JSON.stringify(batch).slice(1, -1));
-    first = false;
-    batch.length = 0;
+  function update<T>(rows: Iterable<T>, visit?: (row: T) => void) {
+    const batch: T[] = [];
+    let first = true;
+    function flush() {
+      if (!first) hash.update(',');
+      hash.update(JSON.stringify(batch).slice(1, -1));
+      first = false;
+      batch.length = 0;
+    }
+    for (const row of rows) {
+      visit?.(row);
+      batch.push(row);
+      if (batch.length === 1024) flush();
+    }
+    if (batch.length) flush();
   }
-  for (const entry of entries) {
-    visit?.(entry);
-    batch.push(entry);
-    if (batch.length === 1024) flush();
-  }
-  if (batch.length) flush();
+  update(entries, visit);
   const { seconds, shortcuts, sundayStart } = data.settings;
   hash.update('],');
-  hash.update(
-    JSON.stringify([seconds, shortcuts, sundayStart, ...(data.billing ? [data.billing] : [])]).slice(1),
-  );
+  const rest = JSON.stringify([seconds, shortcuts, sundayStart, ...(billing ? [billing] : [])]).slice(1);
+  if (charges) {
+    hash.update(rest.slice(0, -1) + ',[');
+    update(charges, visitCharge);
+    hash.update(']]');
+  } else hash.update(rest);
   return { version, checksum: hash.digest('hex') };
 }
 
@@ -136,13 +174,19 @@ function validator(data: Omit<Data, 'entries'>) {
   const positions = data.projects.filter((p) => p.position !== undefined).length;
   if (positions && positions !== data.projects.length) throw Error(invalid);
   if (data.billing) {
-    const { defaults, policies, reviews } = data.billing;
+    const { defaults, policies, reviews, weeks = [], locks = [] } = data.billing;
     if (
       new Set(defaults.map((d) => d.effective)).size !== defaults.length ||
       new Set(policies.map((p) => p.projectId + ':' + p.effective)).size !== policies.length ||
       new Set(reviews.map((r) => r.projectId + ':' + r.key)).size !== reviews.length ||
       policies.some((p) => !projects.has(p.projectId)) ||
-      reviews.some((r) => !projects.has(r.projectId))
+      reviews.some((r) => !projects.has(r.projectId)) ||
+      weeks.some((w, i) => i > 0 && w.effective <= weeks[i - 1].effective) ||
+      // Billed work and dated weeks only exist in a recorded time zone.
+      ((weeks.length || locks.length) && !data.billing.zone) ||
+      new Set(locks.map((lock) => lock.id)).size !== locks.length ||
+      locks.some((lock) => !projects.has(lock.projectId)) ||
+      overlapping(locks)
     )
       throw Error(invalid);
   }
@@ -177,6 +221,73 @@ function validator(data: Omit<Data, 'entries'>) {
   };
 }
 
+function overlapping(locks: BillingLock[]) {
+  const sorted = locks.toSorted((a, b) => a.projectId - b.projectId || a.from - b.from);
+  return sorted.some((lock, i) => {
+    const last = sorted[i - 1];
+    return last?.projectId === lock.projectId && last.until > lock.from;
+  });
+}
+const amount = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+const text = (value: unknown, options: readonly string[]) =>
+  typeof value === 'string' && options.includes(value);
+
+// Every charge must belong to its lock, in order, and hold values that the app
+// could have calculated. A saved amount is never recalculated later.
+function chargeValidator(locks: BillingLock[]) {
+  const byId = new Map(locks.map((lock) => [lock.id, lock]));
+  let current = 0,
+    count = 0,
+    seen = 0;
+  return {
+    visit(c: ChargeRow) {
+      const lock = byId.get(c.lockId);
+      if (c.lockId !== current) {
+        seen++;
+        count = 0;
+      }
+      const priced = text(c.method, ['daily', 'entry', 'override']);
+      const daily = c.method === 'daily';
+      if (
+        !lock ||
+        c.lockId < current ||
+        c.n !== ++count ||
+        !(priced || text(c.method, ['continued', 'nonbillable'])) ||
+        typeof c.date !== 'string' ||
+        !z.iso.date().safeParse(c.date).success ||
+        c.date < lock.start ||
+        c.date > lock.end ||
+        !isInstant(c.start) ||
+        !isInstant(c.end) ||
+        c.start < lock.from ||
+        c.end > lock.until ||
+        !(daily ? c.entryId === null && isId(c.groupSize) : isId(c.entryId) && c.groupSize === null) ||
+        !isId(c.tracked) ||
+        c.tracked > c.end - c.start ||
+        !amount(c.billable) ||
+        !amount(c.eligible) ||
+        !amount(c.over) ||
+        c.eligible > c.billable ||
+        (!priced && (c.billable > 0 || c.rate !== null)) ||
+        !currencySchema.safeParse(c.currency).success ||
+        !amount(c.digits) ||
+        c.digits > 6 ||
+        (c.rate !== null && !(typeof c.rate === 'number' && c.rate >= 0 && c.rate <= 1_000_000)) ||
+        (c.amount === null) !== (c.rate === null) ||
+        (c.amount !== null && !amount(c.amount)) ||
+        (c.basis !== null && !text(c.basis, ['tracked', 'billable'])) ||
+        (c.status !== null && !text(c.status, ['warn', 'capped', 'bill', 'exclude', 'reviewed'])) ||
+        (c.status !== null) !== c.over > 0 ||
+        (c.over > 0 && c.basis === null) ||
+        (c.spans !== 0 && !(c.spans === 1 && priced && !daily))
+      )
+        throw Error(invalid);
+      current = c.lockId;
+    },
+    complete: () => seen === locks.length,
+  };
+}
+
 // Validate the exact rows being hashed. A preview only counts sessions and
 // running projects. Only a full read needs to keep the session list.
 function scanBackup(db: DatabaseSync, created: number, kind: BackupKind, visit?: (entry: Entry) => void) {
@@ -189,13 +300,20 @@ function scanBackup(db: DatabaseSync, created: number, kind: BackupKind, visit?:
   const distinctIds = Number(db.prepare('SELECT COUNT(DISTINCT id) AS n FROM sessions NOT INDEXED').get()!.n);
   let sessions = 0;
   let override = false;
-  const { version, checksum } = hashRows(rows, created, kind, (entry) => {
-    if (++sessions > distinctIds) throw Error(invalid);
-    validate(entry);
-    if (entry.billableMinutes !== undefined) override = true;
-    visit?.(entry);
-  });
-  if (sessions !== distinctIds || hasOverrides !== override) throw Error(invalid);
+  const charges = chargeValidator(data.billing?.locks ?? []);
+  const { version, checksum } = hashRows(
+    rows,
+    created,
+    kind,
+    (entry) => {
+      if (++sessions > distinctIds) throw Error(invalid);
+      validate(entry);
+      if (entry.billableMinutes !== undefined) override = true;
+      visit?.(entry);
+    },
+    charges.visit,
+  );
+  if (sessions !== distinctIds || hasOverrides !== override || !charges.complete()) throw Error(invalid);
   return { data, version, checksum, sessions };
 }
 
@@ -236,8 +354,12 @@ function readBackupHeader(file: string) {
     });
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN;');
     const version = Number(db.prepare('PRAGMA user_version').get()?.user_version) || 1;
-    if (version !== 1 && version !== 2 && version !== 3) throw Error(invalid);
-    const expected = version === 1 ? baseTables : [...billingTables, ...baseTables];
+    if (version !== 1 && version !== 2 && version !== 3 && version !== 4) throw Error(invalid);
+    const expected = [
+      ...(version === 1 ? [] : version === 4 ? [...termTables, ...lockTables].sort() : termTables),
+      ...baseTables,
+    ];
+    const orderedProjects = version === 3 || (version === 4 && hasProjectOrder(db));
     const listed = db
       .prepare(
         "SELECT name, type FROM pragma_table_list WHERE schema='main' AND name NOT LIKE 'sqlite_%' ORDER BY name",
@@ -259,7 +381,7 @@ function readBackupHeader(file: string) {
       }) ||
       expected.some((table) => {
         const cols = db!.prepare('PRAGMA table_xinfo(' + table + ')').all();
-        const want = tableColumns[table === 'projects' && version === 3 ? 'orderedProjects' : table];
+        const want = tableColumns[table === 'projects' && orderedProjects ? 'orderedProjects' : table];
         return cols.length !== want.length || cols.some((c, i) => c.name !== want[i] || c.hidden !== 0);
       }) ||
       db.prepare("SELECT 1 FROM preferences WHERE key IN ('connector','control') AND value<>0").get() ||
@@ -274,6 +396,16 @@ function readBackupHeader(file: string) {
             .get() ||
           db.prepare('SELECT 1 FROM billing_defaults WHERE length(rounding)>2048 LIMIT 1').get() ||
           db.prepare('SELECT 1 FROM billing_policies WHERE length(terms)>4096 LIMIT 1').get())) ||
+      // Read back exactly one valid time zone row, and no charge without a lock.
+      (version === 4 &&
+        (db.prepare('SELECT 1 FROM billing_zone WHERE id IS NOT 1 OR zone IS NULL').get() ||
+          db.prepare('SELECT 1 FROM billing_weeks WHERE sunday IS NOT 0 AND sunday IS NOT 1').get() ||
+          db
+            .prepare(
+              `SELECT 1 FROM billing_charges c LEFT JOIN billing_locks l ON l.id=c.lockId
+               WHERE l.id IS NULL LIMIT 1`,
+            )
+            .get())) ||
       db.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok' ||
       db.prepare('PRAGMA foreign_key_check').get()
     )
@@ -357,8 +489,8 @@ export function restoreBackup(
       if (choice === 'cancel') return false;
       // Validate newest first. Insert in primary key order to avoid a
       // second sort and random writes to the destination.
-      const { entries } = snapshotRows(db, 'id');
-      store.replace({ ...source.data, entries }, source.created, choice === 'resume');
+      const { entries, charges } = snapshotRows(db, 'id');
+      store.replace({ ...source.data, entries, charges }, source.created, choice === 'resume');
       return true;
     } finally {
       db.close();
@@ -695,9 +827,11 @@ export function saveLocalBackup(
       // the exact standalone snapshot we are about to publish.
       const snapshot = scanBackup(copy, created, kind);
       const { version } = snapshot;
-      if (version === 1 && hasBillingTables(copy)) {
-        for (const table of billingTables) copy.exec('DROP TABLE ' + table);
-      }
+      const unused = [
+        ...(version < 4 && hasLockTables(copy) ? lockTables : []),
+        ...(version === 1 && hasBillingTables(copy) ? termTables : []),
+      ];
+      for (const table of unused) copy.exec('DROP TABLE ' + table);
       copy.exec('PRAGMA user_version=' + version);
       checksum = snapshot.checksum;
       copy.prepare('INSERT INTO clockstitch_backup VALUES(?,?,?,?)').run(version, created, kind, checksum);
@@ -856,7 +990,7 @@ export class Backups {
   }
   private automaticChecksum(data: Data, created: number) {
     const sum = (rows: Rows) => hashRows(rows, created, 'auto').checksum;
-    if (data.since !== undefined) return this.store.readSnapshot(sum);
+    if (data.since !== undefined || data.billing?.locks) return this.store.readSnapshot(sum);
     const hasOverrides = data.entries.some((e) => e.billableMinutes !== undefined);
     return sum({ data, entries: data.entries, hasOverrides });
   }

@@ -1,4 +1,5 @@
 import { claimAlerts, nextBudgetCheck, type BudgetUpdate, type LiveMeter } from './budget';
+import { billingDate } from './billing';
 import { dayStart, type State } from './model';
 
 type Source = {
@@ -14,6 +15,8 @@ export class BudgetMonitor {
   private loading = false;
   private closed = false;
   private failures = 0;
+  // Budgets can start a new day before or after this computer does.
+  private date = '';
   current?: BudgetUpdate;
   constructor(private source: Source) {}
   close() {
@@ -32,7 +35,12 @@ export class BudgetMonitor {
       return;
     }
     if (this.current?.revision !== revision || this.current.day !== day) this.failures = 0;
-    const refresh = this.current?.revision !== revision || this.current.day !== day || this.current.failed;
+    const date = billingDate(billing, now);
+    const refresh =
+      this.current?.revision !== revision ||
+      this.current.day !== day ||
+      this.date !== date ||
+      this.current.failed;
     let meters = this.current?.meters ?? [];
     let nextCheck = Infinity;
     this.loading = true;
@@ -42,6 +50,7 @@ export class BudgetMonitor {
         if (this.closed || revision !== snapshot().revision || day !== dayStart(clock())) return;
         if (!result) throw Error('Budget calculation failed.');
         meters = result;
+        this.date = date;
         this.seen.clear();
       }
       const evaluated = clock();

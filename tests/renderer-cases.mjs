@@ -1093,6 +1093,73 @@ try {
   await completeReport(tomorrow);
   console.log('Report retries, reuse, timer changes and date rollover passed');
 
+  // A budget alert is only sent once. Hold it until the window is visible and
+  // keep it after an ordinary message has gone.
+  const budget = {
+    period: 'month',
+    basis: 'tracked',
+    minutes: 60,
+    overage: 'warn',
+    thresholds: [],
+    desktop: true,
+  };
+  const terms = { billable: false, rate: null, currency: 'USD', rounding: null, budget };
+  const billing = {
+    defaults: [],
+    policies: [{ projectId: 1, effective: '2026-01-01', terms }],
+    reviews: [],
+    hideAmounts: false,
+  };
+  await update({ billing });
+  await completeReport(tomorrow);
+  const show = (hidden) =>
+    page.evaluate((hidden) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+  await show(true);
+  await push('budget-update', {
+    revision: state.revision,
+    day: new Date(tomorrow).setHours(0, 0, 0, 0),
+    meters: [],
+    alerts: [{ projectId: 1, key: 'over', message: '1h 05m of 1h tracked', desktop: true }],
+  });
+  const notice = page.locator('.budget-notice');
+  assert.equal(await notice.count(), 0);
+  await show(false);
+  await notice.filter({ hasText: state.projects[0].name + ' · 1h 05m of 1h tracked' }).waitFor();
+  await go('Settings');
+  await page.getByRole('switch', { name: 'Show seconds' }).click();
+  await reply('actions', { error: 'Try that again.' });
+  await see('Try that again.');
+  await gone(page.locator('.toast'));
+  await go('Dismiss budget alert');
+  await gone(notice);
+  console.log('Lasting budget alerts passed');
+
+  // Approving time in a billed period says what it will not change.
+  const began = tomorrow - 7200000;
+  const request = {
+    id: '6dbf5b8e-2f0e-4bb4-8f0a-2a4b3a5f2a10',
+    source: 'Work',
+    expires: tomorrow + 60000,
+    op: 'add',
+    projectId: 1,
+    start: began,
+    end: began + 3600000,
+    overlap: false,
+  };
+  const lock = { id: 1, projectId: 1, start: '2026-07-16', end: '2026-07-16', created: began, entries: '' };
+  const billed = (from, until) => ({ ...billing, locks: [{ ...lock, from, until }] });
+  await update({ billing: billed(began, tomorrow), pending: request });
+  await dialog.getByText(/You already marked this period as billed\./).waitFor();
+  await update({ billing: billed(began - 3600000, began) });
+  await dialog.getByText(/You already marked another part of this day as billed\./).waitFor();
+  await update({ billing });
+  await gone(dialog.getByText(/marked/));
+  await update({ pending: null });
+  await gone(dialog);
+
   await page.evaluate(() => window.dispose());
   await gone(page.locator('.td'));
   await saveWindowCoverage(app);

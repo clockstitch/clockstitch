@@ -1172,6 +1172,7 @@ test('report CSV streams quoted and private data across block boundaries', () =>
       'USD',
       '1.00',
       '0.00',
+      'unbilled',
     ]),
     { record_delimiter: 'windows', quoted_string: true },
   );
@@ -1194,7 +1195,7 @@ test('report CSV streams quoted and private data across block boundaries', () =>
 
 test('Time-only report CSV totals match the local work days and contain no historical charges', () => {
   const data = fixture([entry(day - 5 * minute, 10), entry(day + hour, 21, 2), entry(day + 2 * hour, 4, 3)]);
-  data.billing!.policies.push(policy(initialTerms, 1, dateKey(day)));
+  data.billing!.policies.push(policy(initialTerms, 1, '2026-12-01'));
   const csv = reportCsv(data, month, now, false);
   const asRows = (text: string) => parse<Record<string, string>>(text, { bom: true, columns: true });
   const rows = asRows(csv);

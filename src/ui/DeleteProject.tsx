@@ -17,13 +17,16 @@ export function DeleteProject({
   archive: () => void;
   error: string;
 }) {
-  const { revision } = ui.state;
-  const [used, setUsed] = useState<boolean>();
+  const { revision, billing } = ui.state;
+  const billed = !!billing?.locks?.some((lock) => lock.projectId === project.id);
+  const [tracked, setTracked] = useState<boolean>();
+  // Billed time stays in reports even after its entries are deleted.
+  const used = tracked || (tracked === false ? billed : undefined);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let current = true;
     api.hasEntries(project.id).then(
-      (used) => current && setUsed(used),
+      (tracked) => current && setTracked(tracked),
       () => current && setFailed(true),
     );
     return () => {
@@ -31,11 +34,18 @@ export function DeleteProject({
     };
   }, [project.id, revision]);
   return (
-    <Dialog title={used ? 'This project has time entries' : 'Delete ' + project.name + '?'} close={close}>
+    <Dialog
+      title={
+        used
+          ? 'This project has ' + (tracked ? 'time entries' : 'billed time')
+          : 'Delete ' + project.name + '?'
+      }
+      close={close}
+    >
       <p className="dialogcopy" aria-live="polite">
         {used ? (
           <>
-            Only projects without time entries can be deleted.{' '}
+            Only projects without {tracked ? 'time entries' : 'billed time'} can be deleted.{' '}
             {project.archived
               ? 'It stays in Archived, and its time stays in reports and exports.'
               : 'Archive it to hide it from Timers and keep its time in reports and exports.'}

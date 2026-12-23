@@ -9,6 +9,8 @@ const minimum = 10;
 export function useProjectFilter(projects: Project[]) {
   const [text, setText] = useState('');
   const shown = projects.length > minimum;
+  // A hidden filter must not come back later with old text.
+  if (!shown && text) setText('');
   const active = shown && !!text.trim();
   const matches = useMemo(() => {
     if (!active) return projects;

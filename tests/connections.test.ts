@@ -12,8 +12,8 @@ import { parseCommand } from '../src/commands';
 import { receiveUpdate, type Action, type Tool } from '../src/model';
 import { Connections } from '../src/connections';
 import { migrate, schemaVersion } from '../src/migrations';
+import { billedDuring } from '../src/billing';
 import { initialTerms } from '../src/billing-model';
-import { monthStart } from '../src/billing';
 
 function fixture(t: test.TestContext, path = ':memory:') {
   let now = new Date(2026, 11, 14, 14).getTime();
@@ -519,8 +519,6 @@ test('named assistants require approval for concurrent time and cannot make inva
 test('routine add escalates on dates older than 14 days, closed budget periods, or reviewed periods', async (t) => {
   const { call, act, routine, state, answer } = fixture(t);
   const code = routine();
-  const dec = monthStart(new Date(2026, 11, 14, 14).getTime());
-  const nextMonth = monthStart(dec, 1);
   act({
     kind: 'create',
     name: 'Client',
@@ -562,7 +560,7 @@ test('routine add escalates on dates older than 14 days, closed budget periods, 
   act({
     kind: 'reviewBilling',
     projectId: 1,
-    key: `${dec}|${nextMonth}|billable|600|test`,
+    key: '2026-12-01|2027-01-01|billable|600|test',
     decision: 'bill',
   });
   const reviewed = call(code, {
@@ -575,6 +573,37 @@ test('routine add escalates on dates older than 14 days, closed budget periods, 
   assert.equal(state().pending?.op, 'add');
   answer('allow');
   await reviewed;
+});
+
+test('adding, changing or deleting time in a billed period always asks and never answers an older question', async (t) => {
+  const { call, act, routine, state, answer } = fixture(t);
+  const code = routine();
+  act({
+    kind: 'create',
+    name: 'Client',
+    color: 0,
+    icon: 0,
+    start: false,
+    billing: { effective: '2026-01-01', terms: { ...initialTerms, billable: true, rate: 100 } },
+  });
+  const add = (requestId: string, date = '2026-12-11') =>
+    call(code, { op: 'add', id: 1, date, minutes: 60, requestId });
+  await add('before-billing');
+  assert.equal(state().pending, null);
+  // Marking the period while a request waits changes what the dialog says.
+  const [entry] = state().entries;
+  const edit = call(code, { op: 'edit', entryId: entry.id, minutes: 30 });
+  act({ kind: 'markBilled', projectIds: [1], from: '2026-12-11', to: '2026-12-11' });
+  await assert.rejects(edit, /changed/i);
+  assert.equal(state().pending, null);
+  assert.equal(billedDuring(state().billing, 1, entry.start, entry.end!), 'time');
+  const billed = add('after-billing');
+  assert.equal(state().pending?.op, 'add');
+  answer('allow');
+  await billed;
+  await add('another-day', '2026-12-10');
+  assert.equal(state().pending, null);
+  assert.equal(state().entries.length, 3);
 });
 
 test('pending check runs before data lookups, routine bursts rate-limit, and denials trigger cooldown or disconnect', async (t) => {
