@@ -4,7 +4,7 @@ import { dateKey, monthStart } from '../billing';
 import { rangeProblem, type BillingQuery } from '../billing-model';
 import { addDays, type Project } from '../model';
 import { useReport } from './Billing';
-import { clockFormat, style, Tile, usePopover, type UI } from './shared';
+import { shortDate, shortDateWithYear, style, Tile, usePopover, type UI } from './shared';
 
 type Dates = { from: string; to: string };
 export type ReportScope = {
@@ -69,15 +69,7 @@ export function RangePicker({ ui }: { ui: UI }) {
     to = midnight(custom.to);
   const year = new Date(ui.today).getFullYear();
   const showYear = new Date(from).getFullYear() !== year || new Date(to).getFullYear() !== year;
-  const formatter = useMemo(
-    () =>
-      new Intl.DateTimeFormat(undefined, {
-        month: 'short',
-        day: 'numeric',
-        year: showYear ? 'numeric' : undefined,
-      }),
-    [showYear, clockFormat],
-  );
+  const formatter = showYear ? shortDateWithYear() : shortDate();
   const step = (direction: 1 | -1) => {
     const next = shiftDates(custom, direction);
     return {

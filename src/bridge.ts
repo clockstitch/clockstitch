@@ -91,7 +91,7 @@ export class LocalBridge {
       }
       if (!buffer.includes('\n')) return;
       const line = buffer.slice(0, buffer.indexOf('\n'));
-      socket.removeListener('data', receive);
+      socket.removeListener('data', listen);
       try {
         if (buffer !== line + '\n') throw Error('Unexpected trailing data.');
         const msg = JSON.parse(line);
@@ -105,7 +105,8 @@ export class LocalBridge {
         finish({ error: e instanceof Error ? e.message : 'Invalid request' });
       }
     };
-    socket.on('data', receive);
+    const listen = (chunk: string) => void receive(chunk);
+    socket.on('data', listen);
   }
   stop() {
     if (!this.server) return;

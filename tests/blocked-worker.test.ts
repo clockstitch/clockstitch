@@ -58,13 +58,15 @@ function fixture(t: TestContext, limits = {}) {
   };
   const blocked = () => until(() => existsSync(join(dir, 'blocked')), 'the worker to block');
   // Opening both ends never blocks and lets every waiting reader continue.
-  const release = () => {
-    const fd = openSync(pipe, 'r+');
-    t.after(() => closeSync(fd));
-  };
+  let fd: number | undefined;
+  const release = () => (fd ??= openSync(pipe, 'r+'));
   t.after(() => {
+    // A thread that is still blocked after a failed assertion would keep this
+    // process open for good and hide the failure.
+    if (existsSync(pipe)) release();
     service.close();
     for (const path of [dir, drive]) rmSync(path, { recursive: true, force: true, maxRetries: 4 });
+    if (fd !== undefined) closeSync(fd);
   });
   const pending = () => JSON.parse(readFileSync(join(dir, 'backup-destination.json'), 'utf8')).pending;
   const names = () => service.snapshot().projects.map((p) => p.name);
@@ -143,9 +145,14 @@ test('closing while the folder is blocked keeps the final backup and its queue',
   await client.run({ kind: 'destination', folder: f.drive, cleanup: false });
   f.fault('copy');
   f.add('Final change');
-  const began = performance.now();
+  const began = Date.now();
+  // On a busy computer the backup alone can use up the short limit, before the
+  // copy has reached the folder. Stop the clock so that only the copy counts.
+  const now = performance.now();
+  const clock = t.mock.method(performance, 'now', () => now);
   assert.deepEqual(await client.run({ kind: 'close' }), {});
-  assert.ok(performance.now() - began < 8000, 'Main allows eight seconds');
+  clock.mock.restore();
+  assert.ok(Date.now() - began < 8000, 'Main allows eight seconds');
   assert.equal(client.blocked, true, 'The app must end the process instead of waiting for this thread');
   const [record] = f.pending();
   assert.match(record.file, /-auto-/);

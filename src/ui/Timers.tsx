@@ -180,11 +180,13 @@ export function Timers({ ui }: { ui: UI }) {
   const { billingEnabled, toggle } = ui;
   const { seconds, shortcuts } = state.settings;
   const act = useRowAction(ui.act);
+  // Rebuilt after a change to the clock setting, locale or time zone.
+  const { format } = clockFormat;
   const options = useMemo(
     () => ({
       withBudgets,
       billingEnabled,
-      format: clockFormat.format,
+      format,
       start,
       seconds,
       shortcuts,
@@ -192,7 +194,7 @@ export function Timers({ ui }: { ui: UI }) {
       toggle,
       act,
     }),
-    [withBudgets, billingEnabled, clockFormat, start, seconds, shortcuts, open, toggle, act],
+    [withBudgets, billingEnabled, format, start, seconds, shortcuts, open, toggle, act],
   );
   // Yesterday's stops aren't shown on a timer row. Reuse the idle rows
   // while other projects tick or a new session arrives in either window.

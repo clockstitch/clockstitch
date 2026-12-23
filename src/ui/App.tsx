@@ -1,5 +1,5 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { billingDate, dateKey, hasBillableProject, monthStart, type ReportPeriod } from '../billing';
+import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { dateKey, hasBillableProject, monthStart, type ReportPeriod } from '../billing';
 import { calendarFor } from '../billing-calendar';
 import type { BudgetUpdate } from '../budget';
 import { flushSync } from 'react-dom';
@@ -19,6 +19,8 @@ import {
   receiveUpdate,
   type Project,
   type StartAction,
+  type Theme,
+  type UndoOffer,
 } from '../model';
 import { Toasts, changeMessage, undoneMessage, useToasts } from './Toasts';
 import {
@@ -285,10 +287,9 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         page === 'projects');
   const now = useClock(state, visibleClock, page === 'reports' && weekly),
     today = dateOn(now);
-  const billingEnabled = useMemo(
-    () => hasBillableProject(state, now),
-    [state.projects, state.billing, billingDate(state.billing, now)],
-  );
+  // Effective terms can only change with the billing date.
+  const billingDay = calendar.dayStart(now);
+  const billingEnabled = useMemo(() => hasBillableProject(state, billingDay), [state, billingDay]);
   const date = past ?? today;
   const week = weekStart(date, sundayStart);
   const since = state.since ?? -Infinity;
@@ -342,7 +343,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   );
   const [error, setError] = useState('');
   const toasts = useToasts();
-  const { show: notify, clear: clearMessage, fail } = toasts;
+  const { show: notify, clear: clearMessage, fail, warn } = toasts;
   const [budgetAlerts, setBudgetAlerts] = useState<BudgetUpdate['alerts']>([]);
   const budgets = useBudgets(state, now, (alerts) => setBudgetAlerts((old) => [...old, ...alerts]), page);
   const loadReport = useReportLoader(state, dayStart(now));
@@ -357,7 +358,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     const update = (message: StateUpdate) => {
       // This stays beside the confirmation, which may offer to undo the change.
       if (message.notice) {
-        toasts.warn(message.notice);
+        warn(message.notice);
       }
       const next = receiveUpdate(current, message);
       if (!next) {
@@ -390,7 +391,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       if (next) update(next);
     });
     return off;
-  }, [initial]);
+  }, [initial, warn]);
   useEffect(() => {
     // A connector asking for permission must not discard an unsaved form.
     setEditor((current) => {
@@ -407,10 +408,12 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     setError('');
   }, [state.revision, selected]);
   const openEntry = editor?.kind === 'session' ? editor.entry.id : undefined;
+  const findRow = useEffectEvent((id: number) => displayed.entries.find((e) => e.id === id));
+  const waiting = needsHistory && (!currentHistory || !!selected?.failed);
   useEffect(() => {
     // Keep the editor open when its entry changes elsewhere, and say so there.
     if (openEntry === undefined || saving.current === openEntry) return;
-    if (needsHistory && (!currentHistory || selected?.failed)) return;
+    if (waiting) return;
     let active = true;
     const receive = (row: Entry | null) => {
       if (active)
@@ -420,22 +423,30 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
             : current,
         );
     };
-    const row = displayed.entries.find((e) => e.id === openEntry);
+    const row = findRow(openEntry);
     if (row) receive(row);
     // It was deleted, or moved to a week that isn't loaded.
     else void api.entry(openEntry).then((row) => receive(row ?? null), console.error);
     return () => {
       active = false;
     };
-  }, [state.revision, selected, openEntry, failures]);
+  }, [state.revision, selected, openEntry, failures, waiting]);
   // The away question is answered in a native dialog, so no action here reports it.
   const reported = useRef(initial.undo?.id);
+  const reportAway = useEffectEvent((offer: UndoOffer) => notify(changeMessage(offer, state), offer));
   useEffect(() => {
     if (!undoable || undoable.id === reported.current) return;
     reported.current = undoable.id;
-    if (!compact && (undoable.kind === 'removeAway' || undoable.kind === 'stopAway'))
-      notify(changeMessage(undoable, state), undoable);
+    if (!compact && (undoable.kind === 'removeAway' || undoable.kind === 'stopAway')) reportAway(undoable);
   }, [undoable]);
+  const open = useCallback(
+    (value: Editor) => {
+      setError('');
+      clearMessage();
+      setEditor(value);
+    },
+    [clearMessage],
+  );
   useEffect(() => {
     const off = api.onShow((view) => {
       if (updating || document.querySelector('dialog[open]')) return;
@@ -483,12 +494,14 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       off();
       window.removeEventListener('blur', hide);
     };
-  }, [state.projects, updating, page, past]);
-  useEffect(() => {
+  }, [state.projects, updating, page, past, open, notify]);
+  const focusPage = useEffectEvent(() => {
     // Search places the focus in its own field.
     if (!compact && !search && !document.querySelector('dialog[open]'))
       document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true });
-  }, [page]);
+  });
+  // Only when the page changes. Closing a search leaves the focus alone.
+  useEffect(() => focusPage(), [page]);
   const go = useCallback(
     (p: Page) => {
       clearMessage();
@@ -498,13 +511,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       setSearch(undefined);
       if (p === page) document.querySelector('.main')?.scrollTo(0, 0);
     },
-    [page],
+    [page, clearMessage],
   );
-  const open = useCallback((value: Editor) => {
-    setError('');
-    clearMessage();
-    setEditor(value);
-  }, []);
   function close() {
     setEditor(null);
     setError('');
@@ -607,22 +615,23 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     } else return send(a);
   }
   const toggle = useRowAction((p: Project) => {
-    act({ kind: live(state, p) ? 'stop' : 'start', id: p.id });
+    void act({ kind: live(state, p) ? 'stop' : 'start', id: p.id });
   });
+  async function saveTheme(next: Theme) {
+    try {
+      await api.setTheme(next);
+      setTheme(next);
+      toasts.dismiss('theme');
+    } catch {
+      fail('theme', 'Could not save appearance on this computer.');
+    }
+  }
   const ui: UI = {
     billingEnabled,
     loadReport,
     budgets,
     theme,
-    setTheme: async (next) => {
-      try {
-        await api.setTheme(next);
-        setTheme(next);
-        toasts.dismiss('theme');
-      } catch {
-        fail('theme', 'Could not save appearance on this computer.');
-      }
-    },
+    setTheme: (next) => void saveTheme(next),
     device,
     setDevice: async (patch) => {
       try {
@@ -707,7 +716,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     }
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [state, page, date, today, editor, conflict, updating]);
+  }, [state, page, date, today, editor, conflict, updating, toggle]);
   const Screen = screens[page];
   return (
     <div data-revision={state.revision} className={'td ' + (compact ? 'tray' : 'list')}>

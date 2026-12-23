@@ -16,7 +16,7 @@ const map = coverage.createCoverageMap({});
 function run(...args) {
   const result = spawnSync(process.execPath, args, {
     cwd: work,
-    env: { ...process.env, CLOCKSTITCH_COVERAGE_DIR: raw },
+    env: { ...process.env, CLOCKSTITCH_COVERAGE_DIR: raw, CLOCKSTITCH_ORIGINAL_SOURCE: resolve('src') },
     stdio: 'inherit',
   });
   if (result.error) throw result.error;

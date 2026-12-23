@@ -587,7 +587,7 @@ export function ReportExport({ ui, notes, children }: { ui: UI; notes: boolean; 
                 ? 'Show rates and earnings and include them in CSV exports'
                 : 'Hide rates and earnings and export hours only'
             }
-            onClick={() => ui.act({ kind: 'hideAmounts', value: !hidden })}
+            onClick={() => void ui.act({ kind: 'hideAmounts', value: !hidden })}
           >
             {hidden ? <Eye /> : <EyeOff />}
             {hidden ? 'Show amounts' : 'Hide amounts'}
@@ -598,7 +598,7 @@ export function ReportExport({ ui, notes, children }: { ui: UI; notes: boolean; 
           className="outline"
           title={exportLabel + (notes ? ' with notes' : '')}
           disabled={busy}
-          onClick={save}
+          onClick={() => void save()}
         >
           <Download />
           {exportLabel}

@@ -25,9 +25,9 @@ test('Windows startup isolates the browser cache and repairs only our own shortc
   for (const key of ['prompt', 'helper', 'mcp']) assert.ok(!(key in setup));
   act(connect);
   const profile = profileId(calls.service.connectionCode(1));
-  invoke('copy', 'prompt', 1);
+  await invoke('copy', 'prompt', 1);
   assert.match(calls.copied, /Windows PC/);
-  invoke('copy', 'helper', 1);
+  await invoke('copy', 'helper', 1);
   assert.match(
     calls.copied,
     /^& \{ \$env:ELECTRON_RUN_AS_NODE='1'; & '.*Clockstitch\.exe' '.*connector\.cjs' @args \| Write-Output; if \(\$LASTEXITCODE\) \{ throw 'Clockstitch helper failed\.' \} \} --profile [a-f0-9]{32} status$/,
@@ -313,14 +313,16 @@ test('worker errors preserve backup status and withhold unsafe details', async (
   assert.deepEqual(calls.updates, ['check']);
   const status = { items: [{ file: 'manual' }], destination: { folder: 'drive' } };
   calls.worker.reply = () => ({ error: 'Drive offline', status });
-  await automatic();
+  automatic();
+  await flush();
   assert.deepEqual(calls.messages.at(-1), ['backups', { ...status, warning: 'Drive offline' }]);
   assert.deepEqual(await invoke('backup', { kind: 'delete', file: 'manual' }), { error: 'Drive offline' });
   assert.deepEqual(await invoke('backup', { kind: 'folder' }), { error: 'Drive offline', status });
   calls.worker.reply = () => {
     throw 'worker failure';
   };
-  await automatic();
+  automatic();
+  await flush();
   assert.deepEqual(calls.messages.at(-1), [
     'backups',
     { items: [], warning: 'Automatic backups unavailable.', destination: undefined },
@@ -557,7 +559,7 @@ test('a rejected task is recorded, the app keeps running, and diagnostics can be
     error: { name: 'Error', message: 'Private detail', stack: 'Error: Private detail' },
   });
   assert.equal(calls.exitCode, undefined);
-  invoke('copy-diagnostics');
+  await invoke('copy-diagnostics');
   assert.match(calls.copied, /^Clockstitch 1\.0\.0\nwin32 /);
   assert.match(calls.copied, /unhandled rejection \[main/);
   assert.match(calls.copied, /GPU crashed \[main/);
@@ -565,6 +567,17 @@ test('a rejected task is recorded, the app keeps running, and diagnostics can be
   assert.doesNotMatch(calls.copied, /Private/);
   main.webContents.mainFrame.url = 'https://example.com/';
   assert.throws(() => invoke('copy-diagnostics'), /Invalid sender/);
+});
+
+test('a failed copy is reported to the window', async (t) => {
+  const { calls, invoke, act } = await desktop(t);
+  act(connect);
+  calls.clipboardFailure = 'The clipboard is locked.';
+  for (const key of ['prompt', 'helper', 'mcp', 'skill'])
+    await assert.rejects(async () => invoke('copy', key, 1), /clipboard is locked/, key);
+  await assert.rejects(async () => invoke('copy-diagnostics'), /clipboard is locked/);
+  assert.equal(calls.copied, undefined);
+  assert.throws(() => invoke('copy', 'other', 1), /Unknown setup option/);
 });
 
 test('a startup failure is recorded with its code', async (t) => {
