@@ -543,6 +543,10 @@ try {
     assert.equal(await creating, true);
     assert.equal((await data()).projects.length, 5);
   }
+  // The reply can arrive before the window closes the dialog. The next step must
+  // not answer the old one, since the app refuses an outdated answer.
+  const answered = (text) =>
+    page.getByRole('dialog').filter({ hasText: text }).waitFor({ state: 'detached' });
   const deniedByButton = call('stop_timer', { projectId: 2 });
   await wait('Timer request');
   // Recorded by the windowless preload instead of reaching the desktop.
@@ -555,12 +559,14 @@ try {
   }
   await click('Deny');
   assert((await deniedByButton).isError);
+  await answered('Timer request');
   assert.equal(await page.getByLabel('Project name').inputValue(), 'Unsaved project');
   const deniedWhileEditing = call('stop_timer', { projectId: 2 });
   await wait('Timer request');
   await page.evaluate(() => window.clockstitch.show('tray'));
   await page.keyboard.press('Escape');
   assert((await deniedWhileEditing).isError);
+  await answered('Timer request');
   assert.equal(await page.getByLabel('Project name').inputValue(), 'Unsaved project');
   await discardChanges(page);
   await click('Settings');
@@ -570,11 +576,13 @@ try {
   await snap('permission');
   await click('Deny');
   assert((await rejected).isError);
+  await answered('Time is still running');
   await count(2);
   const allowed = call('start_timer', { projectId: 1 });
   await wait('Time is still running');
   await click('Run all together');
   assert(!(await allowed).isError);
+  await answered('Time is still running');
   await count(3);
   const stopping = helper('stop', '1');
   await wait('Timer request');
