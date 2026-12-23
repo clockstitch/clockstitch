@@ -35,8 +35,9 @@ const state = {
 };
 // The documentation gallery uses the same renderer with additional sample states.
 const gallery = process.argv.includes('--gallery');
-// The GPU rasterizes a few edges differently each time. Pictures should only change with the app.
-if (gallery) app.disableHardwareAcceleration();
+// The GPU draws a few edges differently each time. Draw on the CPU so that pictures only change with
+// the app. The GPU still combines the layers. Without it the blur behind dialogs is wrong.
+if (gallery) app.commandLine.appendSwitch('disable-gpu-rasterization');
 const status = {
   items: ['manual', 'auto', gallery ? 'upgrade' : 'safety'].map((kind, i) => ({
     kind,
