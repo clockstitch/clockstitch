@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <sqlite3.h>
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 #include <sys/stat.h>
 
@@ -33,11 +34,29 @@ static BOOL reported(NSString *marker) {
 
 typedef enum { SchemaUnknown, SchemaSupported, SchemaNewer } Schema;
 
-// Clockstitch refuses a database from a newer version. Read the version through
-// SQLite because a crash can leave the upgrade in the write-ahead log.
+// Without a write-ahead log, the file header holds the version. SQLite cannot open
+// such a database read-only here, since it would have to create the shared index.
+static Schema headerSchema(const char *database, int supported) {
+  unsigned char header[64];
+  FILE *file = fopen(database, "rb");
+  if (!file) return SchemaUnknown;
+  size_t size = fread(header, 1, sizeof header, file);
+  fclose(file);
+  if (size != sizeof header || memcmp(header, "SQLite format 3", 16) != 0) return SchemaUnknown;
+  unsigned version = (unsigned)header[60] << 24 | header[61] << 16 | header[62] << 8 | header[63];
+  return version > (unsigned)supported ? SchemaNewer : SchemaSupported;
+}
+
+// Clockstitch refuses a database from a newer version. After a crash the upgrade
+// can still be in the write-ahead log, so let SQLite read that.
 static Schema schema(const char *database, int supported) {
   struct stat st;
   if (lstat(database, &st) != 0) return errno == ENOENT ? SchemaSupported : SchemaUnknown;
+  if (st.st_size == 0) return SchemaSupported;
+  NSString *log = [[NSString stringWithUTF8String:database] stringByAppendingString:@"-wal"];
+  if (lstat(log.fileSystemRepresentation, &st) != 0)
+    return errno == ENOENT ? headerSchema(database, supported) : SchemaUnknown;
+  if (st.st_size == 0) return headerSchema(database, supported);
   Schema result = SchemaUnknown;
   sqlite3 *db = NULL;
   sqlite3_stmt *query = NULL;

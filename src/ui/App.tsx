@@ -193,8 +193,13 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   // Keep the banner through a re-check after an expired offer or failed restart,
   // so the check's progress and any error stay where the user clicked.
   const [updateBannerVisible, setUpdateBannerVisible] = useState(false);
+  // An automatic download stays out of the way. One the user chose keeps its banner.
+  const chosenDownload = useRef(false);
   function receive(value: UpdateStatus) {
     setUpdate(value);
+    if (value.stage === 'available') chosenDownload.current = true;
+    else if (!['checking', 'downloading', 'error'].includes(value.stage)) chosenDownload.current = false;
+    const chosen = chosenDownload.current;
     setUpdateBannerVisible(
       (shown) =>
         value.stage === 'available' ||
@@ -202,7 +207,10 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         value.stage === 'installing' ||
         value.stage === 'restarting' ||
         (!!value.manualDownload && value.stage !== 'withdrawn') ||
-        (shown && ['checking', 'downloading', 'error'].includes(value.stage)),
+        (shown &&
+          (value.stage === 'checking' ||
+            value.stage === 'error' ||
+            (chosen && value.stage === 'downloading'))),
     );
   }
   const updating = update?.stage === 'installing' || update?.stage === 'restarting';

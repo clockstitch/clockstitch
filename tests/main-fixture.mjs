@@ -111,6 +111,7 @@ export async function desktop(t, options = {}) {
     getVersion: () => '1.0.0',
     getLoginItemSettings: () => ({ wasOpenedAtLogin: login, openAtLogin: login }),
     requestSingleInstanceLock: () => !locked,
+    isInApplicationsFolder: () => !!options.installed,
     whenReady: () => Promise.resolve(),
     relaunch(options) {
       calls.relaunch = options;

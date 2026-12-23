@@ -129,7 +129,7 @@ if (process.platform === 'darwin') {
   });
 
   test('the previous Mac version returns when the new one exits before reporting a start', (t) => {
-    const { update, schema } = fixture(t);
+    const { update, schema, database } = fixture(t);
     // Before a first launch has created a database, and with one this version can open.
     assert.deepEqual(update('crashes'), restored);
     const db = schema(6);
@@ -140,6 +140,9 @@ if (process.platform === 'darwin') {
     } finally {
       db.close();
     }
+    // A clean exit leaves no write-ahead log beside the database.
+    assert.ok(!existsSync(database + '-wal'));
+    assert.deepEqual(update('crashes'), restored);
   });
 
   test('a database the previous version cannot open keeps the new Mac version in place', (t) => {
@@ -158,6 +161,8 @@ if (process.platform === 'darwin') {
     } finally {
       db.close();
     }
+    assert.ok(!existsSync(database + '-wal'));
+    assert.equal(update('crashes').installed, 'new');
     // Without a readable database there is no proof that restoring is safe.
     writeFileSync(database, 'not a database'.repeat(100));
     assert.equal(update('crashes').installed, 'new');

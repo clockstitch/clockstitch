@@ -1126,6 +1126,21 @@ export function Settings({ ui }: { ui: UI }) {
                 </div>
               </Setting>
             )}
+            {update && (
+              <Setting
+                label="Download updates automatically"
+                sub="Turn this off to choose when each download starts. Clockstitch still checks for new versions."
+              >
+                <input
+                  type="checkbox"
+                  role="switch"
+                  className="toggle"
+                  aria-label="Download updates automatically"
+                  checked={ui.device.autoDownload}
+                  onChange={(e) => void ui.setDevice({ autoDownload: e.target.checked })}
+                />
+              </Setting>
+            )}
             <Setting label="Appearance" sub="System follows your computer’s light or dark mode.">
               <Appearance ui={ui} />
             </Setting>
