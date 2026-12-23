@@ -7,6 +7,7 @@
 - Fix a running timer without stopping it. Change its project, start or note, enter when you really stopped, or discard it.
 - Undo your last start, stop, switch, edit, deletion or discarded timer from the message that follows it.
 - Mark a period as billed in Reports to keep its hours and amounts unchanged, and see the difference if an entry changes later.
+- Report on any dates up to a year with **Custom** in Reports, choose which projects to include and add notes to the CSV.
 - Search time entries by note, project and date, and choose **Start again** to reuse a project and note.
 - Remove time you were away, or stop the timer when you left. Turn on **Ask about idle time** to be asked sooner.
 - Assistants can list time entries, report on any dates and add notes. Undo several of an assistant’s changes at once.

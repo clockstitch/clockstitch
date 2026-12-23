@@ -116,7 +116,11 @@ For example, 19 hours plus three six-minute calls gives 19h 18m tracked. Roundin
 
 ### Read and share a report
 
-Choose **Day**, **Week** or **Month** in **Reports**, then pick a date. When a project has billing or a budget, Reports opens on **Month** by default. With billing active, use **Tracked**, **Billable** or **Estimated** under **Hours compared** to sort projects. Select the same heading again to reverse the order.
+Choose **Day**, **Week**, **Month** or **Custom** in **Reports**, then pick a date. When a project has billing or a budget, Reports opens on **Month** by default. With billing active, use **Tracked**, **Billable** or **Estimated** under **Hours compared** to sort projects. Select the same heading again to reverse the order.
+
+**Custom** starts on last month. Click the dates to choose a range such as **Last 14 days** or **This quarter**, or fill in **From** and **To** and choose **Show dates**. Both dates are included, for up to 366 days. The arrows move by the same number of days, or by whole months when the range is whole months. Custom dates show totals and the project list without a chart.
+
+Open **Report options** beside the export button to choose **Projects**. With none selected, the report includes them all. Archived projects appear when they have work in those dates. The choice applies to every period, the CSV and **Mark as billed**, and stays until you close the app.
 
 **Tracked hours** adds up all projects. When timers overlap, a note shows how much time the overlap added. If the elapsed and tracked totals differ at minute precision, the note also shows the elapsed time. For example, two projects running from 9 to 10 give you two tracked hours and one hour elapsed.
 
@@ -138,9 +142,11 @@ On **Month**, choose **Project mix** beside **6-month trend** to see each projec
 
 Earnings charts compare one currency at a time. Running timers contribute tracked time. Unpriced work and pending billable overages stay out of earnings. Estimates do not record payments. For the current month, the projection uses each active project’s average calculated hours per calendar day through today, then applies scheduled rates and available billable allowances to the remaining days. There is no currency conversion.
 
-When billing is inactive, **Export time CSV** saves tracked hours by project and local date for the selected day, week or month. Overnight work splits at midnight. This summary leaves out notes. Use **Settings → Data & backups → Export CSV** for all entries with timestamps and notes.
+When billing is inactive, **Export time CSV** saves tracked hours by project and local date for the selected dates. Overnight work splits at midnight. This summary leaves out notes unless you include them. Use **Settings → Data & backups → Export CSV** for all entries with timestamps and notes.
 
-**Export billing CSV** uses the same calculations as the selected report. Calculated hours show time before a hard cap. Eligible hours are the portion included after caps, exclusions and pending billable reviews. Daily rounding produces a project-day row. Notes stay out of this export.
+**Export billing CSV** uses the same calculations as the selected report. Calculated hours show time before a hard cap. Eligible hours are the portion included after caps, exclusions and pending billable reviews. Daily rounding produces a project-day row. The last column says whether the work is billed, changed since billing or unbilled.
+
+Notes stay out of report exports unless you turn on **Report options → Include notes in the CSV**. Check them before you share the file. A project-day row lists the different notes behind it. Notes turn off again when you leave Reports.
 
 Select **Hide amounts** on Reports before screen sharing. This also turns on **Settings → Billing → Hide financial amounts**. Rates and earnings disappear, and you can still compare hours and budgets. **Export hours CSV** omits rates, currencies and monetary values. Turn amounts back on for a priced file. Full backups still contain rates. The ordinary [transfer CSV](#move-projects-and-entries-with-csv) keeps original timestamps and notes and omits billing details. Connected assistants do not receive rates, estimates or billing overrides.
 

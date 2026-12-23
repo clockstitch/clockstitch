@@ -66,7 +66,7 @@ Open the [mini timer](screenshots/README.md#mini-tracker) from the Windows syste
 
 Select **View today’s report** in Timers to open [**Reports**](screenshots/reports-day.png) for today. **Tracked hours** adds up your time across projects. If you track one project from 9 to 10 and another from 9:30 to 10:30, you’ll see **2 hours tracked**. A note shows **1 hour 30 minutes elapsed** and the **30 minutes** added by overlapping timers.
 
-Choose **Day**, **Week** or **Month**. In **Week** and **Month**, switch between **Bars** and **Lines**. Each view remembers your choice. Select a day on the weekly graph to see its projects. Click the date range to [pick another week](screenshots/week-picker.png). Weeks start on Monday unless you enable **Settings → Start weeks on Sunday**.
+Choose **Day**, **Week**, **Month** or **Custom** for your own dates. In **Week** and **Month**, switch between **Bars** and **Lines**. Each view remembers your choice. Select a day on the weekly graph to see its projects. Click the date range to [pick another week](screenshots/week-picker.png). Weeks start on Monday unless you enable **Settings → Start weeks on Sunday**.
 
 ### Set a project rate or hour budget
 

@@ -41,6 +41,8 @@ Run `npm run build` before running the visual, crash or performance checks indiv
 
 [Billed period tests](tests/billing-periods.mjs) mark work as billed, change it, compare the difference and unmark it, and check billing time zones, archived projects and lasting budget alerts.
 
+[Report option tests](tests/report-options.mjs) cover custom dates, the project filter, notes in the CSV and matching totals.
+
 [Timer correction tests](tests/timer-corrections.mjs) cover editing and discarding running timers, time away, idle time, undo, unsaved changes, lasting messages and the mini timer shortcut. System dialogs, idle time and the global shortcut are simulated.
 
 [Search and shortcut tests](tests/finding-desktop.mjs) cover search, notes on running timers, **Start again**, end times, the clock setting, project filters, deleting projects, menus and the shortcuts dialog. They check accessibility and overflow in both themes at three window sizes.
