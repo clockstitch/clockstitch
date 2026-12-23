@@ -107,7 +107,7 @@ export class BackupClient {
     this.database = new WorkerHost<BackupJob, WorkerReply>({
       path: workerPath,
       data: { dir, role: 'database' } satisfies WorkerSetup,
-      timeout: () => timeoutMs,
+      timeout: () => this.timeoutMs,
       stopped: (job, reason) => ({ error: stoppedMessage(job, reason) }),
       message: ({ copy, failure }) => {
         if (copy) this.created.push(copy as CopyRecord);
@@ -118,7 +118,7 @@ export class BackupClient {
     this.copies = new WorkerHost<CopyJob, CopyReply>({
       path: workerPath,
       data: { dir, role: 'copies' } satisfies WorkerSetup,
-      timeout: ({ kind }) => (kind === 'flush' ? limits.copy : timeoutMs),
+      timeout: ({ kind }) => (kind === 'flush' ? limits.copy : this.timeoutMs),
       stopped: (_, reason) => ({ stopped: reason }),
       failed: failed('copy worker'),
     });

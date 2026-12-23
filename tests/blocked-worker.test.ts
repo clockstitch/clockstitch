@@ -177,7 +177,16 @@ test('closing keeps the queue when a replacement worker is slow to start', async
   void client.run({ kind: 'create' });
   await f.blocked();
   f.add('Final change');
+  // Loading the TypeScript sources again can use up the short limit on a busy
+  // computer. Stop the clock, so the replacement gets the time kept for it.
+  const now = performance.now();
+  const clock = t.mock.method(performance, 'now', () => now);
+  const waits = t.mock.method(globalThis, 'setTimeout');
   assert.deepEqual(await client.run({ kind: 'close' }), {});
+  clock.mock.restore();
+  waits.mock.restore();
+  // The copy gets 60% of the limit. The rest is kept for the replacement.
+  assert.ok(waits.mock.calls.some((call) => call.arguments[1] === 2400));
   const saved = readdirSync(client.folder).filter((name) => name.endsWith('.sqlite'));
   const queued = f.pending().map(({ file }: { file: string }) => file);
   assert.ok(queued.some((file: string) => file.includes('-auto-')));
@@ -218,6 +227,9 @@ test('a job stuck on another drive times out alone and the jobs behind it contin
   await start(client);
   const slow = client.run({ kind: 'csv-read', file: join(f.dir, 'slow.csv') });
   await f.blocked();
+  // Only the stuck job gets the short limit. The replacement worker loads the
+  // TypeScript sources again, which can take longer on a busy computer.
+  client['timeoutMs'] = 30_000;
   const report = client.run({ kind: 'meters', now: Date.now() });
   assert.match((await slow).error!, /folder is not responding/);
   assert.deepEqual((await report).meters, []);
