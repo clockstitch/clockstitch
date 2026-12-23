@@ -60,6 +60,12 @@ test('macOS setup quotes paths and only uses the requested connection', () => {
     "'/Applications/clockstitch' --profile " + profileId(code) + ' status',
   );
 });
+test('Windows setup escapes every character that PowerShell treats as a single quote', () => {
+  const { prompt } = assistantSetup(false, base, exe, String.raw`C:\Users\D’Arcy ‘n‚ Co‛`, code, 'codex');
+  assert.ok(prompt.includes(String.raw`C:\Users\D’’Arcy ‘‘n‚‚ Co‛‛`));
+  const mac = assistantSetup(true, '/Applications/D’Arcy', '/binary', '/profile', code);
+  assert.ok(mac.prompt.includes("'/Applications/D’Arcy/clockstitch'"));
+});
 test('CLI profiles use the installed connector, personal configuration and their own environment', () => {
   for (const name of ['codex', 'gemini', 'claude'] as const) {
     const { prompt } = assistantSetup(false, base, exe, windows, code, name);

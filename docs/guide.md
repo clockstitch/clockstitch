@@ -89,7 +89,7 @@ In **Time entries**, select **By day** in the **Billable** column to see the cal
 
 **Mark as billed** on a report saves its charges as they are, for the projects you choose. Later changes to entries, rates, rounding or reviews won’t change those amounts. Stop running timers and review overages first. If you mark a period that includes today, time you track afterward stays unbilled.
 
-A row shows **Billed**, **Partly billed** or **Changed**. **Changed** means the entries differ from what you billed. Open the project and select **Show changes** to see the difference. **Unmark** removes the saved charges and calculates them again from your current entries. If an assistant wants to add time to a billed day, Clockstitch asks you first and says why.
+A row shows **Billed**, **Partly billed** or **Changed**. **Changed** means the entries differ from what you billed. Select **Show changes** above the list to see the difference. **Unmark** removes the saved charges and calculates them again from your current entries. If an assistant wants to add time to a billed day, Clockstitch asks you first and says why.
 
 Billing dates use the **Billing time zone** in **Settings**. Clockstitch saves your computer’s time zone when you first set up billing or a budget, so travel doesn’t move work to another day or change past amounts. If you change it, unbilled work is calculated again. When it differs from your computer’s time zone, Reports names it.
 
@@ -144,7 +144,7 @@ Earnings charts compare one currency at a time. Running timers contribute tracke
 
 When billing is inactive, **Export time CSV** saves tracked hours by project and local date for the selected dates. Overnight work splits at midnight. This summary leaves out notes unless you include them. Use **Settings → Data & backups → Export CSV** for all entries with timestamps and notes.
 
-**Export billing CSV** uses the same calculations as the selected report. Calculated hours show time before a hard cap. Eligible hours are the portion included after caps, exclusions and pending billable reviews. Daily rounding produces a project-day row. The last column says whether the work is billed, changed since billing or unbilled.
+**Export billing CSV** uses the same calculations as the selected report. Calculated hours show time before a hard cap. Eligible hours are the portion included after caps, exclusions and pending billable reviews. Daily rounding produces a project-day row. **Billed status** says whether the work is billed, changed since billing or unbilled.
 
 Notes stay out of report exports unless you turn on **Report options → Include notes in the CSV**. Check them before you share the file. A project-day row lists the different notes behind it. Notes turn off again when you leave Reports.
 
@@ -210,7 +210,7 @@ Keep the setup for each connection private. Its profile selects a credential sto
 | --- | --- |
 | Read only | The assistant can list active projects, check running timers, list time entries and read totals. It can see that an entry has a note, but not what the note says. |
 | Ask every time | Clockstitch asks you to approve each change within three minutes. |
-| Allow routine changes | The assistant can add completed time, start and stop timers and create stopped projects automatically. Clockstitch asks before overlaps, edits, deletions and CSV transfers. It also asks about each change after 100 in an hour or 300 in a day. |
+| Allow routine changes | The assistant can add completed time, start and stop timers and create stopped projects automatically. Clockstitch asks before overlaps, edits, deletions, CSV transfers and time added more than 14 days back. It also asks about each change after 100 in an hour or 300 in a day. |
 
 Try “Add two hours to Studio for yesterday.” Clockstitch finds a free interval for that project, using the same rules as **Add time**. It asks before counting time that overlaps another project. Two entries on the same project cannot overlap. Your assistant may also ask for its own permissions.
 

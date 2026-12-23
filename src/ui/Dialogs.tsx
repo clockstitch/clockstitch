@@ -49,6 +49,16 @@ import { ShortcutsDialog } from './Shortcuts';
 import { DateTimeInput, TimeInput } from './TimeInput';
 export { Dialog } from './Dialog';
 
+// One request can replace another at any moment. Ignore a click that was meant for
+// whatever was here before. Denying always works at once.
+function useSettled() {
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(true), 800);
+    return () => clearTimeout(timer);
+  }, []);
+  return settled;
+}
 export function ConfirmStart({
   ui,
   name,
@@ -67,6 +77,8 @@ export function ConfirmStart({
   disconnect?: () => void;
 }) {
   const [remember, setRemember] = useState(false);
+  const settled = useSettled();
+  const waiting = !!source && !settled;
   const active = running(ui.state);
   const names = useMemo(() => new Map(ui.state.projects.map((p) => [p.id, p.name])), [ui.state.projects]);
   return (
@@ -106,11 +118,11 @@ export function ConfirmStart({
         </label>
       )}
       <div className="choices">
-        <button className="primary" onClick={() => choose('parallel', remember)}>
+        <button className="primary" disabled={waiting} onClick={() => choose('parallel', remember)}>
           <Play />
           {active.length > 1 ? 'Run all together' : 'Run both'}
         </button>
-        <button className="outline" onClick={() => choose('switch', remember)}>
+        <button className="outline" disabled={waiting} onClick={() => choose('switch', remember)}>
           <ArrowRightLeft />
           {active.length > 1 ? 'Stop all & switch' : 'Switch projects'}
         </button>
@@ -142,6 +154,7 @@ function remaining(ms: number) {
 }
 export function RequestDialog({ ui }: { ui: UI }) {
   const r = ui.state.pending!;
+  const settled = useSettled();
   const name = 'projectId' in r ? ui.state.projects.find((x) => x.id === r.projectId)!.name : '';
   const time = dateTime;
   const answer = (decision: Choice | 'allow' | 'deny' | 'disconnect') =>
@@ -273,7 +286,7 @@ export function RequestDialog({ ui }: { ui: UI }) {
           <button className="ghost" data-initial onClick={() => answer('deny')}>
             Deny
           </button>
-          <button className="primary" onClick={() => answer('allow')}>
+          <button className="primary" disabled={!settled} onClick={() => answer('allow')}>
             {r.op === 'delete' ? 'Delete entry' : 'Allow once'}
           </button>
         </div>

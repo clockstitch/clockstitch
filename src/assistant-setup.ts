@@ -22,7 +22,8 @@ export function assistantSetup(
   localAppData?: string,
 ) {
   const join = mac ? posix.join : win32.join;
-  const quote = (s: string) => "'" + s.replaceAll("'", mac ? "'\\''" : "''") + "'";
+  // PowerShell also ends a quoted string at a typographic single quote.
+  const quote = (s: string) => "'" + (mac ? s.replaceAll("'", "'\\''") : s.replace(/['‘’‚‛]/g, '$&$&')) + "'";
   const script = join(base, 'connector.cjs');
   const installedRoot = 'Programs\\Clockstitch Time Tracker\\App';
   const defaultWindows =

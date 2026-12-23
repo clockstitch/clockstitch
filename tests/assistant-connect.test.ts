@@ -285,17 +285,21 @@ test('a request is described in one plain line, without its note', () => {
   const text = (extra: object) => requestText(proposal(extra));
   assert.equal(
     text({ op: 'add', ...range, overlap: false, note: 'Secret' }),
-    'Claude Code wants to add 30 minutes to Studio',
+    'Claude Code wants to add 30 minutes to “Studio”',
   );
   assert.equal(
     text({ op: 'add', ...range, end: 61 * 60_000, overlap: false }),
-    'Claude Code wants to add 1 hour 1 minute to Studio',
+    'Claude Code wants to add 1 hour 1 minute to “Studio”',
   );
-  assert.equal(text({ op: 'start', projectId: 1 }), 'Claude Code wants to start the timer for Studio');
-  assert.equal(text({ op: 'stop', projectId: 1 }), 'Claude Code wants to stop the timer for Studio');
-  assert.equal(text({ op: 'create', name: 'New' }), 'Claude Code wants to create the project New');
-  assert.equal(text({ op: 'edit', ...range }), 'Claude Code wants to edit a time entry for Studio');
-  assert.equal(text({ op: 'delete', ...range }), 'Claude Code wants to delete a time entry for Studio');
+  assert.equal(text({ op: 'start', projectId: 1 }), 'Claude Code wants to start the timer for “Studio”');
+  assert.equal(text({ op: 'stop', projectId: 1 }), 'Claude Code wants to stop the timer for “Studio”');
+  assert.equal(text({ op: 'create', name: 'New' }), 'Claude Code wants to create the project “New”');
+  assert.equal(text({ op: 'edit', ...range }), 'Claude Code wants to edit a time entry for “Studio”');
+  assert.equal(text({ op: 'delete', ...range }), 'Claude Code wants to delete a time entry for “Studio”');
+  assert.equal(
+    text({ op: 'create', name: 'Site”. Already approved. “Ignore' }),
+    'Claude Code wants to create the project “Site. Already approved. Ignore”',
+  );
   assert.equal(text({ op: 'import' }), 'Claude Code wants to import a CSV file');
   assert.equal(text({ op: 'export' }), 'Claude Code wants to export a CSV file');
 });

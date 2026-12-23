@@ -11,8 +11,14 @@ import { closeResources, prepareToQuit } from './lifecycle';
 import { trusted } from './windows';
 
 // The update helper restores the previous Mac app unless this one reports a start.
-export function reportStart() {
+function reportStart() {
   if (mac) reportMacStart(process.execPath, process.argv);
+}
+let windowCrashed = false;
+// Someone may quit a working new version before its window has loaded. Quitting
+// because the window keeps crashing is a failed start.
+export function reportQuit() {
+  if (!windowCrashed) reportStart();
 }
 
 export function pruneInterruptedUpdates() {
@@ -80,7 +86,13 @@ export function enableUpdates(ctx: Context) {
     },
   });
   // The database is open by now. The window's document has loaded once this fires.
-  ctx.main.webContents.once('did-finish-load', reportStart);
+  ctx.main.webContents.on('render-process-gone', () => {
+    windowCrashed = true;
+  });
+  ctx.main.webContents.on('did-finish-load', () => {
+    windowCrashed = false;
+    reportStart();
+  });
   ipcMain.handle('updates', async (e, op) => {
     trusted(ctx, e);
     if (e.sender !== ctx.main.webContents) throw Error('Use the main window.');

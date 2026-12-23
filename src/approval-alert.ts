@@ -22,11 +22,17 @@ const permissionTtl = 5 * minute;
 export function requestText(state: Pick<State, 'pending' | 'projects'>) {
   const r = state.pending!;
   const label = (text: string | undefined, fallback: string) => sanitizeLabel(text ?? '') || fallback;
+  // An assistant can choose a project's name. Quote it so that it cannot read
+  // as part of this message.
+  const quoted = (text: string | undefined) => {
+    const name = label(text, '');
+    return name ? '“' + name.replace(/[“”"]/g, '') + '”' : 'a project';
+  };
   const project =
     'projectId' in r
-      ? label(state.projects.find((p) => p.id === r.projectId)?.name, 'a project')
+      ? quoted(state.projects.find((p) => p.id === r.projectId)?.name)
       : 'name' in r
-        ? label(r.name, 'a project')
+        ? quoted(r.name)
         : '';
   const amount = () => {
     if (!('start' in r)) return '';

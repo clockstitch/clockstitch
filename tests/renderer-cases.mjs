@@ -977,6 +977,12 @@ try {
         op === 'add' ? { ...request, overlap: true } : { ...request, entryId: 1, previousEnd: now - 10000 },
     });
     await dialog.getByText(warning).waitFor();
+    // A click meant for an earlier request must not approve this one.
+    const early = await page.evaluate(() => {
+      const [deny, allow] = [...document.querySelectorAll('dialog[open] .right button')].slice(-2);
+      return { deny: deny.disabled, allow: allow.disabled };
+    });
+    assert.deepEqual(early, { deny: false, allow: true });
     await go(op === 'delete' ? 'Delete entry' : 'Allow once');
     const answer = await reply('actions', {});
     assert.deepEqual(answer.action, { kind: 'answer', request: op, decision: 'allow' });

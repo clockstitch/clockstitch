@@ -14,6 +14,8 @@
 - Set up Claude Desktop, Cursor and VS Code from **Integrations**.
 - Open the mini timer from any app with your own shortcut, and choose a 12-hour or 24-hour clock.
 - See and edit notes on running timers, enter an end time in **Add time**, filter long project lists and delete projects without time entries.
+- Choose **Remember my choice** to always switch timers or run them together, and change it later in Settings.
+- Create a project, add time, search and move between pages with new shortcuts. **Help → Keyboard shortcuts** lists them all.
 - Turn off **Download updates automatically** to choose when each update downloads.
 - **Copy diagnostics** gathers recent crash and storage errors for a bug report. It leaves out project names and notes, and nothing is sent.
 

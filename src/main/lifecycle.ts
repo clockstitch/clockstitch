@@ -2,7 +2,7 @@ import { app, dialog, ipcMain, powerMonitor } from 'electron';
 import { stopBudgets } from './alerts';
 import type { Context } from './context';
 import { stopShortcut } from './shortcut';
-import { reportStart } from './updater';
+import { reportQuit } from './updater';
 import { showMain, trusted } from './windows';
 
 export async function prepareToQuit(ctx: Context) {
@@ -34,8 +34,7 @@ export function closeResources(ctx: Context) {
 export function registerQuit(ctx: Context) {
   app.on('before-quit', (event) => {
     if (ctx.flushed || !ctx.backupTimer) return;
-    // Someone may quit a working new version before its window has loaded.
-    reportStart();
+    reportQuit();
     event.preventDefault();
     if (ctx.quitting) return;
     void prepareToQuit(ctx)

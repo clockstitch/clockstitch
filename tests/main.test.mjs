@@ -638,7 +638,7 @@ for (const platform of ['darwin', 'win32']) {
     assert.equal(attention(), true);
     const [notice] = calls.notifications;
     assert.equal(calls.notifications.length, 1);
-    assert.equal(notice.options.title, 'Desktop wants to start the timer for Studio');
+    assert.equal(notice.options.title, 'Desktop wants to start the timer for “Studio”');
     assert.equal(notice.options.actions, undefined);
     notice.emit('click');
     assert.equal(main.isVisible(), true);
@@ -700,7 +700,13 @@ test('updates follow the device setting and start only for a known operation', a
 });
 
 if (process.platform !== 'win32') {
-  for (const event of ['window loaded', 'early quit', 'neither']) {
+  for (const event of [
+    'window loaded',
+    'early quit',
+    'quit after a crash',
+    'crash and recovery',
+    'neither',
+  ]) {
     test('a new Mac version reports its start to the update helper: ' + event, async (t) => {
       const { app, calls, process, windows, time } = await desktop(t, {
         platform: 'darwin',
@@ -714,8 +720,14 @@ if (process.platform !== 'win32') {
       process.execPath = join(bin, 'Clockstitch');
       process.argv = [process.execPath, '--updated-from=' + basename(stage)];
       if (event === 'window loaded') windows[0].webContents.emit('did-finish-load');
-      if (event === 'early quit') app.emit('before-quit', { preventDefault() {} });
-      assert.equal(existsSync(join(stage, 'started')), event !== 'neither');
+      // The previous version must come back if this one cannot keep a window open.
+      if (event.includes('crash')) {
+        windows[0].webContents.reload = t.mock.fn();
+        windows[0].webContents.emit('render-process-gone', {}, { reason: 'crashed' });
+      }
+      if (event === 'crash and recovery') windows[0].webContents.emit('did-finish-load');
+      if (event.includes('quit')) app.emit('before-quit', { preventDefault() {} });
+      assert.equal(existsSync(join(stage, 'started')), !['quit after a crash', 'neither'].includes(event));
       // Cleanup after launch leaves an update from the last day alone.
       time.take(3000)();
       assert.ok(existsSync(join(stage, 'Clockstitch.app')));

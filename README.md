@@ -41,7 +41,7 @@ Stop if the hashes differ, your computer reports malware or an administrator blo
 
 ### Start your first timer
 
-Choose **Create your first project**, enter a name, check **Start timer now** and select **Create project**. To change the order, drag a project by the grip at the left of its row in **Projects**, or focus the grip and use the arrow keys. Timers and the mini timer follow the same order.
+Choose **Create your first project**, enter a name, leave **Start timer now** checked and select **Create project**. To change the order, drag a project by the grip at the left of its row in **Projects**, or focus the grip and use the arrow keys. Timers and the mini timer follow the same order.
 
 Open **Color and icon** to choose from 12 colors and 24 icons. Preview your choice beside the project name in [light](screenshots/project-light.png) or [dark](screenshots/project-dark.png) mode. The mini timer shows the same icon. New projects suggest the least used color among active projects.
 
