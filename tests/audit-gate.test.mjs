@@ -140,10 +140,12 @@ test('checked-in exceptions stay off packages used by the app', () => {
 });
 
 test('packages imported by the app are runtime dependencies', () => {
-  const files = readdirSync('src', { recursive: true }).filter((name) => /\.tsx?$/.test(name));
+  // Instrumentation reprints the sources, so read the originals.
+  const sources = process.env.CLOCKSTITCH_ORIGINAL_SOURCE ?? 'src';
+  const files = readdirSync(sources, { recursive: true }).filter((name) => /\.tsx?$/.test(name));
   const imported = new Set();
   for (const name of files) {
-    const source = readFileSync(join('src', name), 'utf8');
+    const source = readFileSync(join(sources, name), 'utf8');
     for (const [, module] of source.matchAll(
       /(?:\bfrom|\bimport|\bimport\(|\brequire\()\s*'([^'.\s][^'\s]*)'/g,
     ))

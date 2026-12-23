@@ -46,14 +46,18 @@ export const nativeTimeFields = () => cycle === system;
 export const clock = (ms: number, seconds = false) => (seconds ? preciseClock : clockFormat).format(ms);
 // Date formatting is on the live clock path. Reuse each format until focus
 // detects a change to the system locale or time zone.
-export function dateFormatter(options: Intl.DateTimeFormatOptions) {
+export function dateFormat(options: Intl.DateTimeFormatOptions) {
   let base: Intl.DateTimeFormat;
   let format: Intl.DateTimeFormat;
-  return (time: number) => {
+  return () => {
     if (base !== clockFormat) {
       base = clockFormat;
       format = new Intl.DateTimeFormat(undefined, withClock(options, cycle));
     }
-    return format.format(time);
+    return format;
   };
+}
+export function dateFormatter(options: Intl.DateTimeFormatOptions) {
+  const format = dateFormat(options);
+  return (time: number) => format().format(time);
 }

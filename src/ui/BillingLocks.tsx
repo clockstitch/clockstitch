@@ -189,6 +189,14 @@ export function MarkBilled({
   const open = work.filter((item) => item.open.count > 0);
   const ready = open.filter((item) => !blocker(item));
   const blocked = open.filter(blocker);
+  async function mark() {
+    setBusy(true);
+    await submit(
+      ready.map((item) => item.project.id),
+      dates,
+    );
+    close();
+  }
   const row = (item: BillableWork, detail: string) => (
     <li key={item.project.id} className="project" style={style(item.project.color)}>
       <Tile p={item.project} />
@@ -233,18 +241,7 @@ export function MarkBilled({
           {ready.length ? 'Cancel' : 'Close'}
         </button>
         {ready.length > 0 && (
-          <button
-            className="primary"
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true);
-              await submit(
-                ready.map((item) => item.project.id),
-                dates,
-              );
-              close();
-            }}
-          >
+          <button className="primary" disabled={busy} onClick={() => void mark()}>
             {ready.length === 1 ? 'Mark as billed' : 'Mark ' + ready.length + ' projects as billed'}
           </button>
         )}
@@ -267,6 +264,11 @@ export function UnmarkBilled({
   submit: () => Promise<unknown>;
 }) {
   const [busy, setBusy] = useState(false);
+  async function unmark() {
+    setBusy(true);
+    await submit();
+    close();
+  }
   return (
     <Dialog title="Unmark as billed?" close={close}>
       <p className="dialogcopy">
@@ -281,15 +283,7 @@ export function UnmarkBilled({
         <button className="ghost" data-initial onClick={close}>
           Cancel
         </button>
-        <button
-          className="primary"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            await submit();
-            close();
-          }}
-        >
+        <button className="primary" disabled={busy} onClick={() => void unmark()}>
           Unmark
         </button>
       </div>

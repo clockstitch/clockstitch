@@ -88,7 +88,7 @@ export function LiveEditor({ ui, entry: e, externallyStopped, latest, date, vers
           <button className="ghost" onClick={close}>
             Discard
           </button>
-          <button className="primary" onClick={() => ui.act({ kind: 'save', ...e, note })}>
+          <button className="primary" onClick={() => void ui.act({ kind: 'save', ...e, note })}>
             Save note
           </button>
         </div>
@@ -118,7 +118,7 @@ export function LiveEditor({ ui, entry: e, externallyStopped, latest, date, vers
     const issue = problem({ start: from, end: until ?? openedAt });
     setError(issue);
     if (issue) return;
-    ui.act({
+    void ui.act({
       kind: 'save',
       id: e.id,
       projectId: project,
@@ -273,7 +273,10 @@ export function LiveEditor({ ui, entry: e, externallyStopped, latest, date, vers
             <button className="ghost" data-initial onClick={() => setDiscarding(false)}>
               Cancel
             </button>
-            <button className="primary destructive" onClick={() => ui.act({ kind: 'discard', id: e.id })}>
+            <button
+              className="primary destructive"
+              onClick={() => void ui.act({ kind: 'discard', id: e.id })}
+            >
               Discard timer
             </button>
           </div>

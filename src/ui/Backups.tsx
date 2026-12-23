@@ -102,12 +102,12 @@ export function BackupDestination() {
         )}
       </div>
       <div className="update-actions">
-        <button className="outline" disabled={busy} onClick={() => choose('chooseDestination')}>
+        <button className="outline" disabled={busy} onClick={() => void choose('chooseDestination')}>
           <FolderOpen />
           {destination?.folder ? 'Change folder' : 'Choose folder'}
         </button>
         {(destination?.folder || destination?.warning) && (
-          <button className="ghost" disabled={busy} onClick={() => choose('stopCopies')}>
+          <button className="ghost" disabled={busy} onClick={() => void choose('stopCopies')}>
             {destination?.folder ? 'Stop copying' : 'Clear setting'}
           </button>
         )}
@@ -130,8 +130,10 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
   const latest = status.items.find((i) => i.kind === 'auto');
   const [newest] = status.items;
   useEffect(() => {
+    // Anything newer makes a reply that is still on its way out of date.
+    const supersede = () => ++sequence.current;
     const refresh = () => {
-      const request = ++sequence.current;
+      const request = supersede();
       void api
         .backup({ kind: 'list' })
         .then((reply) => {
@@ -148,14 +150,14 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
         });
     };
     const off = api.onBackup((status) => {
-      sequence.current++;
+      supersede();
       setStatus(status);
       setLoaded(true);
     });
     refresh();
     window.addEventListener('focus', refresh);
     return () => {
-      sequence.current++;
+      supersede();
       off();
       window.removeEventListener('focus', refresh);
     };
@@ -207,7 +209,7 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
         Settings
       </button>
       <Heading title="Local backups" sub="Saved on this computer">
-        <button className="primary" disabled={busy} onClick={() => run({ kind: 'create' })}>
+        <button className="primary" disabled={busy} onClick={() => void run({ kind: 'create' })}>
           <DatabaseBackup />
           Back up now
         </button>
@@ -237,7 +239,7 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
                 <button
                   className="primary"
                   disabled={busy}
-                  onClick={() => run({ kind: 'preview', file: newest.file })}
+                  onClick={() => void run({ kind: 'preview', file: newest.file })}
                 >
                   Review latest backup
                 </button>
@@ -275,11 +277,11 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
         </div>
       )}
       <div className="toolbar backup-controls">
-        <button className="outline" disabled={busy} onClick={() => run({ kind: 'browse' })}>
+        <button className="outline" disabled={busy} onClick={() => void run({ kind: 'browse' })}>
           <FileClock />
           Restore from file
         </button>
-        <button className="ghost" disabled={busy} onClick={() => run({ kind: 'folder' })}>
+        <button className="ghost" disabled={busy} onClick={() => void run({ kind: 'folder' })}>
           <FolderOpen />
           Open folder
         </button>
@@ -325,7 +327,7 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
               className="outline"
               aria-label={'Restore ' + labels[item.kind] + ' ' + when(item.created)}
               disabled={busy}
-              onClick={() => run({ kind: 'preview', file: item.file })}
+              onClick={() => void run({ kind: 'preview', file: item.file })}
             >
               Restore
             </button>
@@ -334,7 +336,7 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
                 className="iconbutton danger"
                 title={'Delete ' + labels[item.kind] + ' backup ' + when(item.created)}
                 disabled={busy}
-                onClick={() => run({ kind: 'delete', file: item.file })}
+                onClick={() => void run({ kind: 'delete', file: item.file })}
               >
                 <Trash2 />
               </button>
@@ -398,7 +400,7 @@ export function BackupSettings({ ui, back }: { ui: UI; back: () => void }) {
             <button
               className="primary"
               disabled={busy || preview.revision !== ui.state.revision || !!ui.state.pending}
-              onClick={() => run({ kind: 'restore', token: preview.token, resume })}
+              onClick={() => void run({ kind: 'restore', token: preview.token, resume })}
             >
               Restore backup
             </button>

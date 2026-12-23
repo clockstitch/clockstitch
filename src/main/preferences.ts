@@ -91,7 +91,7 @@ export function registerPreferenceIpc(ctx: Context) {
   });
   ipcMain.handle('copy-diagnostics', (e) => {
     trusted(ctx, e);
-    clipboard.writeText(ctx.diagnostics.text());
+    return clipboard.writeText(ctx.diagnostics.text());
   });
   ipcMain.handle('open-data-folder', async (e) => {
     trusted(ctx, e);

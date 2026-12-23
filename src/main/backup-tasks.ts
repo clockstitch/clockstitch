@@ -27,7 +27,7 @@ export async function checkBackups(ctx: Context) {
 }
 
 export function scheduleBackups(ctx: Context) {
-  ctx.backupTimer = setInterval(() => checkBackups(ctx), 30_000);
+  ctx.backupTimer = setInterval(() => void checkBackups(ctx), 30_000);
 }
 
 async function changeDestination(ctx: Context, stop: boolean): Promise<BackupReply> {

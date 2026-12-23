@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { TriangleAlert, X } from 'lucide-react';
 import { dayStart, type State, type UndoOffer } from '../model';
 import { clock, compact, dateLabel } from './shared';
@@ -11,27 +11,20 @@ type Message = { text: string; undo?: UndoOffer };
 export function useToasts() {
   const [notices, setNotices] = useState<Notice[]>([]);
   const [message, setMessage] = useState<Message>();
-  const add = useCallback(
-    (next: Notice) => setNotices((old) => [...old.filter((n) => n.key !== next.key), next].slice(-3)),
-    [],
-  );
-  const dismiss = useCallback(
-    (key: string) =>
-      setNotices((old) => (old.some((n) => n.key === key) ? old.filter((n) => n.key !== key) : old)),
-    [],
-  );
-  return useMemo(
-    () => ({
-      notices,
-      message,
+  // These keep their identity, so effects and callbacks can depend on them.
+  const actions = useMemo(() => {
+    const add = (next: Notice) =>
+      setNotices((old) => [...old.filter((n) => n.key !== next.key), next].slice(-3));
+    return {
       show: (text: string, undo?: UndoOffer) => setMessage(text ? { text, undo } : undefined),
       clear: () => setMessage(undefined),
       fail: (key: string, text: string) => add({ key, text, error: true }),
       warn: (text: string) => add({ key: 'clock', text, error: false }),
-      dismiss,
-    }),
-    [notices, message, add, dismiss],
-  );
+      dismiss: (key: string) =>
+        setNotices((old) => (old.some((n) => n.key === key) ? old.filter((n) => n.key !== key) : old)),
+    };
+  }, []);
+  return useMemo(() => ({ notices, message, ...actions }), [notices, message, actions]);
 }
 
 const day = (time: number) => (dayStart(time) === dayStart(Date.now()) ? '' : dateLabel(time, true) + ', ');

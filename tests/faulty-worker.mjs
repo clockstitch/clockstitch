@@ -23,6 +23,8 @@ function block() {
   fs.closeSync(fd);
 }
 if (role === 'copies') {
+  // Starting a thread takes this much longer on a busy computer.
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, fault().late ?? 0);
   const copy = fs.copyFileSync;
   fs.copyFileSync = (...args) => {
     if (fault().at === 'copy') block();

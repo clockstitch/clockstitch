@@ -60,7 +60,7 @@ function useResults(query: Omit<SearchQuery, 'limit' | 'before'> | undefined, re
       current = false;
       clearTimeout(timer);
     };
-  }, [key]);
+  }, [key, filters, revision]);
   async function more() {
     const last = results?.entries.at(-1);
     if (!results || !last || results.key !== key) return;
@@ -315,7 +315,7 @@ export function SearchEntries({ ui, search }: { ui: UI; search: Search }) {
             </section>
           ))}
           {results?.more && (
-            <button className="outline show-more" disabled={status === 'loading'} onClick={more}>
+            <button className="outline show-more" disabled={status === 'loading'} onClick={() => void more()}>
               Show more
             </button>
           )}
