@@ -3,6 +3,7 @@ import { schema, toolSchema } from './validation';
 import { randomUUID } from 'node:crypto';
 import { minute, suggestRange } from './duration';
 import { openToRoutine } from './billing';
+import { calendarFor } from './billing-calendar';
 import type { Change } from './connections';
 import { Tracker } from './store';
 import {
@@ -74,7 +75,9 @@ export class Service {
   }
   history(day: number, revision: number) {
     if (revision !== this.revision) throw Error('History changed');
-    return this.store.history(day, this.data.since!, this.data.settings.sundayStart);
+    const { since, settings, billing } = this.data;
+    const margin = calendarFor(billing?.zone).zoned ? 1 : 0;
+    return this.store.history(day, since!, settings.sundayStart, margin);
   }
   claimBudgetAlerts(keys: string[]) {
     if (this.restoring) throw Error('Restore in progress.');

@@ -1,6 +1,12 @@
 // Loaded with Electron's -r before the local test app creates any windows.
-const { app } = require('electron');
+const { app, Notification, shell } = require('electron');
 app.setActivationPolicy('accessory');
+// Never reach the person using this Mac. Tests that check delivery replace these.
+Notification.prototype.show = function () {
+  this.emit('show', {});
+};
+shell.openExternal = async () => {};
+shell.openPath = async () => '';
 
 app.on('browser-window-created', (_, win) => {
   // Keep native show/hide events and isVisible() for the tray and recovery

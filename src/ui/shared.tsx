@@ -131,6 +131,8 @@ export type UI = {
   backupConfigured: boolean;
   state: State;
   now: number;
+  // Midnight of the current date on this page. Reports use the billing date.
+  today: number;
   setup: Setup;
   login: boolean;
   setLogin: (enabled: boolean) => void;
@@ -510,7 +512,7 @@ function WeekCalendar({ ui, first, today }: { ui: UI; first: number; today: numb
   );
 }
 export function Picker({ ui, weekly = false }: { ui: UI; weekly?: boolean }) {
-  const today = dayStart(ui.now);
+  const { today } = ui;
   const { sundayStart } = ui.state.settings;
   const first = weekly ? weekStart(ui.date, sundayStart) : ui.date;
   const current = first === (weekly ? weekStart(today, sundayStart) : today);

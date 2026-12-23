@@ -1,9 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { hasBillableProject, monthStart, type Period } from '../billing';
+import { billingDate, hasBillableProject, monthStart, type Period } from '../billing';
+import { calendarFor } from '../billing-calendar';
+import type { BudgetUpdate } from '../budget';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { CircleArrowUp, RotateCw, TriangleAlert } from 'lucide-react';
 import {
+  addDays,
   dayStart,
   weekStart,
   type Entry,
@@ -34,7 +37,7 @@ import {
   live,
 } from './shared';
 import { Timers } from './Timers';
-import { useBudgets, useReportLoader } from './Billing';
+import { BudgetNotice, useBudgets, useReportLoader } from './Billing';
 import { Day, History, Reports, Projects, Settings } from './Views';
 import { Bot } from './Integrations';
 import { Highlights, useHighlights } from './Highlights';
@@ -235,27 +238,35 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   const [selectedPeriod, setPeriod] = useState<Period>();
   const period = selectedPeriod ?? (state.billing?.policies.length ? 'month' : 'day');
   const weekly = period === 'week';
-  const [past, setPast] = useState<number | null>(null);
+  const [picked, setPast] = useState<number | null>(null);
   const { sundayStart } = state.settings;
+  // Reports show billing dates, which can be a day ahead of or behind this computer.
+  const calendar = calendarFor(state.billing?.zone);
+  const dateOn = (t: number) =>
+    page === 'reports' && calendar.zoned ? calendar.toLocal(calendar.dayStart(t)) : dayStart(t);
+  const past = picked !== null && picked < dateOn(Date.now()) ? picked : null;
   const visibleClock =
     page !== 'settings' &&
     page !== 'highlights' &&
     page !== 'bot' &&
     (!past ||
-      (page === 'reports' && weekly && weekStart(past, sundayStart) === weekStart(Date.now(), sundayStart)) ||
-      (page === 'reports' && period === 'month' && monthStart(past) === monthStart(Date.now())) ||
+      (page === 'reports' &&
+        weekly &&
+        weekStart(past, sundayStart) === weekStart(dateOn(Date.now()), sundayStart)) ||
+      (page === 'reports' && period === 'month' && monthStart(past) === monthStart(dateOn(Date.now()))) ||
       page === 'projects');
   const now = useClock(state, visibleClock, page === 'reports' && weekly),
-    today = dayStart(now);
+    today = dateOn(now);
   const billingEnabled = useMemo(
-    () => hasBillableProject(state, today),
-    [state.projects, state.billing, today],
+    () => hasBillableProject(state, now),
+    [state.projects, state.billing, billingDate(state.billing, now)],
   );
   const date = past ?? today;
   const week = weekStart(date, sundayStart);
   const since = state.since ?? -Infinity;
   const needsHistory =
-    week < since && (page === 'reports' ? period !== 'month' : page === 'day' || page === 'history');
+    (calendar.zoned && page === 'reports' ? addDays(week, -1) : week) < since &&
+    (page === 'reports' ? period !== 'month' : page === 'day' || page === 'history');
   type HistoryWeek = { week: number; revision: number; entries: Entry[]; failed?: boolean };
   const [history, setHistory] = useState<HistoryWeek[]>([]);
   const revision = state.revision;
@@ -303,8 +314,9 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   );
   const [error, setError] = useState('');
   const [message, notify] = useState('');
-  const budgets = useBudgets(state, now, notify, page);
-  const loadReport = useReportLoader(state, today);
+  const [budgetAlerts, setBudgetAlerts] = useState<BudgetUpdate['alerts']>([]);
+  const budgets = useBudgets(state, now, (alerts) => setBudgetAlerts((old) => [...old, ...alerts]), page);
+  const loadReport = useReportLoader(state, dayStart(now));
   const [undo, setUndo] = useState<{ entry: Entry; revision: number; count: number }>();
   const stopping = useRef<number | null>(null);
   const submitting = useRef<{ revision: number; kind: Action['kind'] } | null>(null);
@@ -473,6 +485,14 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
           setUndo({ entry, revision: revision + 1, count });
         } else notify('Time entry deleted');
       }
+      if (a.kind === 'markBilled') notify('Marked as billed');
+      if (a.kind === 'unmarkBilled') notify('No longer marked as billed');
+      if (a.kind === 'create' || a.kind === 'update') {
+        const terms = a.billing?.terms;
+        // Offered when the next project sets up billing.
+        if (terms?.billable && terms.currency !== device.currency)
+          void api.setDevice({ currency: terms.currency }).then(setDevice, () => {});
+      }
       if (a.kind === 'undoAutomatic') notify('Automatic change undone');
       if (a.kind === 'answer' && state.pending) {
         const messages = {
@@ -566,6 +586,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     historyStatus:
       !needsHistory || loaded ? undefined : selected?.failed ? 'error' : !selected ? 'loading' : 'refreshing',
     now,
+    today,
     setup,
     login,
     setLogin,
@@ -631,6 +652,12 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
             backupWarning={backupWarning}
           />
           {update && updateBannerVisible && <UpdateBanner update={update} busy={updating} />}
+          <BudgetNotice
+            alerts={budgetAlerts}
+            projects={state.projects}
+            go={go}
+            dismiss={() => setBudgetAlerts([])}
+          />
           <main
             className="main"
             inert={updating}

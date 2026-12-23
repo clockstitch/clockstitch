@@ -128,10 +128,12 @@ export class Tracker {
   }
   // Recent and still-running sessions are already in the live state. Only
   // fetch the remaining sessions intersecting the requested local week.
-  history(day: number, since: number, sundayStart = false): Entry[] {
+  // Reports in another billing time zone reach into the days around a week.
+  history(day: number, since: number, sundayStart = false, margin = 0): Entry[] {
     if (!Number.isSafeInteger(day) || Math.abs(day) > 8.63e15) throw Error('Invalid date');
-    const first = weekStart(day, sundayStart),
-      until = addDays(first, 7);
+    const start = weekStart(day, sundayStart);
+    const first = addDays(start, -margin),
+      until = addDays(start, 7 + margin);
     return readEntries(
       this.stmt(
         `${selectEntries} WHERE end>=:first AND end<=:until AND end<:since AND start<:until
