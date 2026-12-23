@@ -9,10 +9,15 @@ export function validAddress(address: unknown): address is string {
   );
 }
 export async function parseCommand(args: string[]): Promise<Tool | 'mcp'> {
+  // A note is always the last option, so it can never be mistaken for another argument.
+  const noted = args.at(-2) === '--note' && ['add', 'edit', 'start'].includes(args[0]);
+  const note = noted ? { note: args.at(-1) } : {};
+  if (noted) args = args.slice(0, -2);
   const [op, arg, ...extra] = args;
   if (op === 'mcp' && args.length === 1) return 'mcp';
+  const dates = op === 'report' && args.length === 3;
   // One-shot commands like status and start do not use the schema library.
-  if (op === 'create' || op === 'add' || op === 'edit' || op === 'delete') {
+  if (['create', 'add', 'edit', 'delete', 'entries'].includes(op) || dates || (op === 'start' && noted)) {
     const { projectFields, toolSchema } = await import('./validation');
     if (op === 'create' && arg) {
       const name = projectFields.name.parse(arg);
@@ -27,9 +32,24 @@ export async function parseCommand(args: string[]): Promise<Tool | 'mcp'> {
         date: args[2],
         minutes: positive(args[3]),
         requestId: args[4],
+        ...note,
       });
-    if (op === 'edit' && args.length === 3)
-      return toolSchema.parse({ op, entryId: positive(arg), minutes: positive(args[2]) });
+    if (op === 'edit' && (args.length === 3 || (args.length === 2 && noted)))
+      return toolSchema.parse({
+        op,
+        entryId: positive(arg),
+        ...(args.length === 3 && { minutes: positive(args[2]) }),
+        ...note,
+      });
+    if (op === 'start' && args.length === 2) return toolSchema.parse({ op, id: positive(arg), ...note });
+    if (dates) return toolSchema.parse({ op, from: arg, to: args[2] });
+    if (op === 'entries' && (args.length === 3 || args.length === 4))
+      return toolSchema.parse({
+        op,
+        from: arg,
+        to: args[2],
+        ...(args.length === 4 && { id: positive(args[3]) }),
+      });
     if (op === 'delete' && args.length === 2) return toolSchema.parse({ op, entryId: positive(arg) });
   }
   let input: Tool;
@@ -49,7 +69,7 @@ export async function parseCommand(args: string[]): Promise<Tool | 'mcp'> {
     input = { op, id: Number(arg) };
   else
     throw Error(
-      'Usage: clockstitch --profile PROFILE check | ping | projects | status | report today | report week | create "Name" | start ID | stop ID | add ID YYYY-MM-DD MINUTES REQUEST_ID | edit ENTRY_ID MINUTES | delete ENTRY_ID | import | export | mcp',
+      'Usage: clockstitch --profile PROFILE check | ping | projects | status | report today | report week | report FROM TO | entries FROM TO [PROJECT_ID] | create "Name" | start ID [--note "TEXT"] | stop ID | add ID YYYY-MM-DD MINUTES REQUEST_ID [--note "TEXT"] | edit ENTRY_ID [MINUTES] [--note "TEXT"] | delete ENTRY_ID | import | export | mcp',
     );
   if (extra.length) throw Error('Unexpected arguments.');
   return input;

@@ -32,6 +32,7 @@
     "installers:mac": "node scripts/installers/mac.mjs",
     "release:verify": "node --import tsx scripts/verify-release.mjs",
     "release:publish": "node scripts/publish-update.mjs",
+    "release:new-key": "node scripts/new-update-key.mjs",
     "release:sync": "node scripts/sync-release.mjs",
     "format": "prettier --write \"src/**/*.{ts,tsx,css,html}\" \"scripts/**/*.mjs\" \"tests/**/*.{ts,mjs,cjs}\" package.json",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css,html}\" \"scripts/**/*.mjs\" \"tests/**/*.{ts,mjs,cjs}\" package.json",

@@ -2,6 +2,7 @@ import { createServer, type Server, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, writeFileSync, rmSync, renameSync } from 'node:fs';
+import { bridgeWaitMs } from './approval';
 import { bridgeAddress } from './commands';
 import { type Service } from './service';
 
@@ -97,8 +98,7 @@ export class LocalBridge {
         if (!validToken(msg.token, token) || !['Local MCP', 'Desktop helper'].includes(msg.source))
           throw Error('Unauthorized.');
         clearTimeout(preAuth);
-        // After the 45-second request, the user may still be choosing a file in a native dialog.
-        socket.setTimeout(msg.input?.op === 'import' || msg.input?.op === 'export' ? 181000 : 50000);
+        socket.setTimeout(bridgeWaitMs(msg.input?.op));
         const result = await this.service.tool(msg.source, msg.input, controller.signal, msg.connection);
         finish({ result });
       } catch (e) {

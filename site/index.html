@@ -10,7 +10,7 @@
     <title>Clockstitch | Free project time tracker for Mac and Windows</title>
     <meta
       name="description"
-      content="Clockstitch is a free time tracker for Mac and Windows. Track projects offline, review your hours by day or week and export your time entries to CSV."
+      content="Clockstitch is a free time tracker for Mac and Windows. Track projects offline, set hourly rates and hour budgets, review hours by month and export to CSV."
     />
     <meta name="referrer" content="no-referrer" />
     <meta name="color-scheme" content="light dark" />
@@ -22,7 +22,7 @@
     <meta property="og:site_name" content="Clockstitch" />
     <meta property="og:type" content="website" />
     <meta property="og:title" content="Free time tracker for Mac and Windows" />
-    <meta property="og:description" content="Start a timer from your menu bar or system tray. Review hours by project and export them to CSV." />
+    <meta property="og:description" content="Start a timer from your menu bar or system tray. Track billable hours and hour budgets, then export to CSV." />
     <meta property="og:url" content="https://clockstitch.com/" />
     <meta property="og:image" content="https://clockstitch.com/assets/clockstitch-v1.jpg" />
     <meta property="og:image:secure_url" content="https://clockstitch.com/assets/clockstitch-v1.jpg" />
@@ -37,7 +37,7 @@
     <meta property="og:video:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Free time tracker for Mac and Windows" />
-    <meta name="twitter:description" content="Start a timer from your menu bar or system tray. Review hours by project and export them to CSV." />
+    <meta name="twitter:description" content="Start a timer from your menu bar or system tray. Track billable hours and hour budgets, then export to CSV." />
     <meta name="twitter:image" content="https://clockstitch.com/assets/clockstitch-v1.jpg" />
     <meta name="twitter:image:alt" content="Clockstitch. Your timers, one click away. A dial shows 45 minutes. Free for Mac and Windows." />
     <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
@@ -54,7 +54,7 @@
             "@id": "https://clockstitch.com/#app",
             "name": "Clockstitch",
             "url": "https://clockstitch.com/",
-            "description": "Clockstitch is a free time tracker for Mac and Windows. Track projects offline, review your hours by day or week and export your time entries to CSV.",
+            "description": "Clockstitch is a free time tracker for Mac and Windows. Track projects offline, set hourly rates and hour budgets, review hours by month and export to CSV.",
             "applicationCategory": "BusinessApplication",
             "operatingSystem": ["macOS 13 or later", "Windows 10", "Windows 11"],
             "image": "https://clockstitch.com/assets/clockstitch-v1.jpg",
@@ -77,6 +77,9 @@
               "Concurrent project timers",
               "Elapsed time without double counting",
               "Offline tracking",
+              "Project billing with hourly rates, rounding and multiple currencies",
+              "Hour budgets with alerts and overage review",
+              "Day, week and month reports with a six-month trend",
               "CSV export",
               "Local backups"
             ],
@@ -122,7 +125,7 @@
                 "name": "What is Clockstitch?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Clockstitch is a free, open-source time tracker for Mac and Windows. Each project has its own timer. You can review your hours by day or week and export your entries to CSV. You can also import CSV files up to 64 MB."
+                  "text": "Clockstitch is a free, open-source time tracker for Mac and Windows. Each project has its own timer. You can set hourly rates and hour budgets, review your hours by day, week or month and export to CSV. You can also import CSV files up to 64 MB."
                 }
               },
               {
@@ -154,7 +157,7 @@
                 "name": "Do I need an account or an internet connection?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "No. Clockstitch saves your entries and notes on your computer. You can track time and read reports offline. Clockstitch checks for changes every 30 seconds while running so it can back up your work. You’ll need internet access to download updates."
+                  "text": "No. Clockstitch saves your entries and notes on your computer. You can track time and read reports offline. Clockstitch checks for changes every 30 seconds while running so it can back up your work. When you’re online, the installed app downloads updates in the background."
                 }
               },
               {
@@ -162,7 +165,7 @@
                 "name": "Can I use Clockstitch with an AI assistant?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Yes. In Settings, open Integrations to connect a supported assistant. Choose what it can read or change. By default, you have 45 seconds to approve each change. Your assistant may send results to its service."
+                  "text": "Yes. Clockstitch works with Grok Bot, Claude Code, Codex, Gemini CLI and other assistants that run on the same computer. Keep Clockstitch open, then connect one in Settings under Integrations. Access stays off until you confirm. Choose read only, approve each change (the default) or allow routine changes. Assistants don’t receive your rates or earnings. Your assistant may send results to its service."
                 }
               },
               {
@@ -220,7 +223,8 @@
           <h1 id="headline">Your timers,<br /><em>one click away.</em></h1>
           <p class="lead">
             Clockstitch runs in the menu bar on macOS 13 or later and the system tray on Windows 10 or 11.
-            Start a timer to see how much time you spent on each project today or this week.
+            Start a timer to see your time on each project by day, week or month, with hourly rates and
+            hour budgets when you need them.
           </p>
           <p class="device-note">
             Open this page on your Mac or Windows PC to download Clockstitch.<noscript>
@@ -317,8 +321,9 @@
           <h2 id="tour-title">Why do my totals differ?</h2>
           <p>
             In this example, the four projects add up to <strong>4 hours and 3 minutes</strong>. Studio and
-            Research overlap for 21 minutes, about 9% of that time. Clockstitch counts the overlap once, so
-            the day’s total comes to <strong>3 hours and 42 minutes</strong>.
+            Research overlap for 21 minutes, about 9% of that time. Clockstitch gives each project its full
+            time and also shows <strong>3 hours and 42 minutes elapsed</strong>, which counts the overlap
+            once.
           </p>
           <p>
             Click a block on the timeline to correct an entry. If you forgot to start a timer, choose
@@ -359,6 +364,41 @@
             ></noscript
           >
         </div>
+      </section>
+      <section class="billing wrap" id="billing" aria-labelledby="billing-title">
+        <p class="kicker">Billing, budgets and reports</p>
+        <h2 id="billing-title">Can I track billable hours?</h2>
+        <p>Yes. You set billing and budgets for each project, and both start off.</p>
+        <div>
+          <div>
+            <h3>Project billing</h3>
+            <p>
+              Add an hourly rate and currency to see estimated earnings. Round up, down or to the nearest
+              increment, by entry or by day. Your timeline keeps the actual time. Export billable hours to CSV.
+            </p>
+          </div>
+          <div>
+            <h3>Hour budgets</h3>
+            <p>
+              Set a weekly, monthly, quarterly, custom or lifetime budget and get alerts as you approach it.
+              Review extra billable time before you bill or exclude it, or cap billable hours.
+            </p>
+          </div>
+          <div>
+            <h3>Month reports</h3>
+            <p>
+              See each project’s hours for the month beside a six-month trend. With billing on, compare tracked
+              and billable hours and earnings in each currency. Hide amounts before you share your screen.
+            </p>
+          </div>
+        </div>
+        <a
+          class="more"
+          href="https://github.com/clockstitch/clockstitch/blob/main/docs/guide.md#project-billing-and-hour-budgets"
+          >Read the billing and budget guide
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24">
+            <path d="M6 18 18 6M7 6h11v11" /></svg
+        ></a>
       </section>
       <section
         class="downloads wrap"
@@ -447,8 +487,8 @@
             <summary>What is Clockstitch?</summary>
             <p>
               Clockstitch is a free, open-source time tracker for Mac and Windows. Each project has its own
-              timer. You can review your hours by day or week and export your entries to CSV. You can also
-              import CSV files up to 64 MB.
+              timer. You can set hourly rates and hour budgets, review your hours by day, week or month and
+              export to CSV. You can also import CSV files up to 64 MB.
             </p>
           </details>
           <details>
@@ -480,19 +520,21 @@
             <p>
               No. Clockstitch saves your entries and notes on your computer. You can track time and read
               reports offline. Clockstitch checks for changes every 30 seconds while running so it can back up
-              your work. You’ll need internet access to download updates.
+              your work. When you’re online, the installed app downloads updates in the background.
             </p>
           </details>
           <details>
             <summary>Can I use Clockstitch with an AI assistant?</summary>
             <p>
-              Yes. In Settings, open
+              Yes. Clockstitch works with Grok Bot, Claude Code, Codex, Gemini CLI and other assistants that
+              run on the same computer. Keep Clockstitch open, then
               <a
                 href="https://github.com/clockstitch/clockstitch/blob/main/docs/guide.md#connect-an-assistant"
-                >Integrations</a
+                >connect one</a
               >
-              to connect a supported assistant. Choose what it can read or change. By default, you have 45
-              seconds to approve each change. Your assistant may send results to its service.
+              in Settings under Integrations. Access stays off until you confirm. Choose read only, approve
+              each change (the default) or allow routine changes. Assistants don’t receive
+              your rates or earnings. Your assistant may send results to its service.
             </p>
           </details>
           <details>

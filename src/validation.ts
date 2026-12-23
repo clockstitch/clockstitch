@@ -2,14 +2,13 @@ import * as z from 'zod';
 import { colors, symbolNames } from './project-style';
 import { billingActions, billingChangeSchema, overrideSchema } from './billing-model';
 import { maxSearchPage } from './entry-search';
-import { assistants, type Assistant } from './model';
+import { assistants, sanitizeNote, type Assistant } from './model';
 
 const resumeOverlap = z.enum(['recorded', 'running']);
 export type ResumeOverlap = z.infer<typeof resumeOverlap>;
 const id = z.number().int().positive();
 const mode = z.enum(['parallel', 'switch']).optional();
 const instant = z.number().int().nonnegative().max(8640000000000000);
-const entryNote = z.string().trim().max(500);
 export const projectFields = {
   name: z
     .string()
@@ -29,6 +28,8 @@ export const projectFields = {
     .max(symbolNames.length - 1),
   pinned: z.boolean(),
 };
+const undoScope = { source: z.string().min(1).max(64), client: id.nullable(), since: instant };
+export const undoScopeSchema = z.strictObject(undoScope);
 const clientAccess = z.enum(['read', 'ask', 'routine']);
 export const schema = z.discriminatedUnion('kind', [
   ...billingActions,
@@ -42,6 +43,7 @@ export const schema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('disconnect'), id }),
   z.strictObject({ kind: z.literal('disconnectAll') }),
   z.strictObject({ kind: z.literal('undoAutomatic'), id, overlap: resumeOverlap.optional() }),
+  z.strictObject({ kind: z.literal('undoSince'), ...undoScope }),
   z.strictObject({
     kind: z.literal('create'),
     ...projectFields,
@@ -61,7 +63,7 @@ export const schema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('deleteProject'), id }),
   // Every active project, top to bottom.
   z.strictObject({ kind: z.literal('reorder'), ids: z.array(id).min(1).max(100000) }),
-  z.strictObject({ kind: z.literal('start'), id, mode, note: entryNote.optional() }),
+  z.strictObject({ kind: z.literal('start'), id, mode, note: z.string().trim().max(500).optional() }),
   z.strictObject({ kind: z.literal('stop'), id }),
   z.strictObject({ kind: z.literal('stopAll') }),
   z.strictObject({
@@ -70,7 +72,7 @@ export const schema = z.discriminatedUnion('kind', [
     projectId: id,
     start: instant,
     end: z.union([instant, z.literal('now')]).nullable(),
-    note: entryNote,
+    note: z.string().trim().max(500),
     billableMinutes: overrideSchema.nullable().optional(),
   }),
   z.strictObject({ kind: z.literal('delete'), id }),
@@ -99,16 +101,37 @@ export const timeFields = {
   minutes: z.number().int().positive().max(1500),
   requestId: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/),
 };
+export const noteField = z.string().max(500);
+const note = noteField.overwrite(sanitizeNote).optional();
+export const entryLimit = { default: 100, max: 200 };
+export const limitField = z.number().int().positive().max(entryLimit.max);
+export const periodField = z.enum(['today', 'week']);
 export const toolSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('projects') }),
   z.strictObject({ op: z.literal('status') }),
   z.strictObject({ op: z.literal('check') }),
   z.strictObject({ op: z.literal('ping') }),
-  z.strictObject({ op: z.literal('report'), period: z.enum(['today', 'week']) }),
-  z.strictObject({ op: z.literal('start'), id }),
+  z
+    .strictObject({
+      op: z.literal('report'),
+      period: periodField.optional(),
+      from: timeFields.date.optional(),
+      to: timeFields.date.optional(),
+    })
+    .refine((r) => (r.period ? !r.from && !r.to : r.from && r.to), 'Use a period, or both from and to.'),
+  z.strictObject({
+    op: z.literal('entries'),
+    from: timeFields.date,
+    to: timeFields.date,
+    id: id.optional(),
+    limit: limitField.optional(),
+  }),
+  z.strictObject({ op: z.literal('start'), id, note }),
   z.strictObject({ op: z.literal('stop'), id }),
-  z.strictObject({ op: z.literal('add'), id, ...timeFields }),
-  z.strictObject({ op: z.literal('edit'), entryId: id, minutes: timeFields.minutes }),
+  z.strictObject({ op: z.literal('add'), id, ...timeFields, note }),
+  z
+    .strictObject({ op: z.literal('edit'), entryId: id, minutes: timeFields.minutes.optional(), note })
+    .refine((e) => e.minutes !== undefined || e.note !== undefined, 'Give new minutes, a note or both.'),
   z.strictObject({ op: z.literal('delete'), entryId: id }),
   z.strictObject({ op: z.literal('create'), name: projectFields.name }),
   z.strictObject({ op: z.literal('import') }),

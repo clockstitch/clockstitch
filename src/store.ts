@@ -17,7 +17,16 @@ import { Connections, requestDigest, type Change } from './connections';
 import { EntrySearch, type SearchQuery } from './entry-search';
 import { restoreBilling, saveDefault, savePolicy, updatePolicy, saveReview } from './billing-store';
 import type { ImportPlan } from './transfers';
-import { type Action, type Choice, type Data, type DataPatch, type Entry, addDays, weekStart } from './model';
+import {
+  type Action,
+  type Choice,
+  type Data,
+  type DataPatch,
+  type Entry,
+  type UndoScope,
+  addDays,
+  weekStart,
+} from './model';
 
 // A project cannot overlap itself. Check its last start before the cutoff
 // in the by_time index, preferring a positive duration to a tied instant
@@ -325,6 +334,28 @@ export class Tracker {
        ) WHERE end IS NULL OR end>:from`,
     ).get({ project, from, until, id });
   }
+  // Does the same work as the action and rolls it back, so the counts shown for
+  // confirmation cannot disagree with what the confirmed action will do.
+  previewUndo(scope: UndoScope) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      return this.connections.undoSince(scope);
+    } finally {
+      this.db.exec('ROLLBACK');
+    }
+  }
+  overlapsOthers(project: number, from: number, until: number) {
+    return this.entriesBetween(from, until, { omitNotes: true }).some(
+      (e) => e.projectId !== project && e.start < until && (e.end ?? Infinity) > from,
+    );
+  }
+  // Which of these entries have a note. The notes stay in the database.
+  noted(ids: number[]) {
+    const rows = this.stmt(
+      "SELECT id FROM sessions WHERE id IN (SELECT value FROM json_each(?)) AND note<>''",
+    ).all(JSON.stringify(ids));
+    return new Set(rows.map((row) => Number(row.id)));
+  }
   commit(input: Action, change?: Change): DataPatch | undefined {
     let projectId: number | undefined, entry: Entry | undefined;
     const a = schema.parse(input),
@@ -524,6 +555,11 @@ export class Tracker {
         case 'undoAutomatic':
           this.connections.undo(a.id, a.overlap);
           break;
+        case 'undoSince': {
+          const { add, timers, running, create } = this.connections.undoSince(a);
+          if (!(add + timers + running + create)) throw Error('There is nothing left to undo.');
+          break;
+        }
         case 'disconnectAll':
           this.db.exec('DELETE FROM clients');
           break;

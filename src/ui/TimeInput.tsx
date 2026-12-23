@@ -93,7 +93,7 @@ export function DateTimeInput({
   label: string;
   name: string;
   defaultValue: string;
-  change: () => void;
+  change: (value: string) => void;
   input?: Ref<HTMLInputElement>;
   initial?: boolean;
 }) {
@@ -104,8 +104,9 @@ export function DateTimeInput({
     setDate(date);
     setTime(time);
     // The caller reads the form before React renders the new value.
-    combined.current!.value = date && time && date + 'T' + time;
-    change();
+    const value = date && time && date + 'T' + time;
+    combined.current!.value = value;
+    change(value);
   }
   if (nativeTimeFields())
     return (
@@ -119,7 +120,7 @@ export function DateTimeInput({
           name={name}
           step="1"
           defaultValue={defaultValue}
-          onChange={change}
+          onChange={(e) => change(e.target.value)}
         />
       </label>
     );

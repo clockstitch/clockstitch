@@ -3,6 +3,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { BackupClient } from './backup-client';
 import { registerAlertIpc, registerNotificationIdentity, startBudgets } from './main/alerts';
+import { watchApprovals } from './main/approvals';
 import { registerAssets } from './main/assets';
 import { createBridge, registerAssistantIpc } from './main/assistants';
 import { checkBackups, registerBackupIpc, scheduleBackups } from './main/backup-tasks';
@@ -17,7 +18,7 @@ import { registerReportIpc } from './main/reports';
 import { registerSearchIpc } from './main/search';
 import { broadcast, registerStateIpc } from './main/state';
 import { createMenu, createTray } from './main/tray';
-import { enableUpdates } from './main/updater';
+import { enableUpdates, pruneInterruptedUpdates } from './main/updater';
 import { openMainWindow, registerWindowIpc, showMain } from './main/windows';
 import { databasePath, profileDir } from './profile';
 
@@ -74,6 +75,7 @@ function boot() {
   registerAssistantIpc(ctx);
   registerWindowIpc(ctx);
   openMainWindow(ctx);
+  watchApprovals(ctx);
   enableUpdates(ctx);
   createTray(ctx);
   createMenu(ctx);
@@ -81,6 +83,7 @@ function boot() {
   // Keep the first full-history verification and stale temp cleanup off the launch path.
   setTimeout(() => {
     pruneStaleUpdates();
+    pruneInterruptedUpdates();
     if (!ctx.quitting) void checkBackups(ctx);
   }, 3000).unref();
   scheduleBackups(ctx);
