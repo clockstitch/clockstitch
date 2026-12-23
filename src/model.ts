@@ -3,6 +3,8 @@ export type { Action, Tool } from './validation';
 import type { BillingQuery, BillingReport } from './billing-report';
 import type { AlertDelivery, AlertPermission, BudgetUpdate } from './budget';
 import type { BillingData } from './billing-model';
+import type { DeviceSettings } from './device-settings';
+export type { DeviceSettings } from './device-settings';
 
 export type Project = {
   id: number;
@@ -195,6 +197,8 @@ export type Setup = {
   installed?: boolean;
   moveToApplications?: boolean;
   theme: Theme;
+  // Values at launch. The renderer keeps the current ones in ui.device.
+  device: DeviceSettings;
   path: string;
 };
 export type BackupKind = 'auto' | 'manual' | 'safety' | 'import' | 'upgrade';
@@ -273,6 +277,8 @@ export type Bridge = {
   setLogin: (enabled: boolean) => Promise<boolean>;
   moveToApplications: () => Promise<boolean>;
   setTheme: (theme: Theme) => Promise<void>;
+  setDevice: (patch: Partial<DeviceSettings>) => Promise<DeviceSettings>;
+  onDevice: (listener: (device: DeviceSettings) => void) => () => void;
   checkHelper: (client: number) => Promise<void>;
   backup: (task: BackupTask) => Promise<BackupReply>;
   onBackup: (listener: (status: BackupStatus) => void) => () => void;

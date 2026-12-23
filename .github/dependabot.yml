@@ -13,6 +13,9 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+      # Electron patch and minor releases carry Chromium security fixes that may have no
+      # advisory. Exclusions cannot name an update type, so new majors skip the wait too.
+      exclude: [electron]
     ignore:
       # Types must match the Node major bundled with Electron (24).
       - dependency-name: '@types/node'

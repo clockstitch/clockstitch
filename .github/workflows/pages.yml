@@ -35,7 +35,7 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - name: Verify npm signatures
-        run: npm audit signatures --include=dev
+        run: node scripts/verify-signatures.mjs
       - run: npx playwright install chromium --only-shell
       - run: node tests/site.mjs
         env:

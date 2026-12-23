@@ -174,6 +174,8 @@ const screens = {
 function App({ initial, setup }: { initial: State; setup: Setup }) {
   const [state, setState] = useState(initial);
   const [theme, setTheme] = useState(setup.theme);
+  const [device, setDevice] = useState(setup.device);
+  useEffect(() => api.onDevice(setDevice), []);
   const [update, setUpdate] = useState<UpdateStatus>();
   // Keep the banner through a re-check after an expired offer or failed restart,
   // so the check's progress and any error stay where the user clicked.
@@ -501,6 +503,16 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         notify('Could not save appearance on this computer.');
       }
     },
+    device,
+    setDevice: async (patch) => {
+      try {
+        setDevice(await api.setDevice(patch));
+        return true;
+      } catch {
+        notify('Could not save this setting on this computer.');
+        return false;
+      }
+    },
     update,
     updateBannerVisible,
     period,
@@ -630,6 +642,11 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   );
 }
 export const root = createRoot(document.getElementById('root')!);
-Promise.all([api.get(), compact ? { theme: 'system' as const, path: '' } : api.setup()])
+// The mini timer only needs the device settings.
+async function loadSetup(): Promise<Setup> {
+  const setup = await api.setup();
+  return compact ? { theme: 'system', device: setup.device, path: '' } : setup;
+}
+Promise.all([api.get(), loadSetup()])
   .then(([initial, setup]) => root.render(<App initial={initial} setup={setup} />))
   .catch((e) => root.render(<p role="alert">Clockstitch could not open your timers. {e.message}</p>));
