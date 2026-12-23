@@ -1,5 +1,6 @@
 import {
   launchElectron,
+  discardChanges,
   tempHome,
   backgroundTests,
   desktopWindows,
@@ -544,7 +545,7 @@ try {
   await page.keyboard.press('Escape');
   assert((await deniedWhileEditing).isError);
   assert.equal(await page.getByLabel('Project name').inputValue(), 'Unsaved project');
-  await click('Cancel');
+  await discardChanges(page);
   await click('Settings');
   await click('Integrations');
   const rejected = call('start_timer', { projectId: 1 });

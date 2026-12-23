@@ -458,8 +458,7 @@ export class Tracker {
           if (a.id && !old) throw Error('Time entry no longer exists.');
           // Save & stop and ordinary Stop both take time from the store.
           // The renderer's clock can be slightly ahead of this process.
-          if (a.end === 'now' && (old?.end !== null || old.projectId !== a.projectId))
-            throw Error('This timer is no longer running.');
+          if (a.end === 'now' && old?.end !== null) throw Error('This timer is no longer running.');
           const finish = a.end === 'now' ? t : a.end;
           if (finish === null && a.billableMinutes != null)
             throw Error('Stop the timer before setting billable time.');

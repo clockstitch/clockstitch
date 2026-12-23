@@ -16,6 +16,7 @@ import {
   tempHome,
   clean,
   click,
+  discardChanges,
   getState,
   actionTimeout,
   saveWindowCoverage,
@@ -136,7 +137,7 @@ try {
   await go('Change day');
   await p.getByRole('button', { name: 'Add note' }).press('Enter');
   await p.locator('textarea[name=note]:focus').waitFor();
-  await go('Close');
+  await discardChanges(p, () => go('Close'));
   const showMini = async () => {
     await p.evaluate(() => window.clockstitch.show('tray'));
     if (app.windows().length < 2) await app.waitForEvent('window', { timeout: actionTimeout });
@@ -665,7 +666,7 @@ try {
   await p.getByRole('dialog', { name: 'Add time' }).getByRole('combobox').selectOption('1');
   await p.getByLabel('Hours', { exact: true }).fill('1');
   await p.getByText(/No free time fits/).waitFor();
-  await go('Cancel');
+  await discardChanges(p);
   await app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler('history');
     globalThis.reads = 0;

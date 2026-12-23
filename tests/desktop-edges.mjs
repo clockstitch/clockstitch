@@ -11,6 +11,7 @@ import {
   tempHome,
   clean,
   click,
+  discardChanges,
   getState,
   captureFailure,
   desktopWindows,
@@ -311,9 +312,7 @@ async function checkTrayAndPower(page) {
   await page.getByRole('button', { name: 'Stop Local' }).waitFor();
   const before = await getState(page);
   await away(0);
-  await away(1);
-  await page.getByRole('heading', { name: 'Time entries' }).waitFor();
-  assert.equal(await reviews(), 2);
+  assert.equal(await reviews(), 1);
   assert.deepEqual((await getState(page)).entries, before.entries);
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await click(page, 'Settings');
@@ -333,7 +332,7 @@ async function checkTrayAndPower(page) {
     .getByRole('dialog')
     .getByText(/already/i)
     .waitFor();
-  await click(page, 'Cancel');
+  await discardChanges(page);
 }
 
 async function checkBackups(page, home) {

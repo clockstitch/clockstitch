@@ -1075,17 +1075,73 @@
     font-size: 13px;
     padding: 11px 16px;
     border-radius: 10px;
+    max-width: 100%;
+    width: max-content;
+    box-shadow: 0 5px 20px #11162d22;
+    pointer-events: auto;
+  }
+  /* Messages stack above the page without covering clicks beside them. */
+  .toasts {
     position: absolute;
     z-index: 6;
     bottom: 16px;
-    left: 50%;
-    transform: translateX(-50%);
-    max-width: 94%;
-    width: max-content;
-    box-shadow: 0 5px 20px #11162d22;
+    inset-inline: 3%;
+    pointer-events: none;
+  }
+  .toasts,
+  .toasts > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    gap: 8px;
+  }
+  .toasts > div:empty {
+    display: none;
   }
   .toast span {
     overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .toast small {
+    display: block;
+    color: inherit;
+    opacity: 0.85;
+    margin-top: 2px;
+  }
+  .toast > svg {
+    flex: none;
+    width: 18px;
+    height: 18px;
+  }
+  .toast button {
+    flex: none;
+    color: inherit;
+  }
+  .toast button:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--paper) 16%, transparent);
+  }
+  .toast button:focus-visible {
+    outline-color: currentColor;
+  }
+  .toast .iconbutton {
+    margin-block: -6px;
+    margin-inline-end: -8px;
+  }
+  .toast .undo {
+    min-height: 30px;
+    margin-block: -5px;
+    margin-inline-end: -8px;
+    padding-inline: 10px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .toast.failed {
+    background: var(--paper);
+    color: var(--ink);
+    border: 1px solid var(--bad);
+  }
+  .toast.failed > svg {
+    color: var(--bad);
   }
 }
 #root .list {
@@ -2082,9 +2138,6 @@ select {
   .panel .right {
     justify-content: flex-end;
   }
-  .toast {
-    pointer-events: none;
-  }
   .sr-only {
     position: absolute;
     width: 1px;
@@ -2935,5 +2988,93 @@ select {
       grid-column: 2;
       justify-self: start;
     }
+  }
+}
+
+#root .td {
+  .entry-changed {
+    display: grid;
+    gap: 10px;
+    padding: 12px;
+    background: var(--panel);
+    border: 1px solid var(--edge);
+    border-radius: var(--curve);
+    font-size: 13px;
+    color: var(--ink);
+  }
+  .entry-changed dl {
+    display: grid;
+    gap: 4px;
+    margin: 8px 0 0;
+  }
+  .entry-changed dl > div {
+    display: grid;
+    grid-template-columns: 88px minmax(0, 1fr);
+    gap: 8px;
+  }
+  .entry-changed dt {
+    color: var(--dim);
+  }
+  .entry-changed dd {
+    margin: 0;
+    max-height: 60px;
+    overflow: auto;
+    overflow-wrap: anywhere;
+  }
+  .entry-changed p {
+    margin-top: 8px;
+    color: var(--ink);
+  }
+  .live-state {
+    flex-wrap: wrap;
+    margin-top: -6px;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+  .live-state .tlink {
+    min-height: 26px;
+  }
+  .panel .remember {
+    align-items: flex-start;
+    small {
+      display: block;
+    }
+  }
+  .setting > select {
+    flex: none;
+    width: 184px;
+    height: 36px;
+    padding-inline-start: 11px;
+    color: var(--ink);
+    background-color: var(--paper);
+    border: 1px solid var(--edge);
+    border-radius: calc(var(--curve) * 0.86);
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .shortcut kbd {
+    padding: 4px 9px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--panel);
+    font: 600 12.5px var(--num);
+    letter-spacing: 0;
+  }
+  .shortcut .listening {
+    border-color: var(--brand);
+    color: var(--brand);
+    background: var(--tint);
+  }
+  .shortcut-error:not(:empty) {
+    margin-top: 10px;
+  }
+}
+/* Keep the links and every timer button in the mini timer within reach. */
+#root .tray .toasts {
+  bottom: 54px;
+}
+@media (forced-colors: active) {
+  #root .td :is(.toast, .entry-changed) {
+    border: 1px solid CanvasText;
   }
 }

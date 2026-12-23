@@ -126,4 +126,10 @@ test('idle time shares one start and one prompt with sleep and a locked screen',
   await event('active');
   assert.deepEqual(prompts[2], [65 * minute, 80 * minute]);
   assert.equal(prompts.length, 3);
+
+  now = 10 * minute;
+  await event('lock-screen');
+  now = 30 * minute;
+  await event('unlock-screen');
+  assert.deepEqual(prompts[3], [10 * minute, 30 * minute], 'The clock was set back');
 });

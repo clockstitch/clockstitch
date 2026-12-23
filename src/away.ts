@@ -23,8 +23,8 @@ export function awayHandler(
     idle = event === 'idle';
 
     if (locked || suspended || idle) {
-      // Never ask twice about the same time.
-      since ??= Math.max(at, returned);
+      // Never ask twice about the same time, unless the clock was set back since.
+      since ??= returned <= clock() ? Math.max(at, returned) : at;
       return;
     }
     const from = since;
