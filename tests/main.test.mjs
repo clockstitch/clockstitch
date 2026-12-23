@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { existsSync, linkSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs';
-import { join, win32 } from 'node:path';
+import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, win32 } from 'node:path';
 import { setImmediate as flush } from 'node:timers/promises';
 import test from 'node:test';
 import { desktop } from './main-fixture.mjs';
@@ -420,3 +420,118 @@ test('device settings load at startup and changes reach both windows', async (t)
   invoke('set-device', { clock: '12' });
   assert.equal(calls.messages.length, 3);
 });
+
+for (const platform of ['darwin', 'win32']) {
+  test(platform + ' shows a waiting request without taking the focus', async (t) => {
+    const { calls, main, act, app } = await desktop(t, { platform });
+    act({ kind: 'create', name: 'Studio', color: 0, icon: 0, pinned: false, start: false });
+    act(connect);
+    const code = calls.service.connectionCode(1);
+    const focus = t.mock.method(main, 'focus');
+    main.hide();
+    const ask = () => {
+      const request = calls.service.tool(
+        'Local MCP',
+        { op: 'start', id: 1 },
+        new AbortController().signal,
+        code,
+      );
+      // Attach the expected failure now, because closing the test app rejects it later.
+      return assert.rejects(request, /denied/);
+    };
+    const deny = () =>
+      act({ kind: 'answer', request: calls.service.snapshot().pending.id, decision: 'deny' });
+    const attention = () => (platform === 'darwin' ? calls.badge === '1' : calls.flashing);
+    let denied = ask();
+    await flush();
+    act({ kind: 'settings', key: 'seconds', value: false });
+    assert.equal(main.isVisible(), false);
+    assert.equal(focus.mock.callCount(), 0);
+    assert.equal(attention(), true);
+    const [notice] = calls.notifications;
+    assert.equal(calls.notifications.length, 1);
+    assert.equal(notice.options.title, 'Desktop wants to start the timer for Studio');
+    assert.equal(notice.options.actions, undefined);
+    notice.emit('click');
+    assert.equal(main.isVisible(), true);
+    assert.equal(focus.mock.callCount(), 1);
+    main.emit('focus');
+    assert.equal(attention(), false);
+    assert.equal(notice.closed, true);
+    deny();
+    await denied;
+
+    main.focused = true;
+    denied = ask();
+    deny();
+    await denied;
+    assert.equal(calls.notifications.length, 1);
+    main.focused = false;
+    main.hide();
+    denied = ask();
+    calls.notifications[1].emit('failed');
+    assert.equal(main.isVisible(), true);
+    assert.equal(calls.revealed, 1);
+    assert.equal(focus.mock.callCount(), 1);
+    deny();
+    await denied;
+    app.emit('activate');
+  });
+}
+
+test('assistant setup and older activity are only available to the main window', async (t) => {
+  const { calls, invoke, act, shell, paths } = await desktop(t);
+  act({ kind: 'connect', name: 'Editor', assistant: 'cursor' });
+  act({ kind: 'connect', name: 'Desk', assistant: 'claudeDesktop' });
+  assert.equal(await invoke('install-assistant', 1), 'opened');
+  assert.match(calls.launches.at(-1), /^cursor:\/\/anysphere\.cursor-deeplink\/mcp\/install\?/);
+  assert.equal(await invoke('install-assistant', 2), 'opened');
+  const profile = profileId(calls.service.connectionCode(2));
+  assert.equal(calls.launches.at(-1), join(paths.userData, 'helper-' + profile + '.mcpb'));
+  shell.openExternal = async () => {
+    throw Error('No application');
+  };
+  assert.equal(await invoke('install-assistant', 1), 'failed');
+  assert.throws(() => invoke('install-assistant', 9), /no longer exists/);
+  assert.deepEqual(invoke('activity', 50), { rows: [], more: false });
+  const { revision } = calls.service.snapshot();
+  const scope = { source: 'Desk', client: 2, since: 0 };
+  assert.equal(invoke('preview-undo', scope, revision).add, 0);
+  assert.throws(() => invoke('preview-undo', { ...scope, extra: 1 }, revision), /unrecognized_keys/);
+});
+
+test('updates follow the device setting and start only for a known operation', async (t) => {
+  const { calls, invoke } = await desktop(t);
+  assert.equal(calls.updater.autoDownload(), true);
+  invoke('set-device', { autoDownload: false });
+  assert.equal(calls.updater.autoDownload(), false);
+  await invoke('updates', 'download');
+  assert.deepEqual(calls.updates, ['download']);
+  await assert.rejects(invoke('updates', 'remove'), /Unknown update/);
+  assert.equal(calls.updater.restored, false);
+});
+
+if (process.platform !== 'win32') {
+  for (const event of ['window loaded', 'early quit', 'neither']) {
+    test('a new Mac version reports its start to the update helper: ' + event, async (t) => {
+      const { app, calls, process, windows, time } = await desktop(t, {
+        platform: 'darwin',
+        installed: true,
+      });
+      const home = dirname(process.execPath);
+      const bin = join(home, 'Clockstitch.app', 'Contents', 'MacOS');
+      const stage = join(home, '.clockstitch-update-aB3dE6');
+      mkdirSync(join(stage, 'Clockstitch.app'), { recursive: true });
+      chmodSync(stage, 0o700);
+      process.execPath = join(bin, 'Clockstitch');
+      process.argv = [process.execPath, '--updated-from=' + basename(stage)];
+      if (event === 'window loaded') windows[0].webContents.emit('did-finish-load');
+      if (event === 'early quit') app.emit('before-quit', { preventDefault() {} });
+      assert.equal(existsSync(join(stage, 'started')), event !== 'neither');
+      // Cleanup after launch leaves an update from the last day alone.
+      time.take(3000)();
+      assert.ok(existsSync(join(stage, 'Clockstitch.app')));
+      assert.equal(calls.exitCode, undefined);
+    });
+  }
+}

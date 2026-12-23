@@ -6,8 +6,9 @@ import { syncBuiltinESMExports } from 'node:module';
 import assert from 'node:assert/strict';
 import { join, win32 } from 'node:path';
 import { tmpdir } from 'node:os';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
-import { windowsUpdate, macUpdate } from '../src/install-update';
+import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { windowsUpdate, macUpdate, reportMacStart, pruneMacUpdates } from '../src/install-update';
+import { schemaVersion } from '../src/migrations';
 import { ManualInstallError, Updates } from '../src/updates';
 
 test('only the installed Windows executable schedules silent Setup and restart', () => {
@@ -105,6 +106,17 @@ test('Mac stages a verified bundle beside the app and detaches on copy failure',
   );
   assert.match(staged, /^\.clockstitch-update-[a-zA-Z0-9]{6}$/);
   assert.deepEqual(await readdir(join(root, staged)), ['Clockstitch.app']);
+  // The helper needs the profile and this version's schema to decide on a restore.
+  const database = join(root, 'clockstitch.sqlite');
+  await macUpdate(
+    image,
+    exe,
+    '0.5.1',
+    async ({ args }) => {
+      assert.deepEqual(args.slice(1), [database, String(schemaVersion)]);
+    },
+    { run, database },
+  );
   await assert.rejects(
     macUpdate(
       image,
@@ -193,3 +205,67 @@ test('Mac update reports missing helper, staging errors and failed disk image at
     }
   }
 });
+
+if (process.platform !== 'win32') {
+  test('a new Mac version reports its start only in the folder its helper named', async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'clockstitch-started-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const exe = join(root, 'Clockstitch.app', 'Contents', 'MacOS', 'Clockstitch');
+    const stage = '.clockstitch-update-aB3dE6';
+    await mkdir(join(root, stage), { mode: 0o700 });
+    const report = (...args: string[]) => reportMacStart(exe, [exe, ...args]);
+    for (const args of [
+      [],
+      ['--updated-from='],
+      ['--updated-from=../elsewhere'],
+      ['--updated-from=' + stage + '/..'],
+      ['--updated-from=.clockstitch-update-zzzzzz'],
+    ])
+      assert.equal(report(...args), false);
+    assert.deepEqual(await readdir(join(root, stage)), []);
+    assert.equal(report('--updated-from=' + stage), true);
+    assert.deepEqual(await readdir(join(root, stage)), ['started']);
+    // Quitting later reports again without an error.
+    assert.equal(report('--updated-from=' + stage), false);
+    const linked = '.clockstitch-update-link00';
+    await mkdir(join(root, 'other'));
+    await symlink(join(root, 'other'), join(root, linked));
+    assert.equal(report('--updated-from=' + linked), false);
+    assert.deepEqual(await readdir(join(root, 'other')), []);
+  });
+
+  test('interrupted Mac updates are removed after a day without touching anything else', async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'clockstitch-leftover-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const exe = join(root, 'Clockstitch.app', 'Contents', 'MacOS', 'Clockstitch');
+    const folder = async (name: string, ...files: string[]) => {
+      await mkdir(join(root, name, 'Clockstitch.app', 'Contents'), { recursive: true });
+      for (const file of files) await writeFile(join(root, name, file), 'fixture');
+      await chmod(join(root, name), 0o700);
+    };
+    await folder('.clockstitch-update-old111', 'started');
+    await folder('.clockstitch-update-notes1', 'notes');
+    await folder('.clockstitch-update-shared');
+    await chmod(join(root, '.clockstitch-update-shared'), 0o755);
+    await folder('.clockstitch-update-toolong');
+    await folder('Clockstitch.app');
+    await symlink(join(root, 'Clockstitch.app'), join(root, '.clockstitch-update-link11'));
+    const before = (await readdir(root)).sort();
+    await pruneMacUpdates(exe);
+    assert.deepEqual((await readdir(root)).sort(), before);
+    const now = Date.now() + 2 * 86400000;
+    await pruneMacUpdates(join(root, 'Other.app', 'Contents', 'MacOS', 'Clockstitch'), { now });
+    await pruneMacUpdates(exe, {
+      now,
+      remove: async () => {
+        throw Error('In use');
+      },
+    });
+    assert.deepEqual((await readdir(root)).sort(), before);
+    await pruneMacUpdates(exe, { now });
+    assert.deepEqual(
+      (await readdir(root)).sort(),
+      before.filter((name) => name !== '.clockstitch-update-old111'),
+    );
+  });
+}

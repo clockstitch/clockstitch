@@ -4,7 +4,7 @@ import type { DataPatch, State, StateUpdate } from '../model';
 import type { Context } from './context';
 import { updateIdle } from './idle';
 import { updateTray } from './tray';
-import { showMain, trusted } from './windows';
+import { trusted } from './windows';
 
 let lastProfiles: string | undefined;
 export function broadcast(ctx: Context, state: State, patch?: DataPatch) {
@@ -36,7 +36,7 @@ export function broadcast(ctx: Context, state: State, patch?: DataPatch) {
   if (!ctx.quitting) void ctx.budgets.tick();
   updateTray(ctx, state.entries.filter((e) => e.end === null).length);
   updateIdle(ctx);
-  if (state.pending) showMain(ctx);
+  ctx.approvals.update(state);
 }
 
 export function registerStateIpc(ctx: Context) {
@@ -62,6 +62,16 @@ export function registerStateIpc(ctx: Context) {
   ipcMain.handle('entry', (e, id) => {
     trusted(ctx, e);
     return ctx.service.entry(id);
+  });
+  ipcMain.handle('activity', (e, limit) => {
+    trusted(ctx, e);
+    if (e.sender !== ctx.main.webContents) throw Error('Use the main window to review activity.');
+    return ctx.service.activityPage(limit);
+  });
+  ipcMain.handle('preview-undo', (e, scope, revision) => {
+    trusted(ctx, e);
+    if (e.sender !== ctx.main.webContents) throw Error('Use the main window to review activity.');
+    return ctx.service.previewUndo(scope, revision);
   });
   ipcMain.handle('act', (e, rev, action) => {
     trusted(ctx, e);

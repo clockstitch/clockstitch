@@ -41,6 +41,7 @@ const head = run('git', 'rev-parse', 'HEAD');
 const fromCommit = (file) => JSON.parse(run('git', 'show', 'HEAD:' + file));
 
 const { publicKeys } = fromCommit('src/update-key.json');
+const { minimumVersion } = fromCommit('scripts/update-policy.json');
 const summary = (text) => {
   console.error(text);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text + '\n\n');
@@ -73,11 +74,12 @@ function checkTarget() {
     throw Error('Version already tagged or superseded. Start a new release from main.');
   // The privileged publisher only reads public key data, never historical code.
   const commits = new Map(pages.flat().map((tag) => [tag.name, tag.commit?.sha]));
-  return sharedUpdateKeys(publicKeys, [...commits.keys()], (tag) => {
+  const readKeys = (tag) => {
     const commit = run('git', 'rev-parse', 'refs/tags/' + tag + '^{commit}');
     if (commits.get(tag) !== commit) throw Error('Release tag changed. Fetch tags and start a new run.');
     return JSON.parse(run('git', 'show', commit + ':src/update-key.json')).publicKeys;
-  });
+  };
+  return sharedUpdateKeys(publicKeys, [...commits.keys()], readKeys, minimumVersion);
 }
 checkTarget();
 const { jobs } = api('actions/runs/' + id + '/jobs?per_page=100');
@@ -132,7 +134,16 @@ const notes = [
 ].join('\n\n');
 if (flag === '--verify') {
   summary('## Release preview · Clockstitch ' + version + '\n\n' + notes);
-  checkTarget();
+  const eligible = checkTarget();
+  summary(
+    'Update signing: ' +
+      eligible.length +
+      ' of ' +
+      publicKeys.length +
+      ' public keys can sign for every release from ' +
+      minimumVersion +
+      '. Older releases are not guaranteed automatic updates.',
+  );
   summary(
     'Verified direct upgrade tests, compatible public keys, installer checksums, release notes and GitHub build provenance. No signing key was used or release published.',
   );

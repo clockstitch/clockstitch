@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createConnection } from 'node:net';
+import { clientWaitMs } from './approval';
 import { validAddress } from './commands';
 import type { Tool } from './model';
 
@@ -10,7 +11,9 @@ export function request(
   signal?: AbortSignal,
   connection?: string,
 ): Promise<unknown> {
-  const unavailable = 'Open Clockstitch and connect an assistant in Settings → Integrations.';
+  // Only connected assistants have a local profile, so without an endpoint the
+  // app itself is closed.
+  const unavailable = 'Clockstitch is not running. Open Clockstitch on this computer, then try again.';
   return new Promise((resolve, reject) => {
     let descriptor;
     try {
@@ -28,7 +31,7 @@ export function request(
       signal?.removeEventListener('abort', abort);
       reject(Error('Clockstitch closed the connection.'));
     });
-    socket.setTimeout(input.op === 'import' || input.op === 'export' ? 180000 : 49000, abort);
+    socket.setTimeout(clientWaitMs(input.op), abort);
     signal?.addEventListener('abort', abort, { once: true });
     socket.setEncoding('utf8');
     socket.on('connect', () =>

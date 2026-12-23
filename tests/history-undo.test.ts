@@ -174,10 +174,8 @@ test('an approved assistant request leaves no undo offer for the user', async (t
   advance(1);
   const reply = service.tool('Local MCP', { op: 'start', id: 2 }, new AbortController().signal, code);
   const { pending } = service.snapshot();
-  assert.ok(service.busy);
   assert.equal(act({ kind: 'answer', request: pending!.id, decision: 'parallel' }), undefined);
   await reply;
-  assert.ok(!service.busy);
   assert.deepEqual(offer(), mine, 'The user can still undo their own start');
 });
 
@@ -200,7 +198,8 @@ test('undo stops at later time on the same project and never outlives a restore'
   act({ kind: 'delete', id: 2 });
   assert.ok(offer());
   await service.restoreWith(async () => {
-    assert.ok(service.busy);
+    assert.ok(service.replacing);
+    assert.throws(() => act({ kind: 'stopAll' }), /Restore in progress/);
   });
   assert.equal(offer(), undefined);
 });
@@ -306,4 +305,52 @@ test('answers about time away skip timers that stopped or changed and reject imp
   assert.throws(() => away(), /stopped or changed/);
   assert.deepEqual(rows(), before);
   assert.deepEqual(offer(), last);
+});
+
+// A request names what it would change. Only a change to that may cancel it.
+test('discard, away time and undo cancel a pending request only when they affect it', async (t) => {
+  const { act, undo, service, advance, rows } = fixture(t);
+  act({ kind: 'connect', name: 'Desk' });
+  const code = service.connectionCode(1);
+  act({ kind: 'start', id: 1 });
+  advance(1);
+  act({ kind: 'start', id: 2, mode: 'parallel' });
+  advance(60);
+  // Observe a rejection at once. Each case checks the outcome later.
+  const ask = () =>
+    service.tool('Local MCP', { op: 'stop', id: 1 }, new AbortController().signal, code).then(
+      () => 'done',
+      (error: Error) => error.message,
+    );
+  const change = (name: string, projectId: number) => {
+    const { id, start } = rows().find((e) => e.projectId === projectId && e.end === null)!;
+    if (name === 'discard') return act({ kind: 'discard', id });
+    const from = start + 5 * minute;
+    return act({
+      kind: 'away',
+      choice: 'remove',
+      from,
+      until: from + 5 * minute,
+      timers: [{ id, projectId, start }],
+    });
+  };
+  for (const name of ['discard', 'away']) {
+    const before = ask();
+    const { id } = service.snapshot().pending!;
+    change(name, 2);
+    assert.equal(service.snapshot().pending?.id, id, name + ' elsewhere');
+    undo();
+    assert.equal(service.snapshot().pending?.id, id, 'undo elsewhere');
+    change(name, 1);
+    assert.equal(service.snapshot().pending, null, name);
+    assert.match(await before, /Request again/);
+    if (name === 'away') {
+      // Undo puts another row in the place of the timer the request named.
+      const after = ask();
+      assert.ok(service.snapshot().pending);
+      undo();
+      assert.equal(service.snapshot().pending, null);
+      assert.match(await after, /Request again/);
+    } else undo();
+  }
 });

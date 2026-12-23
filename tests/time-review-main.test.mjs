@@ -132,27 +132,51 @@ test('the question about time away skips timers started later and explains concu
   assert.equal(h.entries().filter((e) => e.end === null).length, 0);
 });
 
-test('the question waits for a pending request and does nothing once the app is quitting', async (t) => {
+test('the question comes before a pending request, which survives unless it is affected', async (t) => {
   const h = await open(t);
   h.act({ kind: 'start', id: 1 });
   h.act({ kind: 'connect', name: 'Desk' });
   const code = h.calls.service.connectionCode(1);
+  const ask = (input) =>
+    h.calls.service.tool('Local MCP', input, new AbortController().signal, code).then(
+      () => 'done',
+      (error) => error.message,
+    );
+  // The request arrives while the user is still away.
+  const away = async (input) => {
+    h.advance(5);
+    h.powerMonitor.emit('lock-screen');
+    h.advance(40);
+    const outcome = ask(input);
+    h.answers.push(1);
+    h.powerMonitor.emit('unlock-screen');
+    await settle();
+    return { outcome };
+  };
+  const create = await away({ op: 'create', name: 'East' });
+  assert.equal(h.prompts.length, 1);
+  assert.equal(h.snapshot().undo.kind, 'removeAway');
+  h.act({ kind: 'answer', request: h.snapshot().pending.id, decision: 'allow' });
+  assert.equal(await create.outcome, 'done');
+  const stop = await away({ op: 'stop', id: 1 });
+  assert.equal(h.snapshot().pending, null);
+  assert.match(await stop.outcome, /Request again/);
+});
+
+test('the question waits for a restore and does nothing once the app is quitting', async (t) => {
+  const h = await open(t);
+  h.act({ kind: 'start', id: 1 });
   h.advance(5);
   h.powerMonitor.emit('lock-screen');
   h.advance(40);
-  const request = h.calls.service.tool(
-    'Local MCP',
-    { op: 'stop', id: 1 },
-    new AbortController().signal,
-    code,
-  );
+  const hold = Promise.withResolvers();
+  const restoring = h.calls.service.restoreWith(() => hold.promise);
   h.answers.push(1);
   h.powerMonitor.emit('unlock-screen');
   await settle();
-  assert.equal(h.prompts.length, 0, 'The request has its own dialog');
-  const { pending } = h.snapshot();
-  h.act({ kind: 'answer', request: pending.id, decision: 'deny' });
-  await assert.rejects(request, /denied/);
+  assert.equal(h.prompts.length, 0);
+  hold.resolve();
+  await restoring;
   h.time.take(1000)();
   await settle();
   assert.equal(h.prompts.length, 1);

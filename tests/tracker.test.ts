@@ -344,7 +344,14 @@ test('a disconnected client cannot open an approval or cancel a later request', 
   disconnect.call(first.signal, new Event('abort'));
   assert.deepEqual(svc.snapshot(), waiting);
   act({ kind: 'answer', request: waiting.pending!.id, decision: 'allow' });
-  assert.deepEqual(await second, { projectId: 1, running: true, switched: false });
+  const [started] = svc.snapshot().entries;
+  assert.deepEqual(await second, {
+    projectId: 1,
+    running: true,
+    switched: false,
+    entryId: started.id,
+    start: new Date(started.start).toISOString(),
+  });
 });
 
 test('timeout, disconnect, denial, and revocation default to no change', async () => {
@@ -357,7 +364,7 @@ test('timeout, disconnect, denial, and revocation default to no change', async (
     if (mode === 'abort') controller.abort();
     if (mode === 'deny') act({ kind: 'answer', request: svc.snapshot().pending!.id, decision: 'deny' });
     if (mode === 'disable') act({ kind: 'disconnectAll' });
-    if (mode === 'change') act({ kind: 'settings', key: 'seconds', value: false });
+    if (mode === 'change') act({ kind: 'archive', id: 1, archived: true });
     if (mode === 'expiry') {
       now = 61000;
       act({ kind: 'answer', request: svc.snapshot().pending!.id, decision: 'allow' });
@@ -421,10 +428,23 @@ test('timer requests reject missing projects and skip approval for unchanged sta
       projectId: 1,
       running,
       unchanged: true,
+      ...(running && {
+        entryId: before.entries[0].id,
+        start: new Date(before.entries[0].start).toISOString(),
+      }),
     });
     assert.deepEqual(svc.snapshot(), before);
   }
   const stop = request('stop');
   act({ kind: 'answer', request: svc.snapshot().pending!.id, decision: 'allow' });
-  assert.deepEqual(await stop, { projectId: 1, running: false, switched: false });
+  const [closed] = svc.snapshot().entries;
+  assert.deepEqual(await stop, {
+    projectId: 1,
+    running: false,
+    switched: false,
+    entryId: closed.id,
+    start: new Date(closed.start).toISOString(),
+    end: new Date(closed.end!).toISOString(),
+    durationMs: closed.end! - closed.start,
+  });
 });

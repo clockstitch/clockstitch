@@ -106,6 +106,28 @@ const migrations = [
       `);
     },
   },
+  {
+    // PLACEHOLDER, replaced by the parallel change that owns version 7.
+    version: 7,
+    apply() {},
+  },
+  {
+    version: 8,
+    apply(db: DatabaseSync) {
+      // A retried request can return its first result. Older receipts keep only
+      // the digest. Earlier steps may run again on a current schema.
+      const has = (table: string, column: string) =>
+        db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name=?').get(table, column);
+      if (!has('time_requests', 'entryId'))
+        db.exec(`
+          ALTER TABLE time_requests ADD COLUMN entryId INTEGER;
+          ALTER TABLE time_requests ADD COLUMN details BLOB;
+        `);
+      if (!has('activity', 'clientId')) db.exec('ALTER TABLE activity ADD COLUMN clientId INTEGER');
+      if (has('activity', 'at'))
+        db.exec('CREATE INDEX IF NOT EXISTS activity_by_client ON activity(clientId, at)');
+    },
+  },
 ];
 
 export const schemaVersion = migrations.length;

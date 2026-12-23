@@ -9,9 +9,9 @@ import { showMain } from './windows';
 
 const closing = (ctx: Context) => ctx.quitting || ctx.main.isDestroyed();
 
-// Let the user answer a request, or a restore finish, before changing time.
-async function whenFree(ctx: Context) {
-  while (ctx.service.busy && !closing(ctx)) await new Promise((resolve) => setTimeout(resolve, 1000));
+// A restore replaces every timer. Let it finish before asking or changing time.
+async function whenReady(ctx: Context) {
+  while (ctx.service.replacing && !closing(ctx)) await new Promise((resolve) => setTimeout(resolve, 1000));
   return !closing(ctx);
 }
 
@@ -46,7 +46,7 @@ async function explain(ctx: Context, message: string, detail: string) {
 }
 
 async function review(ctx: Context, from: number, until: number) {
-  if (!(await whenFree(ctx))) return;
+  if (!(await whenReady(ctx))) return;
   const { entries, projects } = ctx.service.snapshot();
   // A timer started after the user left, such as by an assistant, stays as it is.
   const timers = entries.filter((e) => e.end === null && e.start <= from);
@@ -71,7 +71,7 @@ async function review(ctx: Context, from: number, until: number) {
     cancelId: 0,
     noLink: true,
   });
-  if (response === 0 || !(await whenFree(ctx))) return;
+  if (response === 0 || !(await whenReady(ctx))) return;
   const unchanged = 'Check Time entries if you still want to adjust it.';
   try {
     const undo = ctx.service.dispatch(ctx.service.snapshot().revision, {

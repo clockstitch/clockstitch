@@ -9,7 +9,7 @@ export async function checkHistoricalEdits(page) {
       const api = window.clockstitch;
       return api.dispatch((await api.get()).revision, action);
     }, action);
-    assert.deepEqual(reply, {});
+    assert.equal(reply.error, undefined);
   };
   const [live] = (await getState(page)).entries;
   await act({ ...live, kind: 'save', start: Date.now() - 86400000 });
@@ -324,5 +324,21 @@ export async function checkUnavailableServices(app, page) {
   }
   await send('update-status', { stage: 'current', current: '0.6.0' });
   await page.locator('.update-banner').waitFor({ state: 'detached' });
+  // An available update waits for a click, and its banner stays through the download.
+  const offer = page.getByRole('region', { name: 'Clockstitch update' });
+  await send('update-status', { stage: 'available', current: '0.5.0', latest: '0.6.0' });
+  await offer.getByText('Clockstitch 0.6.0 is available.').waitFor();
+  await offer.getByRole('button', { name: 'Download update', disabled: false }).waitFor();
+  assert.equal(await page.locator('main').evaluate((el) => el.inert), false);
+  await send('update-status', { stage: 'downloading', current: '0.5.0', latest: '0.6.0', progress: 40 });
+  await offer.getByText('Downloading Clockstitch 0.6.0.').waitFor();
+  await offer.getByRole('button', { name: 'Downloading…', disabled: true }).waitFor();
+  // A withdrawn release is a note in Settings, never a failed update.
+  const notice = 'Clockstitch 0.6.0 is no longer the latest release.';
+  await send('update-status', { stage: 'withdrawn', current: '0.5.0', notice, manualDownload: true });
+  await offer.waitFor({ state: 'detached' });
+  await text(notice);
+  assert.equal(await page.getByRole('button', { name: 'Open releases' }).count(), 1);
+  assert.equal(await page.getByRole('button', { name: 'Check for updates' }).count(), 1);
   assert.equal(await page.locator('main').evaluate((el) => el.inert), false);
 }

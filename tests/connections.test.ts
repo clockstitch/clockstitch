@@ -114,6 +114,7 @@ test('local check returns calendar context and access without project data', asy
     today: '2026-12-14',
     yesterday: '2026-12-13',
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    weekStart: 'monday',
   };
   await assert.rejects(call(undefined, check), /Connect an assistant/);
   assert.equal(state().clients![0].connected, false);
@@ -224,7 +225,7 @@ test('duration placement checks historical records, duplicate requests, invalid 
   assert.equal(new Date(reply.start).getHours(), 9);
   assert.equal(state().entries.length, 0);
   assert.equal(db.snapshot().entries.length, 1);
-  await assert.rejects(call(code, add), /already added/);
+  assert.deepEqual(await call(code, add), { ...reply, alreadyRecorded: true });
   await assert.rejects(call(code, { ...add, requestId: 'other', date: '2026-12-15' }), /date/);
   await assert.rejects(call(code, { ...add, requestId: 'other', minutes: 1440 }), /free interval/);
   const other = call(code, { ...add, id: 2, requestId: 'other-project' });
@@ -355,8 +356,9 @@ test('undoing a stop respects newer timers and old activity is pruned without fo
   const undo = (id: number) => act({ kind: 'undoAutomatic', id });
   await call(code, { op: 'create', name: 'Research' });
   await call(code, { op: 'create', name: 'Review' });
-  await call(code, add);
-  await assert.rejects(call(code, add), /already added/);
+  const added = (await call(code, add)) as { entryId: number };
+  const retry = async () => assert.deepEqual(await call(code, add), { ...added, alreadyRecorded: true });
+  await retry();
   await call(code, { op: 'start', id: 1 });
   tick();
   await call(code, { op: 'stop', id: 1 });
@@ -370,11 +372,11 @@ test('undoing a stop respects newer timers and old activity is pruned without fo
   assert.equal(state().activity!.length, 30);
   const rows = db.connections.recent();
   assert.equal(rows.length, 30);
-  await assert.rejects(call(code, add), /already added/);
+  await retry();
   tick(31 * 24 * 60);
   await call(code, { op: 'start', id: 2 });
   const beforeRetry = db.snapshot().entries;
-  await assert.rejects(call(code, add), /already added/);
+  await retry();
   assert.deepEqual(db.snapshot().entries, beforeRetry);
 });
 
@@ -413,7 +415,10 @@ test('old requests survive migration, pruning, undo and restart with only 30 act
   const restarted = fixture(t, path);
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   await assert.rejects(restarted.call(code, add), /already added/);
-  await assert.rejects(restarted.call(second.code, add), /already added/);
+  assert.equal(
+    ((await restarted.call(second.code, add)) as { alreadyRecorded: boolean }).alreadyRecorded,
+    true,
+  );
   await assert.rejects(restarted.call(code, { ...add, requestId: 'previous-0' }), /already added/);
 });
 

@@ -1,9 +1,10 @@
 import { projectDefaults } from './project-style';
-import { schema, toolSchema } from './validation';
+import { entryLimit, schema, toolSchema, undoScopeSchema } from './validation';
 import { randomUUID } from 'node:crypto';
 import { minute, suggestRange } from './duration';
 import { budgetPeriod, dateKey, policyAt } from './billing';
-import type { Change } from './connections';
+import { approvalMs } from './approval';
+import { automaticTotal, type Change } from './connections';
 import { Tracker } from './store';
 import { describeUndo, type RowChange, type UndoOffer, type UserChange } from './history-undo';
 import {
@@ -11,7 +12,10 @@ import {
   type Source,
   type Client,
   type Activity,
+  type Entry,
+  type UndoScope,
   addDays,
+  routineLimits,
   type Action,
   type Proposal,
   type Data,
@@ -25,15 +29,31 @@ import {
   summary,
 } from './model';
 
+// The request key and details identify a retry of the same addition.
+type Receipt = { request: string; details: string };
 type Pending = {
   request: Proposal;
   clientId: number;
-  requestKey?: string;
+  // What the user was shown or would be deciding about, as of the request.
+  basis: string;
+  receipt?: Receipt;
   signal: AbortSignal;
   resolve: (result: unknown) => void;
   reject: (e: Error) => void;
   cleanup: () => void;
 };
+const stale = 'Clockstitch changed while approval was pending. Request again.';
+const localDay = (date: string) => {
+  const day = Date.parse(date + 'T00:00:00');
+  if (day < 0) throw Error('Choose a date from 1970 or later.');
+  return day;
+};
+const iso = (time: number) => new Date(time).toISOString();
+const times = ({ start, end }: { start: number; end: number }) => ({
+  start: iso(start),
+  end: iso(end),
+  durationMs: end - start,
+});
 export class Service {
   private pending: Pending | null = null;
   private revision = 0;
@@ -50,7 +70,7 @@ export class Service {
   constructor(
     private store: Tracker,
     private onChange: (s: State, patch?: DataPatch) => void,
-    private timeout = 45000,
+    private timeout = approvalMs,
     private transfer?: (op: 'import' | 'export', signal: AbortSignal, clientId: number) => Promise<unknown>,
     private clock: () => number = Date.now,
   ) {
@@ -82,6 +102,16 @@ export class Service {
     if (revision !== this.revision) throw Error('History changed');
     return this.store.history(day, this.data.since!, this.data.settings.sundayStart);
   }
+  // State carries only the newest changes. Read further back on demand.
+  activityPage(limit: number) {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > automaticTotal) throw Error('Invalid limit.');
+    return this.store.connections.page(limit);
+  }
+  previewUndo(scope: UndoScope, revision: number) {
+    if (this.restoring) throw Error('Restore in progress. Try again shortly.');
+    if (revision !== this.revision) throw Error('Activity changed');
+    return this.store.previewUndo(undoScopeSchema.parse(scope));
+  }
   claimBudgetAlerts(keys: string[]) {
     if (this.restoring) throw Error('Restore in progress.');
     return this.store.claimBudgetAlerts(keys);
@@ -104,9 +134,9 @@ export class Service {
     return this.store.entry(id);
   }
   private restoring = false;
-  // A question about time away waits for these. Answering one cancels a request.
-  get busy() {
-    return this.restoring || !!this.pending;
+  // Questions about time wait until the data they name is back in place.
+  get replacing() {
+    return this.restoring;
   }
   async restoreWith(job: (revision: number) => Promise<void>) {
     if (this.restoring || this.pending)
@@ -126,7 +156,7 @@ export class Service {
     const changes = this.store.commit(action, change, rows);
     const patch = this.data.since === this.store.currentSince() ? changes : undefined;
     this.data = patch ? applyPatch(this.data, patch) : this.store.current();
-    return { patch, entry: changes?.changed[0] };
+    return { patch, changed: changes?.changed ?? [] };
   }
   private publish(patch?: DataPatch, clientId?: number) {
     // A patch carries no client list. Send a snapshot when a client first connects.
@@ -161,12 +191,12 @@ export class Service {
     decision: 'allow' | 'switch' | 'parallel',
     signal: AbortSignal,
     clientId: number,
-    requestKey?: string,
+    receipt?: Receipt,
   ): { result: unknown; patch?: DataPatch } {
     const { op, source } = request;
     if (op === 'import' || op === 'export')
       return { result: Promise.resolve().then(() => this.transfer!(op, signal, clientId)) };
-    const change = { op, source, automatic, request: requestKey };
+    const change = { op, source, automatic, clientId, ...receipt };
     if (request.op === 'create') {
       const count = this.data.projects.length;
       const { patch } = this.apply(
@@ -183,19 +213,17 @@ export class Service {
     }
     const id = request.projectId;
     if (request.op === 'add') {
-      const { entry, patch } = this.apply(
-        { kind: 'save', projectId: id, start: request.start, end: request.end, note: '' },
+      const { changed, patch } = this.apply(
+        {
+          kind: 'save',
+          projectId: id,
+          start: request.start,
+          end: request.end,
+          note: request.note ?? '',
+        },
         change,
       );
-      return {
-        patch,
-        result: {
-          projectId: id,
-          entryId: entry!.id,
-          start: new Date(request.start).toISOString(),
-          end: new Date(request.end).toISOString(),
-        },
-      };
+      return { patch, result: { projectId: id, entryId: changed[0].id, ...times(request) } };
     }
     if (request.op === 'edit' || request.op === 'delete') {
       const entry = this.store.entry(request.entryId)!;
@@ -208,22 +236,85 @@ export class Service {
               projectId: id,
               start: entry.start,
               end: request.end,
-              note: entry.note,
+              note: request.note ?? entry.note,
             },
         change,
       );
-      return { patch, result: { entryId: entry.id, changed: true } };
+      const result = { entryId: entry.id, projectId: id, changed: true };
+      return {
+        patch,
+        result: request.op === 'delete' ? { ...result, deleted: true } : { ...result, ...times(request) },
+      };
     }
-    const { patch } = this.apply(
-      op === 'stop'
-        ? { kind: 'stop', id }
-        : { kind: 'start', id, mode: decision === 'allow' ? undefined : decision },
+    const { patch, changed } = this.apply(
+      request.op === 'start'
+        ? { kind: 'start', id, mode: decision === 'allow' ? undefined : decision, note: request.note }
+        : { kind: 'stop', id },
       change,
     );
+    const closed = changed.flatMap(({ id, projectId, start, end }) =>
+      end === null ? [] : [{ entryId: id, projectId, ...times({ start, end }) }],
+    );
+    if (op === 'stop') return { patch, result: { running: false, switched: false, ...closed[0] } };
+    const started = changed.find((e) => e.end === null)!;
     return {
-      result: { projectId: id, running: op === 'start', switched: decision === 'switch' },
       patch,
+      result: {
+        projectId: id,
+        running: true,
+        switched: decision === 'switch',
+        entryId: started.id,
+        start: iso(started.start),
+        ...(closed.length && {
+          stopped: closed.map((e) => ({ ...e, project: this.projectName(e.projectId) })),
+        }),
+      },
     };
+  }
+  private projectName(id: number) {
+    return this.data.projects.find((p) => p.id === id)?.name ?? '';
+  }
+  // Everything the approval shows and everything it would change, read again
+  // from the current data. Throws when the change is no longer possible. The
+  // user's own unrelated work must not cancel a request, and no answer may
+  // apply to something other than what was on screen.
+  private basis(r: Proposal) {
+    if (r.op === 'import' || r.op === 'export') return '';
+    const { projects, entries } = this.data;
+    if (r.op === 'create') {
+      if (projects.some((p) => projectKey(p.name) === projectKey(r.name)))
+        throw Error('This project name is already in use. Check archived projects too.');
+      return '';
+    }
+    const project = projects.find((p) => p.id === r.projectId && !p.archived);
+    if (!project) throw Error('Unknown or archived project.');
+    const facts: unknown[] = [project.name];
+    if (r.op === 'start' || r.op === 'stop') {
+      for (const e of entries)
+        if (e.end === null && (r.op === 'start' || e.projectId === r.projectId))
+          facts.push([e.id, e.start, this.projectName(e.projectId)]);
+      return JSON.stringify(facts);
+    }
+    let entry: Entry | undefined;
+    if (r.op !== 'add') {
+      entry = this.store.entry(r.entryId);
+      if (!entry) throw Error('Time entry no longer exists.');
+      facts.push(entry);
+    }
+    if (r.op !== 'delete') {
+      if (this.store.overlaps(r.projectId, r.start, r.end, entry?.id))
+        throw Error('This project already has a time entry during that time.');
+      facts.push(this.store.overlapsOthers(r.projectId, r.start, r.end));
+    }
+    return JSON.stringify(facts);
+  }
+  private stillValid(p: Pending) {
+    if (!this.canRequest(p.clientId)) return false;
+    try {
+      return this.basis(p.request) === p.basis;
+    } catch {
+      return false;
+    }
   }
   // Returns the undo offer for this change, if it has one.
   dispatch(revision: number, input: Action): UndoOffer | undefined {
@@ -255,7 +346,13 @@ export class Service {
       const { op } = p.request;
       const needsChoice = op === 'start' && this.data.entries.some((e) => e.end === null);
       if (needsChoice !== (a.decision !== 'allow')) throw Error('Choose a timer action.');
-      const done = this.perform(p.request, false, a.decision, p.signal, p.clientId, p.requestKey);
+      // Another process can write to the same database without a new revision here.
+      if (!this.stillValid(p)) {
+        this.cancel(stale);
+        this.publish();
+        throw Error('This request is out of date. No change made.');
+      }
+      const done = this.perform(p.request, false, a.decision, p.signal, p.clientId, p.receipt);
       patch = done.patch;
       clientId = p.clientId;
       this.denied.delete(clientId);
@@ -265,7 +362,8 @@ export class Service {
     } else {
       if (a.kind === 'undo') this.undo(a.id);
       else patch = this.applyUser(a);
-      this.cancel('Clockstitch changed while approval was pending. Request again.');
+      this.clients = this.store.connections.list();
+      if (this.pending && !this.stillValid(this.pending)) this.cancel(stale);
     }
     this.publish(patch, clientId);
     return this.lastChange === before ? undefined : this.lastChange?.offer;
@@ -300,6 +398,10 @@ export class Service {
     hits.push(now);
     this.routineHits.set(clientId, hits);
   }
+  private withinLimits(clientId: number, now: number) {
+    const used = (ms: number) => this.store.connections.automaticSince(clientId, now - ms);
+    return used(60 * minute) < routineLimits.hour && used(24 * 60 * minute) < routineLimits.day;
+  }
   private routineAddAllowed(projectId: number, day: number, now: number) {
     const today = dayStart(now);
     if (day < addDays(today, -14)) return false;
@@ -311,6 +413,45 @@ export class Service {
     if (period.until <= today) return false;
     const prefix = `${period.from}|${period.until}|`;
     return !billing.reviews.some((r) => r.projectId === projectId && r.key.startsWith(prefix));
+  }
+  private range(from: string, to: string, days: number) {
+    const first = localDay(from);
+    const until = addDays(localDay(to), 1);
+    if (until <= first) throw Error('The end date must not be before the start date.');
+    if (until > addDays(first, days)) throw Error('Choose a range of at most ' + days + ' days.');
+    return { from: first, until };
+  }
+  private listEntries(a: Extract<Tool, { op: 'entries' }>) {
+    const { from, until } = this.range(a.from, a.to, 31);
+    if (a.id !== undefined && !this.data.projects.some((p) => p.id === a.id)) throw Error('Unknown project.');
+    const now = this.clock();
+    const limit = a.limit ?? entryLimit.default;
+    const found = this.store
+      .entriesBetween(from, until, { omitNotes: true })
+      .filter((e) => a.id === undefined || e.projectId === a.id)
+      .sort((x, y) => y.start - x.start || y.id - x.id);
+    const rows = found.slice(0, limit);
+    const noted = this.store.noted(rows.map((e) => e.id));
+    const projects = new Map(this.data.projects.map((p) => [p.id, p]));
+    return {
+      from: a.from,
+      to: a.to,
+      // Archived projects are included, so entries add up to the totals in reports.
+      entries: rows.map((e) => ({
+        entryId: e.id,
+        projectId: e.projectId,
+        project: projects.get(e.projectId)!.name,
+        archived: projects.get(e.projectId)!.archived,
+        date: dateKey(e.start),
+        start: iso(e.start),
+        end: e.end === null ? null : iso(e.end),
+        durationMs: Math.max(0, (e.end ?? now) - e.start),
+        running: e.end === null,
+        hasNote: noted.has(e.id),
+      })),
+      truncated: found.length > rows.length,
+      omitted: found.length - rows.length,
+    };
   }
   async tool(source: Source, input: Tool, signal: AbortSignal, connection?: unknown) {
     if (this.restoring) throw Error('Restore in progress. Try again shortly.');
@@ -327,24 +468,19 @@ export class Service {
     if (a.op === 'ping') return { ok: true };
     if (
       !this.connected.has(client.id) &&
-      (a.op === 'check' || a.op === 'projects' || a.op === 'status' || a.op === 'report')
+      ['check', 'projects', 'status', 'report', 'entries'].includes(a.op)
     ) {
       this.publish(undefined, client.id);
     }
     if (a.op === 'check') {
       const now = this.clock();
-      const localDate = (time: number) => {
-        const d = new Date(time);
-        return [d.getFullYear(), d.getMonth() + 1, d.getDate()]
-          .map((n) => String(n).padStart(2, '0'))
-          .join('-');
-      };
       return {
         connected: true,
         access: client.access,
-        today: localDate(now),
-        yesterday: localDate(addDays(dayStart(now), -1)),
+        today: dateKey(now),
+        yesterday: dateKey(addDays(dayStart(now), -1)),
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        weekStart: settings.sundayStart ? 'sunday' : 'monday',
       };
     }
     if (a.op === 'projects') {
@@ -364,12 +500,22 @@ export class Service {
       };
     }
     if (a.op === 'report') {
-      const now = this.clock(),
-        from = a.period === 'today' ? dayStart(now) : weekStart(now, settings.sundayStart),
+      const now = this.clock();
+      let from, s;
+      let to = now;
+      if (a.period) {
+        from = a.period === 'today' ? dayStart(now) : weekStart(now, settings.sundayStart);
         s = summary(entries, from, now, now);
+      } else {
+        const range = this.range(a.from!, a.to!, 366);
+        from = range.from;
+        to = Math.max(from, Math.min(range.until, now));
+        s = summary(this.store.entriesBetween(from, range.until, { omitNotes: true }), from, to, now);
+      }
       return {
-        period: a.period,
-        from: new Date(from).toISOString(),
+        period: a.period ?? 'custom',
+        from: iso(from),
+        to: iso(to),
         elapsedMs: s.elapsed,
         projectMs: s.total,
         projects: projects
@@ -377,17 +523,18 @@ export class Service {
           .map((p) => ({ id: p.id, name: p.name, ms: s.totals.get(p.id) })),
       };
     }
+    if (a.op === 'entries') return this.listEntries(a);
     if (!this.canRequest(client.id)) throw Error('Change requests are disabled in Clockstitch.');
     if (this.pending) throw Error('Another request is waiting for approval.');
     const base = { id: randomUUID(), source: client.name, expires: this.clock() + this.timeout };
     let request: Proposal;
-    let requestKey: string | undefined;
+    let receipt: Receipt | undefined;
     let routine = false;
     if (a.op === 'edit' || a.op === 'delete') {
       const e = this.store.entry(a.entryId);
       if (!e || e.end === null || !projects.some((p) => p.id === e.projectId && !p.archived))
         throw Error('Choose a completed time entry on an active project.');
-      const end = a.op === 'edit' ? e.start + a.minutes * minute : e.end;
+      const end = a.op === 'edit' && a.minutes !== undefined ? e.start + a.minutes * minute : e.end;
       if (end > this.clock()) throw Error('Times cannot be in the future.');
       if (a.op === 'edit' && this.store.overlaps(e.projectId, e.start, end, e.id))
         throw Error('This project already has a time entry during that time.');
@@ -399,13 +546,30 @@ export class Service {
         start: e.start,
         end,
         previousEnd: e.end,
+        ...(a.op === 'edit' &&
+          end !== e.end && { overlap: this.store.overlapsOthers(e.projectId, e.start, end) }),
+        ...(a.op === 'edit' &&
+          a.note !== undefined && { note: a.note, replacesNote: !!e.note && e.note !== a.note }),
       };
     } else if (a.op === 'start' || a.op === 'stop' || a.op === 'add') {
       const project = projects.find((p) => p.id === a.id && !p.archived);
       if (!project) throw Error('Unknown or archived project.');
       if (a.op === 'add') {
-        requestKey = String(client.id) + '/' + a.requestId;
-        this.store.connections.checkRequest(requestKey);
+        receipt = {
+          request: String(client.id) + '/' + a.requestId,
+          details: JSON.stringify([a.id, a.date, a.minutes, a.note ?? '']),
+        };
+        const recorded = this.store.connections.checkRequest(receipt.request, receipt.details);
+        if (recorded !== undefined) {
+          // Report the entry as it is now, in case the user has adjusted it since.
+          const e = this.store.entry(recorded)!;
+          return {
+            projectId: e.projectId,
+            entryId: e.id,
+            ...times({ start: e.start, end: e.end! }),
+            alreadyRecorded: true,
+          };
+        }
         const day = Date.parse(a.date + 'T00:00:00');
         const now = this.clock();
         if (day < 0 || day > now) throw Error('Choose a date from 1970 through today.');
@@ -413,13 +577,25 @@ export class Service {
         const range = suggestRange(entries, a.id, day, now, a.minutes * minute);
         if (!range) throw Error('No free interval for this project on that date.');
         const overlap = entries.some((e) => e.start < range.end && (e.end ?? Infinity) > range.start);
-        request = { ...base, op: 'add', projectId: a.id, ...range, overlap };
+        request = { ...base, op: 'add', projectId: a.id, ...range, overlap, ...(a.note && { note: a.note }) };
         routine = !overlap && this.routineAddAllowed(a.id, day, now);
       } else {
         const active = entries.filter((e) => e.end === null);
-        const running = active.some((e) => e.projectId === a.id);
-        if (running === (a.op === 'start')) return { projectId: a.id, running, unchanged: true };
-        request = { ...base, op: a.op, projectId: a.id };
+        const current = active.find((e) => e.projectId === a.id);
+        const running = !!current;
+        if (running === (a.op === 'start'))
+          return {
+            projectId: a.id,
+            running,
+            unchanged: true,
+            ...(current && { entryId: current.id, start: iso(current.start) }),
+            // Never overwrite the note of a timer that somebody else started.
+            ...(a.op === 'start' && a.note && { noteSaved: false }),
+          };
+        request =
+          a.op === 'start'
+            ? { ...base, op: a.op, projectId: a.id, ...(a.note && { note: a.note }) }
+            : { ...base, op: a.op, projectId: a.id };
         routine = a.op === 'stop' || active.length === 0;
       }
     } else if (a.op === 'create') {
@@ -433,17 +609,23 @@ export class Service {
     }
     if (routine && client.access === 'routine') {
       this.checkRoutineRate(client.id, this.clock());
-      const { result, patch } = this.perform(request, true, 'allow', signal, client.id, requestKey);
-      this.publish(patch, client.id);
-      return result;
+      if (this.withinLimits(client.id, this.clock())) {
+        const { result, patch } = this.perform(request, true, 'allow', signal, client.id, receipt);
+        this.publish(patch, client.id);
+        return result;
+      }
+      request.limited = true;
     }
     const wait = this.denied.get(client.id);
     if (wait && wait.until > this.clock())
-      throw Error('Recent requests were denied. Wait a moment before asking again.');
+      throw Error('Recent requests were denied or abandoned. Wait a moment before asking again.');
+    const basis = this.basis(request);
     return new Promise((resolve, reject) => {
       const abort = () => {
         if (this.pending?.request !== request) return;
-        if (!signal.aborted) this.recordDenial(client.id);
+        // Each request can notify the user, so giving up on one counts towards
+        // the same cooldown as a denial. Approving a request clears it.
+        this.recordDenial(client.id);
         this.cancel(
           signal.aborted ? 'Client disconnected. No change made.' : 'Request expired. No change made.',
         );
@@ -454,7 +636,8 @@ export class Service {
       this.pending = {
         request,
         clientId: client.id,
-        requestKey,
+        basis,
+        receipt,
         signal,
         resolve,
         reject,

@@ -1,7 +1,7 @@
 import { colors, symbolNames, projectDefaults } from '../project-style';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Clock3, CalendarDays, NotebookPen, TriangleAlert, ArrowRightLeft, Play } from 'lucide-react';
-import { type Choice, type Entry, type Project, dayStart, weekStart, ordered } from '../model';
+import { type Choice, type Entry, type Project, dayStart, weekStart, ordered, routineLimits } from '../model';
 import {
   minute,
   splitDuration,
@@ -38,6 +38,7 @@ export function ConfirmStart({
   ui,
   name,
   source,
+  note,
   choose,
   cancel,
   disconnect,
@@ -45,6 +46,7 @@ export function ConfirmStart({
   ui: UI;
   name: string;
   source?: string;
+  note?: string;
   choose: (choice: Choice, remember: boolean) => void;
   cancel: () => void;
   disconnect?: () => void;
@@ -78,6 +80,7 @@ export function ConfirmStart({
         {source ? '.' : '?'}{' '}
         {active.length > 1 ? 'Switching stops all running timers.' : 'Switching stops the current timer.'}
       </p>
+      {note && <ProposedNote text={note} />}
       {!source && (
         <label className="check remember">
           <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
@@ -108,6 +111,20 @@ export function ConfirmStart({
     </Dialog>
   );
 }
+function ProposedNote({ text }: { text: string }) {
+  return (
+    <div className="request-note">
+      <small>Note</small>
+      <p>
+        <bdi>{text}</bdi>
+      </p>
+    </div>
+  );
+}
+function remaining(ms: number) {
+  const seconds = Math.max(0, Math.ceil(ms / 1000));
+  return seconds < 60 ? seconds + 's' : Math.floor(seconds / 60) + 'm ' + (seconds % 60) + 's';
+}
 export function RequestDialog({ ui }: { ui: UI }) {
   const r = ui.state.pending!;
   const name = 'projectId' in r ? ui.state.projects.find((x) => x.id === r.projectId)!.name : '';
@@ -120,11 +137,13 @@ export function RequestDialog({ ui }: { ui: UI }) {
         ui={ui}
         name={name}
         source={r.source}
+        note={r.note}
         choose={answer}
         cancel={() => answer('deny')}
         disconnect={() => answer('disconnect')}
       />
     );
+  const note = 'note' in r ? r.note : undefined;
   return (
     <Dialog
       title={
@@ -160,7 +179,7 @@ export function RequestDialog({ ui }: { ui: UI }) {
             </b>
             .<br />
             {time(r.start)} – {time(r.end)} ({span(r.end - r.start)}).
-            {r.op === 'add' && r.overlap && (
+            {r.op !== 'delete' && r.overlap && (
               <>
                 <br />
                 This overlaps another project. Both projects will count the shared time.
@@ -169,7 +188,18 @@ export function RequestDialog({ ui }: { ui: UI }) {
             {r.op === 'edit' && (
               <>
                 <br />
-                Current end time is {time(r.previousEnd)}. The note stays unchanged.
+                {r.end === r.previousEnd
+                  ? 'The time stays unchanged.'
+                  : `Current end time is ${time(r.previousEnd)}.`}{' '}
+                {note === undefined
+                  ? 'The note stays unchanged.'
+                  : r.replacesNote
+                    ? note
+                      ? 'The note below replaces the current note.'
+                      : 'This removes the current note.'
+                    : note
+                      ? 'The note is set to the text below.'
+                      : 'There is no note to remove.'}
               </>
             )}
             {r.op === 'delete' && (
@@ -196,8 +226,15 @@ export function RequestDialog({ ui }: { ui: UI }) {
           </>
         )}
       </p>
+      {note && <ProposedNote text={note} />}
+      {r.limited && (
+        <p className="dialogcopy">
+          This assistant reached its limit of {routineLimits.hour} automatic changes an hour or{' '}
+          {routineLimits.day} a day, so Clockstitch is asking you.
+        </p>
+      )}
       <div className="toolbar">
-        <small>Expires in {Math.max(0, Math.ceil((r.expires - ui.now) / 1000))}s</small>
+        <small>Expires in {remaining(r.expires - ui.now)}</small>
         <div className="right">
           <button className="ghost danger" onClick={() => answer('disconnect')}>
             Deny &amp; disconnect

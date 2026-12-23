@@ -14,15 +14,17 @@ import { bundleApp } from '../scripts/bundle.mjs';
 async function activate() {
   const api = window.clockstitch;
   const initial = await api.get();
-  const result = await api.dispatch(initial.revision, {
-    kind: 'create',
-    name: 'Upgrade fixture',
-    color: 1,
-    icon: 1,
-    pinned: false,
-    start: true,
-  });
-  if (result.error) throw Error(result.error);
+  if (!initial.projects.length) {
+    const result = await api.dispatch(initial.revision, {
+      kind: 'create',
+      name: 'Upgrade fixture',
+      color: 1,
+      icon: 1,
+      pinned: false,
+      start: true,
+    });
+    if (result.error) throw Error(result.error);
+  }
   const before = await api.get();
   const status = await api.updates('check');
   if (status.stage !== 'ready') throw Error('No verified offer');
@@ -34,6 +36,9 @@ async function activate() {
 }
 
 function observe(app, fs, root, next, activateScript) {
+  // Fail before the tracker opens, as a build with a startup error would.
+  if (next && fs.existsSync(root + '/fail-start')) process.exit(1);
+  const restored = !next && process.argv.includes('--update-restored');
   const reject = !next && process.argv.includes('--reject-relaunch');
   let attempted = false;
   if (reject)
@@ -67,6 +72,14 @@ function observe(app, fs, root, next, activateScript) {
           })()`);
           if (!attempted || status.stage !== 'error' || !backup.status || backup.error)
             throw Error('Clockstitch did not recover after relaunch failed');
+          app.exit(0);
+          return;
+        }
+        if (restored) {
+          const reply = await win.webContents.executeJavaScript(
+            'Promise.all([window.clockstitch.get(), window.clockstitch.updates("status")])',
+          );
+          fs.writeFileSync(root + '/restored.json', JSON.stringify(reply));
           app.exit(0);
           return;
         }
@@ -144,19 +157,35 @@ try {
       timeout: 60000,
       killSignal: 'SIGKILL',
     });
+  const staged = async () =>
+    (await readdir(dirname(installed))).some((name) => name.startsWith('.clockstitch-update-'));
+  const finished = async (file) => {
+    for (let i = 0; i < 300 && (!existsSync(file) || (await staged())); i++) await wait(100);
+    assert.ok(!(await staged()), 'The update helper left its staged app');
+    run('codesign', '--verify', '--strict', '--deep', installed);
+  };
   launch(['--reject-relaunch']);
-  assert.ok(
-    !(await readdir(dirname(installed))).some((name) => name.startsWith('.clockstitch-update-')),
-    'Abandoned staged app',
-  );
+  assert.ok(!(await staged()), 'Abandoned staged app');
   assert.deepEqual(await readdir(join(root, 'profile', 'Updates')), [], 'Abandoned download');
+  // The first attempt installs a version that exits at startup. The helper must bring back
+  // the previous app with the same timer, ready to accept a later update.
+  await writeFile('fail-start', '');
+  launch([]);
+  await finished('restored.json');
+  const [saved, status] = JSON.parse(await readFile('restored.json', 'utf8'));
+  assert.equal(status.current, meta.version);
+  assert.match(status.error, /did not start, so Clockstitch went back/);
+  assert.equal(saved.entries.length, 1);
+  assert.equal(saved.entries[0].end, null);
+  console.log('Restored the previous version after a failed start');
+  await rm('fail-start');
   launch([]);
   const before = JSON.parse(await readFile('before.json', 'utf8'));
   assert.equal(before.version, meta.version);
+  assert.deepEqual(before.state.entries, saved.entries);
   assert.equal(before.state.entries[0].end, null);
   console.log('Clockstitch exited after one click');
-  for (let i = 0; i < 200 && !existsSync(result); i++) await wait(100);
-  run('codesign', '--verify', '--strict', '--deep', installed);
+  await finished(result);
   const reopened = JSON.parse(await readFile(result, 'utf8'));
   assert.equal(reopened.version, version);
   assert.deepEqual(reopened.state.entries, before.state.entries);
