@@ -28,7 +28,7 @@ import {
   saveReview,
   saveZone,
   updatePolicy,
-  repairLocks,
+  writesBilling,
   workDigest,
   type ChargeRow,
 } from './billing-store';
@@ -86,11 +86,6 @@ export class Tracker {
       // where a power cut can lose or reorder them.
       if (process.platform === 'darwin') this.db.exec('PRAGMA fullfsync=ON; PRAGMA checkpoint_fullfsync=ON;');
       migrate(this.db, file);
-      try {
-        write(this.db, () => repairLocks(this.db));
-      } catch {
-        // Reports and backups accept these locks. Try again on the next launch.
-      }
       this.connections = new Connections(this.db, (sql) => this.stmt(sql));
     } catch (e) {
       this.db.close();
@@ -699,7 +694,7 @@ export class Tracker {
         a.kind === 'away'
       )
         patch = { changed };
-      if (!patch) checkBilling(this.db);
+      if (writesBilling(a)) checkBilling(this.db);
       if (change) {
         entry ??= changed.at(-1);
         if (!projectId && !entry) throw Error('Nothing changed.');

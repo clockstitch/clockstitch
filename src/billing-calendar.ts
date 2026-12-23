@@ -164,12 +164,6 @@ export function systemZone() {
     ? timeZone
     : fixedZone(-new Date().getTimezoneOffset());
 }
-// Earlier versions could save the offset that Intl reported, sign included.
-export function savedZone(zone: string) {
-  const [, sign, hours, minutes] = /^([+-])(\d\d):(\d\d)$/.exec(zone) ?? [];
-  return sign ? fixedZone((sign === '+' ? -1 : 1) * (+hours * 60 + +minutes)) : zone;
-}
-
 // Older and newer versions of the time zone data can use different names for
 // the same place. Undefined means that this version doesn't know the name.
 const names = new Map<string, string | undefined>();

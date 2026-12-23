@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { Backups, readBackup } from '../src/backups';
 import { dateKey, hasBillableProject, hasBillingIn, hour, openToRoutine, type Period } from '../src/billing';
-import { calendarFor, savedZone, systemZone } from '../src/billing-calendar';
+import { calendarFor, systemZone } from '../src/billing-calendar';
 import { reportCsv } from '../src/billing-csv';
 import { initialTerms, type BillingTerms, type Budget } from '../src/billing-model';
 import { loadPeriod, report } from '../src/billing-report';
@@ -692,6 +692,8 @@ test('format 4 rejects damaged, overlapping, orphaned and invalid billed work un
     'UPDATE billing_locks SET opens=opens-1 WHERE id=3',
     bare('billing_locks') + 'INSERT INTO billing_locks SELECT * FROM billing_locks WHERE id=1',
     bare('billing_locks') + 'UPDATE billing_locks SET closes=opens WHERE id=1',
+    // Lock 2 would end inside its last charge.
+    'UPDATE billing_locks SET closes=closes-1 WHERE id=2',
     "UPDATE billing_locks SET start='2026-04-20' WHERE id=1",
     "UPDATE billing_locks SET entries='none' WHERE id=1",
     'DELETE FROM billing_locks WHERE id=1',
@@ -839,43 +841,6 @@ test('work marked after the clock was set back is billed once, to its end', (t) 
   }
 });
 
-test('a billed period that ends before its charge can be backed up and restored, and is repaired', (t) => {
-  const p = profile(t, { budget: null }, '2026-06-10T16:00:00-04:00');
-  p.save('2026-06-10T14:00', '2026-06-10T16:00');
-  p.mark('2026-06-10', '2026-06-10');
-  const [saved] = p.locks();
-  const shorten = (hours: number) => {
-    const db = new DatabaseSync(p.path);
-    db.prepare('UPDATE billing_locks SET closes=? WHERE id=1').run(saved.until - hours * hour);
-    db.close();
-  };
-  shorten(1);
-  assert.equal(p.locks()[0].until, saved.until - hour);
-  const backups = new Backups(p.dir, p.store, () => p.clock.now++);
-  const { file } = backups.create('manual');
-  assert.equal(readBackup(join(backups.folder, file)).data.billing!.locks![0].until, saved.until - hour);
-  const state = { revision: 1, pending: null };
-  backups.restore(backups.select(file, state).token, true, state);
-  assert.deepEqual(p.locks(), [saved]);
-  shorten(1);
-  new Tracker(p.path, () => p.clock.now).close();
-  assert.deepEqual(p.locks(), [saved]);
-  // The hour after the short period may already be billed again. Keep both.
-  p.store.commit({ kind: 'unmarkBilled', ids: [1] });
-  p.mark('2026-06-10', '2026-06-10');
-  const db = new DatabaseSync(p.path);
-  db.exec(`UPDATE billing_locks SET closes=closes-${hour};
-    INSERT INTO billing_locks SELECT 9,projectId,start,end,closes,closes+${hour},created,entries FROM billing_locks;
-    INSERT INTO billing_charges SELECT 9,n,date,entryId,groupSize,method,start+${hour},end,tracked-${hour},
-      billable,eligible,over,currency,digits,rate,amount,basis,status,spans FROM billing_charges`);
-  db.close();
-  const locks = p.locks();
-  assert.equal(locks.length, 2);
-  new Tracker(p.path, () => p.clock.now).close();
-  assert.deepEqual(p.locks(), locks);
-  assert.deepEqual(readBackup(join(backups.folder, backups.create('manual').file)).data, p.store.snapshot());
-});
-
 test('time added to a billed entry is unbilled once, after an edit or an undone stop', (t) => {
   for (const rounding of [null, perEntry, daily])
     for (const [start, stop, end, billed, open] of [
@@ -987,33 +952,13 @@ test('a system time zone without a usable name is saved as one that opens again'
     }
   }
   // An offset with minutes needs a place that keeps it all year.
+  t.mock.method(Intl.DateTimeFormat.prototype, 'resolvedOptions', () => ({ timeZone: '-05:30' }));
+  t.mock.method(Date.prototype, 'getTimezoneOffset', () => -330);
+  const zone = systemZone();
+  t.mock.restoreAll();
   for (const month of ['01', '07'])
     assert.equal(
-      calendarFor(savedZone('-05:30')).dayStart(Date.parse(`2026-${month}-10T12:00:00Z`)),
+      calendarFor(zone).dayStart(Date.parse(`2026-${month}-10T12:00:00Z`)),
       Date.parse(`2026-${month}-10T00:00:00+05:30`),
     );
-  assert.equal(savedZone('America/New_York'), 'America/New_York');
-});
-
-test('a profile that saved an offset as its time zone opens with the real offset', (t) => {
-  const p = profile(t);
-  work(p);
-  const db = new DatabaseSync(p.path);
-  // Under TZ=GMT+3, three hours behind UTC, Intl reports +03:00.
-  db.exec("UPDATE billing_zone SET zone='+03:00'");
-  db.close();
-  const store = new Tracker(p.path, () => p.clock.now);
-  try {
-    assert.equal(store.snapshot().billing!.zone, 'Etc/GMT+3');
-    const backups = new Backups(p.dir, store, () => p.clock.now++);
-    const { file } = backups.create('manual');
-    assert.deepEqual(readBackup(join(backups.folder, file)).data, store.snapshot());
-    const state = { revision: 1, pending: null };
-    backups.restore(backups.select(file, state).token, true, state);
-    assert.equal(store.snapshot().billing!.zone, 'Etc/GMT+3');
-    store.commit({ kind: 'billingZone', zone: 'America/New_York' });
-    assert.equal(store.snapshot().billing!.zone, 'America/New_York');
-  } finally {
-    store.close();
-  }
 });

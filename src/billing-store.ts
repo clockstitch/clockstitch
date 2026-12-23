@@ -4,19 +4,18 @@ import * as z from 'zod';
 import {
   billingSchema,
   currencySchema,
-  near,
   supportedCurrency,
   type BillingChange,
   type BillingData,
   type BillingLock,
 } from './billing-model';
 import { currencyDigits, budgetPeriod } from './billing';
-import { calendarFor, savedZone, systemZone, weekTurns } from './billing-calendar';
+import { calendarFor, systemZone, weekTurns } from './billing-calendar';
 import type { NewLock } from './billing-locks';
 import { allowanceStart, budgetAlertPrefix } from './budget';
 import { requestDigest } from './connections';
 import type { BilledCharge } from './ledger';
-import type { Data, Entry } from './model';
+import type { Action, Data, Entry } from './model';
 
 // Backup formats 2 and 3 hold the first set. Format 4 adds the second.
 export const termTables = [
@@ -103,12 +102,19 @@ export function readBilling(db: DatabaseSync, hideAmounts: boolean): BillingData
     policies: policies.map((row) => ({ ...row, terms: JSON.parse(String(row.terms)) })),
     reviews,
     hideAmounts,
-    ...(zones.length && { zone: savedZone(String(zones[0].zone)) }),
+    ...(zones.length && { zone: zones[0].zone }),
     ...(weeks.length && { weeks: weeks.map((row) => ({ ...row, sunday: !!row.sunday })) }),
     ...(locks.length && { locks }),
   });
 }
 
+export const writesBilling = (a: Action) =>
+  ((a.kind === 'create' || a.kind === 'update') && !!a.billing) ||
+  a.kind === 'rounding' ||
+  a.kind === 'reviewBilling' ||
+  a.kind === 'billingZone' ||
+  a.kind === 'markBilled' ||
+  (a.kind === 'settings' && a.key === 'sundayStart');
 // Everything the app saves must also load again. Check before committing, since
 // an unreadable row would keep the whole profile from opening.
 export function checkBilling(db: DatabaseSync) {
@@ -205,9 +211,7 @@ const text = (value: unknown, options: readonly string[]) =>
   typeof value === 'string' && options.includes(value);
 
 // A saved charge holds values that the app could have calculated. It is never
-// recalculated later. One earlier version could end a lock before its charge
-// after the clock was set back. Such a row can still be backed up and restored,
-// and `repairLocks` corrects it.
+// recalculated later.
 export function validCharge(c: ChargeRow, lock: BillingLock) {
   const priced = text(c.method, ['daily', 'entry', 'override']);
   const daily = c.method === 'daily';
@@ -220,8 +224,7 @@ export function validCharge(c: ChargeRow, lock: BillingLock) {
     isInstant(c.start) &&
     isInstant(c.end) &&
     c.start >= lock.from &&
-    c.start < lock.until &&
-    near(c.date, c.end - 1) &&
+    c.end <= lock.until &&
     (daily ? c.entryId === null && isId(c.groupSize) : isId(c.entryId) && c.groupSize === null) &&
     isId(c.tracked) &&
     (daily ? c.tracked <= c.end - c.start : c.tracked === c.end - c.start) &&
@@ -242,21 +245,6 @@ export function validCharge(c: ChargeRow, lock: BillingLock) {
     (c.over === 0 || c.basis !== null) &&
     (c.spans === 0 || (c.spans === 1 && priced && !daily))
   );
-}
-// Extend each lock that ends before its last charge, up to the next lock.
-export function repairLocks(db: DatabaseSync) {
-  const short = db
-    .prepare(
-      `SELECT id, MIN(reach, next) AS closes FROM (
-         SELECT l.id, l.closes, MAX(c.end) AS reach, COALESCE((SELECT MIN(o.opens) FROM billing_locks o
-           WHERE o.projectId=l.projectId AND o.opens>=l.closes), MAX(c.end)) AS next
-         FROM billing_locks l JOIN billing_charges c ON c.lockId=l.id GROUP BY l.id
-       ) WHERE MIN(reach, next)>closes`,
-    )
-    .all();
-  if (!short.length) return;
-  const extend = db.prepare('UPDATE billing_locks SET closes=? WHERE id=?');
-  for (const { id, closes } of short) extend.run(closes, id);
 }
 
 export function saveLock(db: DatabaseSync, lock: Omit<BillingLock, 'id'> & { id?: number }) {
@@ -313,7 +301,7 @@ export function saveLocks(
       spans: Number(charge.spans),
     }));
     // Never save billed work that a backup of it would refuse.
-    if (!rows.every((row) => row.end <= lock.until && validCharge(row, { ...saved, id: lockId })))
+    if (!rows.every((row) => validCharge(row, { ...saved, id: lockId })))
       throw Error('This time could not be marked as billed. Nothing was changed.');
     saveCharges(db, rows);
   }
@@ -334,7 +322,7 @@ function recordZone(db: DatabaseSync) {
 }
 function readZone(db: DatabaseSync) {
   const zone = db.prepare('SELECT zone FROM billing_zone').get()?.zone;
-  return zone === undefined ? undefined : savedZone(String(zone));
+  return zone === undefined ? undefined : String(zone);
 }
 const readSunday = (db: DatabaseSync) =>
   !!db.prepare("SELECT value FROM preferences WHERE key='sundayStart'").get()?.value;
@@ -500,7 +488,6 @@ export function restoreBilling(
   for (const { effective, sunday } of billing.weeks ?? []) week.run(effective, +sunday);
   for (const lock of billing.locks ?? []) saveLock(db, lock);
   if (data.charges) saveCharges(db, data.charges);
-  repairLocks(db);
   if (billing.hideAmounts) db.exec("INSERT INTO preferences(key,value) VALUES('hideAmounts',1)");
   if (!billing.zone) adoptZone(db);
 }
