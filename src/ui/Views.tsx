@@ -11,7 +11,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react';
-import { ArrowUpRight, Clock3 } from 'lucide-react';
+import { ArrowUpRight, Clock3, Search } from 'lucide-react';
 import type { LiveMeter } from '../budget';
 import type { Charge } from '../ledger';
 import type { State } from '../model';
@@ -46,6 +46,7 @@ import {
   api,
 } from './shared';
 import { addDays, ordered, dayStart, summary, weekStart, type Project, type Entry } from '../model';
+import { cycle } from './clock';
 import { Dialog } from './Dialogs';
 import { TrackingSettings } from './TrackingSettings';
 import { BackupSettings, BackupDestination } from './Backups';
@@ -62,6 +63,8 @@ import { RangePicker, ReportOptions, reportQuery, ReportScopeNote } from './Repo
 import { trackedWeek } from '../report-graphs';
 import { ReportCharts, useReportCharts } from './ReportCharts';
 import { TrendAmount, type ProjectTrend } from './SeriesLegend';
+import { ProjectFilter, useProjectFilter } from './ProjectFilter';
+import { StartAgain } from './StartAgain';
 import {
   ProjectBudget,
   ProjectRate,
@@ -71,7 +74,7 @@ import {
   useProjectMeters,
 } from './Billing';
 
-function Empty({ children }: { children: ReactNode }) {
+export function Empty({ children }: { children: ReactNode }) {
   return (
     <div className="blank">
       <Clock3 />
@@ -315,7 +318,9 @@ export function Projects({ ui }: { ui: UI }) {
     () => (archived ? state.projects.filter((p) => p.archived) : ordered(state.projects)),
     [archived, state.projects],
   );
-  const { order, shown: projects, dragging } = useReorder(all, act);
+  const { order, shown, dragging } = useReorder(all, act);
+  const filter = useProjectFilter(shown);
+  const projects = filter.matches;
   const columns = 'project-columns' + (billingEnabled ? '' : ' tracking-only');
   const meters = useProjectMeters(ui.budgets);
   const today = dayStart(now);
@@ -330,9 +335,11 @@ export function Projects({ ui }: { ui: UI }) {
       <div className="spread">
         <Segment first="Active" last="Archived" selected={archived} set={setArchived} />
         <small>
-          {projects.length} {projects.length === 1 ? 'project' : 'projects'}
+          {projects.length} {filter.active ? 'of ' + all.length + ' ' : ''}
+          {all.length === 1 ? 'project' : 'projects'}
         </small>
       </div>
+      <ProjectFilter filter={filter} />
       <div className={'groupname ' + columns}>
         <span>Project</span>
         {billingEnabled && <span className="billing-heading">Billing</span>}
@@ -357,11 +364,16 @@ export function Projects({ ui }: { ui: UI }) {
           loading={!ui.budgets}
           failed={ui.budgets?.failed}
           active={!!live(state, p)}
-          order={archived || projects.length < 2 ? undefined : order}
+          // A partial list cannot be reordered.
+          order={archived || filter.active || projects.length < 2 ? undefined : order}
           dragging={dragging === p.id}
         />
       ))}
-      {!projects.length && <Empty>{archived ? 'No archived projects' : 'No active projects'}</Empty>}
+      {!projects.length && (
+        <Empty>
+          {filter.active ? 'No matching projects' : archived ? 'No archived projects' : 'No active projects'}
+        </Empty>
+      )}
     </>
   );
 }
@@ -398,7 +410,7 @@ function UndoNotice({ restore, dismiss }: NonNullable<UI['undo']>) {
     </div>
   );
 }
-function EntriesHeader({ ui }: { ui: UI }) {
+export function EntriesHeader({ ui, children }: { ui: UI; children?: ReactNode }) {
   return (
     <>
       <Heading title={pages.history[0]}>
@@ -412,16 +424,26 @@ function EntriesHeader({ ui }: { ui: UI }) {
             : `${ui.undo.count} time entries deleted. Undo restores the last entry.`)}
       </div>
       {ui.undo && <UndoNotice {...ui.undo} />}
-      <div className="spread entry-toolbar">
-        <Picker ui={ui} />
-        <Segment
-          first="List"
-          last="Timeline"
-          selected={ui.page === 'day'}
-          set={(timeline) => ui.go(timeline ? 'day' : 'history')}
-        />
-      </div>
-      <HistoryStatus ui={ui} />
+      {children ?? (
+        <>
+          <div className="spread entry-toolbar">
+            <Picker ui={ui} />
+            <div className="row">
+              <button className="ghost open-search" onClick={() => ui.setSearch({ text: '', focus: 1 })}>
+                <Search />
+                Search
+              </button>
+              <Segment
+                first="List"
+                last="Timeline"
+                selected={ui.page === 'day'}
+                set={(timeline) => ui.go(timeline ? 'day' : 'history')}
+              />
+            </div>
+          </div>
+          <HistoryStatus ui={ui} />
+        </>
+      )}
     </>
   );
 }
@@ -444,6 +466,8 @@ const EntryRow = memo(function EntryRow({
   end,
   seconds,
   open,
+  start,
+  blocked,
   format,
   billing,
   row,
@@ -460,6 +484,8 @@ const EntryRow = memo(function EntryRow({
   until: number;
   end: number;
   seconds: boolean;
+  start: UI['act'];
+  blocked: boolean;
   format: (ms: number) => string;
   billing: boolean;
   row?: Charge;
@@ -502,9 +528,12 @@ const EntryRow = memo(function EntryRow({
           elsewhere={elsewhere}
         />
       )}
-      <button className="iconbutton" onClick={edit} title={'Edit ' + p.name + ' time entry'}>
-        {icons.edit}
-      </button>
+      <div className="entry-actions">
+        <StartAgain e={e} p={p} blocked={blocked} start={start} />
+        <button className="iconbutton" onClick={edit} title={'Edit ' + p.name + ' time entry'}>
+          {icons.edit}
+        </button>
+      </div>
       {daily && expanded && <DailyDetails charge={daily} project={p} state={expanded} id={detailId} />}
     </div>
   );
@@ -528,6 +557,7 @@ export function History({ ui }: { ui: UI }) {
   const ledgerClass = billing ? ' ledger-row' : '';
   const { report, failed, retry } = useReport(ui, { day: ui.date, period: 'day' }, billing);
   const [expanded, setExpanded] = useState<string>();
+  const start = useRowAction(ui.act);
   const dailyCharges = useMemo(() => new Map(report?.projects.map((p) => [p.projectId, p.daily])), [report]);
   const byId = useMemo(() => new Map(state.projects.map((p) => [p.id, p])), [state.projects]);
   // A billing date in another time zone starts and ends during these entries.
@@ -588,6 +618,8 @@ export function History({ ui }: { ui: UI }) {
             end={e.end ?? now}
             seconds={state.settings.seconds}
             open={ui.open}
+            start={start}
+            blocked={!!live(state, p)}
             format={short ? preciseClock.format : clockFormat.format}
             billing={billing}
             row={row}
@@ -709,7 +741,9 @@ const TimelineRow = memo(function TimelineRow({
     </div>
   );
 });
-const hourLabel = dateFormatter({ hour: 'numeric' });
+// A bare 24-hour number does not read as a time.
+const hourLabel = (t: number) => (cycle === '24' ? clock(t) : hourName(t));
+const hourName = dateFormatter({ hour: 'numeric' });
 export function Day({ ui }: { ui: UI }) {
   const { date, now, state } = ui,
     today = date === dayStart(now),
@@ -1054,6 +1088,11 @@ function Switch({
     />
   );
 }
+const clocks = [
+  ['system', 'System'],
+  ['12', '12-hour'],
+  ['24', '24-hour'],
+] as const;
 export function Settings({ ui }: { ui: UI }) {
   const {
     login,
@@ -1288,12 +1327,33 @@ export function Settings({ ui }: { ui: UI }) {
               <Switch ui={ui} k="sundayStart" label="Start weeks on Sunday" />
             </Setting>
             <Setting
+              label="Clock"
+              sub="For times shown in the app and time fields. System follows your computer’s setting."
+            >
+              <div role="group" aria-label="Clock" className="appearance">
+                {clocks.map(([value, label]) => (
+                  <button
+                    key={value}
+                    aria-pressed={ui.device.clock === value}
+                    onClick={() => void ui.setDevice({ clock: value })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </Setting>
+            <Setting
               label="Number shortcuts"
               sub="Use 1–9 to toggle projects in list order while Timers, Timeline or the mini timer has focus."
             >
               <Switch ui={ui} k="shortcuts" label="Number shortcuts" />
             </Setting>
             <TrackingSettings ui={ui} />
+            <Setting label="Keyboard shortcuts" sub="See the keys you can use in Clockstitch.">
+              <button className="outline" onClick={() => ui.open({ kind: 'shortcuts' })}>
+                View shortcuts
+              </button>
+            </Setting>
           </section>
           <section aria-labelledby="data">
             <h2 tabIndex={-1} id="data">

@@ -1,0 +1,74 @@
+.clock-probe {
+  position: fixed;
+  visibility: hidden;
+  font: 100px/1 monospace;
+  white-space: nowrap;
+}
+.clock-probe input {
+  width: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font: inherit;
+}
+.clock-probe input::-webkit-calendar-picker-indicator {
+  display: none;
+}
+#root .td {
+  .panel .field {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+  }
+  .time-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .date-time {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
+    gap: 8px;
+  }
+  .time-text {
+    font-variant-numeric: tabular-nums;
+  }
+  .time-text[aria-invalid] {
+    border-color: var(--bad);
+  }
+  .shortcuts {
+    h3 {
+      margin: 0 0 4px;
+      color: var(--dim);
+      font-size: 12px;
+      font-weight: 770;
+    }
+    dl {
+      margin: 0;
+    }
+    dl > div {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 7px 0;
+      border-bottom: 1px solid var(--line);
+      font-size: 13px;
+    }
+    dd {
+      display: flex;
+      flex: none;
+      gap: 4px;
+      margin: 0;
+    }
+  }
+  kbd {
+    padding: 2px 6px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--panel);
+    color: var(--dim);
+    font: 600 11px/1.45 inherit;
+    font-family: inherit;
+  }
+}

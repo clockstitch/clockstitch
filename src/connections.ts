@@ -270,6 +270,8 @@ export class Connections {
     const handled = new Set<ActivityRow>();
     for (const row of rows) {
       if (handled.has(row)) continue;
+      // The user already deleted this project, so none of its changes remain.
+      if (!this.stmt('SELECT 1 FROM projects WHERE id=?').get(row.projectId)) continue;
       if (row.op === 'stop') {
         const start = starts.get(row.entryId);
         if (start && this.sameTimer(start, row)) {

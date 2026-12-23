@@ -132,6 +132,10 @@ export class Service {
       throw Error('Invalid time entry.');
     return this.store.editBounds(projectId, entryId, start, end);
   }
+  projectUse(projectId: number) {
+    if (!Number.isSafeInteger(projectId) || projectId < 1) throw Error('Invalid project.');
+    return this.store.projectUse(projectId);
+  }
   entry(id: number) {
     if (!Number.isSafeInteger(id) || id < 1) throw Error('Invalid time entry.');
     return this.store.entry(id);

@@ -4,6 +4,7 @@ import type { BillingQuery, BillingReport } from './billing-report';
 import type { AlertDelivery, AlertPermission, BudgetUpdate } from './budget';
 import type { BillingData, ReportExport } from './billing-model';
 import type { DeviceSettings } from './device-settings';
+import type { SearchPage, SearchQuery } from './entry-search';
 import type { UndoOffer } from './history-undo';
 export type { DeviceSettings } from './device-settings';
 export type { UndoOffer } from './history-undo';
@@ -271,6 +272,8 @@ export function unpackWeek(reply: HistoryReply) {
   return entries;
 }
 
+// Billed periods can remain after their entries are deleted.
+export type ProjectUse = { entries: boolean; billed: number; billedMs: number };
 export type Bridge = {
   billingReport: (query: BillingQuery, revision: number) => Promise<BillingReport>;
   billingCsv: (query: ReportExport, revision: number) => Promise<TransferResult>;
@@ -297,6 +300,9 @@ export type Bridge = {
     end: number,
     revision: number,
   ) => Promise<{ earliest: number; latest: number }>;
+  // Undefined when a newer search or a change to the data replaced this one.
+  search: (query: SearchQuery, revision: number) => Promise<SearchPage | undefined>;
+  projectUse: (projectId: number) => Promise<ProjectUse>;
   // The current row, or undefined after it was deleted.
   entry: (id: number) => Promise<Entry | undefined>;
   setup: () => Promise<Setup>;

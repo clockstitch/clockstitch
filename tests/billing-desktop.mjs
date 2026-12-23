@@ -147,6 +147,7 @@ try {
   assert.equal(await p.getByRole('button', { name: 'Export CSV', exact: true }).count(), 1);
   await go('Timers');
   await go('Create your first project');
+  await p.getByRole('checkbox', { name: 'Start timer now', checked: true }).uncheck();
   // An unnamed draft can visit the other sections. Submitting it returns
   // to the editable name instead of leaving a hidden required field invalid.
   await go('Budget');

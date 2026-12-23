@@ -99,7 +99,7 @@
   .ledger-row.groupname,
   .entry.ledger-row:has(.name) {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(175px, 19%) minmax(84px, 12%) minmax(103px, 16%) 32px;
+    grid-template-columns: minmax(0, 1fr) minmax(175px, 19%) minmax(84px, 12%) minmax(103px, 16%) 66px;
     column-gap: 14px;
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
@@ -181,7 +181,7 @@
   @container stage (width < 820px) {
     .ledger-row.groupname,
     .entry.ledger-row:has(.name) {
-      grid-template-columns: minmax(0, 1fr) 84px 104px 32px;
+      grid-template-columns: minmax(0, 1fr) 84px 104px 66px;
       gap: 3px 10px;
       &.groupname > :nth-child(2) {
         display: none;
@@ -192,7 +192,7 @@
         text-align: left;
         padding-left: 45px;
       }
-      .range ~ :is(.mono, .entry-charge, .iconbutton) {
+      .range ~ :is(.mono, .entry-charge, .entry-actions) {
         grid-row: 1 / 3;
         grid-column: auto;
       }
@@ -206,7 +206,7 @@
       .name {
         grid-column: 1/-1;
         grid-row: 1;
-        padding-right: 42px;
+        padding-right: 76px;
       }
       .range {
         grid-column: 1/-1;
@@ -231,7 +231,7 @@
           text-wrap: balance;
         }
       }
-      .range ~ .iconbutton {
+      .range ~ .entry-actions {
         grid-row: 1;
         grid-column: -2/-1;
         justify-self: end;

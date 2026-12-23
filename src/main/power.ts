@@ -3,6 +3,7 @@ import { awayHandler } from '../away';
 import { dayStart, sanitizeLabel } from '../model';
 import { span } from '../time-format';
 import { timeZoneWatcher } from '../time-zone';
+import { timeFormat } from './clock';
 import type { Context } from './context';
 import { recordFailure } from './diagnostics';
 import { lastInput, pauseIdle, watchIdle } from './idle';
@@ -14,17 +15,6 @@ const closing = (ctx: Context) => ctx.quitting || ctx.main.isDestroyed();
 async function whenReady(ctx: Context) {
   while (ctx.service.replacing && !closing(ctx)) await new Promise((resolve) => setTimeout(resolve, 1000));
   return !closing(ctx);
-}
-
-function clockTime(ctx: Context, dated: boolean) {
-  const { clock } = ctx.device;
-  const format = new Intl.DateTimeFormat(undefined, {
-    hour: 'numeric',
-    minute: '2-digit',
-    ...(clock !== 'system' && { hourCycle: clock === '12' ? 'h12' : 'h23' }),
-    ...(dated && { weekday: 'short', month: 'short', day: 'numeric' }),
-  });
-  return (time: number) => format.format(time);
 }
 
 function nameTimers(names: string[]) {
@@ -53,7 +43,12 @@ async function review(ctx: Context, from: number, until: number) {
   const timers = entries.filter((e) => e.end === null && e.start <= from);
   if (!timers.length) return;
   showMain(ctx);
-  const time = clockTime(ctx, dayStart(from) !== dayStart(Date.now()));
+  const dated = dayStart(from) !== dayStart(Date.now());
+  const time = timeFormat(ctx, {
+    hour: 'numeric',
+    minute: '2-digit',
+    ...(dated && { weekday: 'short', month: 'short', day: 'numeric' }),
+  });
   const names = timers.map(
     (e) => sanitizeLabel(projects.find((p) => p.id === e.projectId)!.name) || 'Untitled project',
   );

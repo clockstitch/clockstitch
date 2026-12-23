@@ -5,9 +5,14 @@ import type { CopyRecord } from './backups';
 import type { BackupReply, BackupStatus, CopyStatus } from './model';
 import type { BillingQuery, BillingReport } from './billing-report';
 import type { LiveMeter } from './budget';
+import type { SearchPage, SearchQuery } from './entry-search';
 import { within, WorkerHost, type StopReason } from './worker-host';
 
-export type WorkerReply = BackupReply & { report?: BillingReport; meters?: LiveMeter[] };
+export type WorkerReply = BackupReply & {
+  report?: BillingReport;
+  meters?: LiveMeter[];
+  search?: SearchPage;
+};
 
 export type BackupJob =
   | { kind: 'billing-report'; query: BillingQuery }
@@ -20,6 +25,7 @@ export type BackupJob =
       notes?: boolean;
     }
   | { kind: 'meters'; now: number }
+  | { kind: 'search'; query: SearchQuery }
   | { kind: 'csv-read' | 'csv-write'; file: string }
   | { kind: 'csv-commit' | 'csv-cancel' }
   | { kind: 'automatic' | 'close' | 'list' | 'create' | 'folder' }

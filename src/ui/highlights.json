@@ -1,5 +1,43 @@
 [
   {
+    "id": "fix-running-timers",
+    "title": "Fix a timer without stopping it",
+    "description": "Select the pencil beside a running timer to change its project, start or note, or set when you really stopped. Changed your mind? Choose Undo.",
+    "icon": "Timer",
+    "featured": true
+  },
+  {
+    "id": "mark-as-billed",
+    "title": "Keep billed amounts as they were",
+    "description": "Mark a period as billed in Reports to save its hours and amounts. If an entry changes later, you’ll see the difference.",
+    "icon": "Wallet",
+    "featured": true
+  },
+  {
+    "id": "search-entries",
+    "title": "Find any time entry",
+    "description": "Search notes and projects from Time entries, then choose Start again to pick up where you left off."
+  },
+  {
+    "id": "away-time",
+    "title": "Remove time you were away",
+    "description": "Come back after a break and choose whether to keep the time, remove it or stop the timer when you left. Turn on idle time in Settings to be asked sooner.",
+    "icon": "Timer"
+  },
+  {
+    "id": "assistant-entries",
+    "title": "Do more with your assistant",
+    "description": "Ask your assistant to list past entries, report on any dates and add notes. Undo several of its changes at once in Recent activity.",
+    "icon": "MessageSquareText",
+    "action": "assistants"
+  },
+  {
+    "id": "mini-timer-shortcut",
+    "title": "Open the mini timer from any app",
+    "description": "Choose your own keys under Mini timer shortcut in Settings. You can also set a 12-hour or 24-hour clock.",
+    "icon": "PanelTop"
+  },
+  {
     "id": "project-colors-and-icons",
     "title": "Tell projects apart at a glance",
     "description": "Open Color and icon in a project to choose from 12 colors and 24 icons. Preview your choice beside the name and see it in the mini timer."

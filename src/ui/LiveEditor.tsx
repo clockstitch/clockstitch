@@ -4,6 +4,7 @@ import type { TimeRange } from '../duration';
 import { readLocal } from '../time-format';
 import { dayStart } from '../model';
 import { Dialog, ErrorLine, useUnsaved } from './Dialog';
+import { DateTimeInput } from './TimeInput';
 import { EntryChanged, type EntryPart } from './EntryChanged';
 import { type Editor, type UI, clock, dateLabel, live, local, span } from './shared';
 
@@ -156,37 +157,28 @@ export function LiveEditor({ ui, entry: e, externallyStopped, latest, date, vers
             {options}
           </select>
         </label>
-        <label>
-          Start
-          <input
-            data-initial
-            required
-            type="datetime-local"
-            name="start"
-            step="1"
-            value={start}
-            onChange={(ev) => {
-              setStart(ev.target.value);
+        <DateTimeInput
+          key={e.start}
+          label="Start"
+          name="start"
+          initial
+          defaultValue={start}
+          change={(value) => {
+            setStart(value);
+            setError('');
+          }}
+        />
+        {stopAt !== null && (
+          <DateTimeInput
+            label="Stopped at"
+            name="end"
+            autoFocus
+            defaultValue={stopAt}
+            change={(value) => {
+              setStopAt(value);
               setError('');
             }}
           />
-        </label>
-        {stopAt !== null && (
-          <label>
-            Stopped at
-            <input
-              autoFocus
-              required
-              type="datetime-local"
-              name="end"
-              step="1"
-              value={stopAt}
-              onChange={(ev) => {
-                setStopAt(ev.target.value);
-                setError('');
-              }}
-            />
-          </label>
         )}
         <div className="spread live-state">
           <span className={stopAt === null ? 'on' : undefined} aria-live={stopAt === null ? 'off' : 'polite'}>

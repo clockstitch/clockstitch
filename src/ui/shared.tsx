@@ -129,7 +129,11 @@ export type Editor =
     }
   | { kind: 'stopAll' }
   | { kind: 'delete'; id: number }
-  | { kind: 'archive'; project: Project };
+  | { kind: 'archive'; project: Project }
+  | { kind: 'deleteProject'; project: Project }
+  | { kind: 'shortcuts' };
+// Search on Time entries. Dates are local midnights and include both days.
+export type Search = { text: string; projectId?: number; from?: number; to?: number; focus: number };
 export type UI = {
   billingEnabled: boolean;
   loadReport: (query: BillingQuery) => Promise<BillingReport>;
@@ -159,6 +163,8 @@ export type UI = {
   page: Page;
   date: number;
   setDate: (n: number) => void;
+  search?: Search;
+  setSearch: (search?: Search) => void;
   go: (p: Page) => void;
   open: (m: Editor) => void;
   toggle: (p: Project) => void;
@@ -194,31 +200,18 @@ const palette = colors.map(([, light, dark]) => ({ '--light': light, '--dark': d
 export const style = (color: number) => palette[color];
 import { duration, span, local } from '../time-format';
 export { duration, span, local } from '../time-format';
-const clockOptions = { hour: 'numeric', minute: '2-digit' } as const;
-export let clockFormat = new Intl.DateTimeFormat(undefined, clockOptions);
-export let preciseClock = new Intl.DateTimeFormat(undefined, { ...clockOptions, second: '2-digit' });
-function refreshClockFormats() {
-  const next = new Intl.DateTimeFormat(undefined, clockOptions);
-  const { timeZone, hourCycle, locale } = next.resolvedOptions();
-  const old = clockFormat.resolvedOptions();
-  if (timeZone === old.timeZone && hourCycle === old.hourCycle && locale === old.locale) return;
-  clockFormat = next;
-  preciseClock = new Intl.DateTimeFormat(undefined, { ...clockOptions, second: '2-digit' });
-}
-export const clock = (ms: number, seconds = false) => (seconds ? preciseClock : clockFormat).format(ms);
-// Date formatting is on the live clock path. Reuse each format until focus
-// detects a change to the system locale or time zone.
-export function dateFormatter(options: Intl.DateTimeFormatOptions) {
-  let base: Intl.DateTimeFormat;
-  let format: Intl.DateTimeFormat;
-  return (time: number) => {
-    if (base !== clockFormat) {
-      base = clockFormat;
-      format = new Intl.DateTimeFormat(undefined, options);
-    }
-    return format.format(time);
-  };
-}
+import { clockFormat, dateFormatter, refreshClockFormats } from './clock';
+export { clock, clockFormat, dateFormatter, preciseClock } from './clock';
+const weekdayLabel = dateFormatter({ weekday: 'short' });
+// The same fields as toLocaleString, with the clock chosen in Settings.
+export const dateTime = dateFormatter({
+  year: 'numeric',
+  month: 'numeric',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  second: '2-digit',
+});
 export const monthLabel = dateFormatter({ month: 'long', year: 'numeric' });
 const label = (length: 'short' | 'long', year?: 'numeric') =>
   dateFormatter({
@@ -265,7 +258,7 @@ function index({ entries }: State) {
 }
 export const live = (state: State, p: Project) => index(state).active.get(p.id);
 export const running = (state: State) => index(state).running;
-export const lastStop = (state: State, id: number) => index(state).stopped.get(id)?.end;
+export const lastEntry = (state: State, id: number) => index(state).stopped.get(id);
 // Render each Lucide shape once. A long list only repeats the colored
 // surface, still sized by the existing SVG rules. Definitions stay inside
 // this window and require no additional assets or protocol permissions.
@@ -458,8 +451,7 @@ function WeekRange({ ui, first, today }: { ui: UI; first: number; today: number 
 }
 function WeekCalendar({ ui, first, today }: { ui: UI; first: number; today: number }) {
   const { sundayStart } = ui.state.settings;
-  const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  if (sundayStart) weekdays.unshift(weekdays.pop()!);
+  const weekdays = Array.from({ length: 7 }, (_, i) => weekdayLabel(addDays(first, i)));
   // Open on the month containing the middle of the selected week.
   const [month, setMonth] = useState(() => addDays(first, 3));
   const anchor = new Date(month);
@@ -582,10 +574,21 @@ export function Picker({ ui, weekly = false }: { ui: UI; weekly?: boolean }) {
     </div>
   );
 }
-export function TimerButton({ active, toggle, p }: { active: boolean; toggle: UI['toggle']; p: Project }) {
+export function TimerButton({
+  active,
+  toggle,
+  p,
+  shortcut,
+}: {
+  active: boolean;
+  toggle: UI['toggle'];
+  p: Project;
+  shortcut?: number;
+}) {
   return (
     <button
       aria-label={(active ? 'Stop ' : 'Start ') + p.name}
+      aria-keyshortcuts={shortcut?.toString()}
       className={'action ' + (active ? 'stop' : 'start')}
       onClick={() => toggle(p)}
     >

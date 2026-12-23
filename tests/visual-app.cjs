@@ -183,7 +183,8 @@ ipcMain.handle('act', async (event, revision, action) => {
   return {};
 });
 let device = {
-  clock: 'system',
+  // The reviewed images show 12-hour times on every computer.
+  clock: '12',
   onStart: 'ask',
   idleMinutes: 0,
   miniShortcut: null,

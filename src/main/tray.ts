@@ -2,6 +2,7 @@ import { app, Menu, nativeImage, Tray } from 'electron';
 import { join } from 'node:path';
 import { disconnectAll } from './assistants';
 import { mac, type Context } from './context';
+import { fileMenu, helpMenu, viewMenu } from './menu';
 import { showMain, showMini } from './windows';
 
 const trayImages = new Map<number, Electron.NativeImage>();
@@ -84,16 +85,10 @@ export function createMenu(ctx: Context) {
                 { label: 'Disconnect all assistants', click: () => disconnectAll(ctx) },
               ],
             },
-            { label: 'File', submenu: [{ role: 'close' }] },
+            fileMenu(ctx),
             { role: 'editMenu' },
-            { label: 'View', submenu: [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }] },
-            {
-              label: 'Help',
-              submenu: [
-                { label: 'What’s new', click: () => showMain(ctx, 'highlights') },
-                { label: 'Local backups and integrations', click: () => showMain(ctx, 'settings') },
-              ],
-            },
+            viewMenu(ctx),
+            helpMenu(ctx),
             { role: 'windowMenu' },
           ]
         : [
@@ -109,16 +104,10 @@ export function createMenu(ctx: Context) {
                 { role: 'quit' },
               ],
             },
-            { label: 'File', submenu: [{ role: 'close' }] },
+            fileMenu(ctx),
             { role: 'editMenu' },
-            { label: 'View', submenu: [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }] },
-            {
-              label: 'Help',
-              submenu: [
-                { label: 'What’s new', click: () => showMain(ctx, 'highlights') },
-                { label: 'Local backups and integrations', click: () => showMain(ctx, 'settings') },
-              ],
-            },
+            viewMenu(ctx),
+            helpMenu(ctx),
             { role: 'windowMenu' },
           ],
     ),

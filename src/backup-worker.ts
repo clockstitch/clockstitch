@@ -72,6 +72,8 @@ function runDatabase() {
     switch (job.kind) {
       case 'meters':
         return { meters: store.readTransaction(() => loadMeters(reports, job.now)) };
+      case 'search':
+        return { search: store.readTransaction(() => store.search(job.query)) };
       case 'billing-report': {
         const now = Date.now();
         const data = store.readTransaction(() => loadPeriod(reports, job.query, 'report', now));
@@ -151,7 +153,9 @@ function runDatabase() {
       reply = execute(job, () => port.postMessage({ id, committing: true }));
     } catch (error) {
       const { backups } = profile;
-      const report = job.kind === 'billing-report' || job.kind === 'meters' || job.kind === 'billing-csv';
+      const search = job.kind === 'search';
+      const report =
+        search || job.kind === 'billing-report' || job.kind === 'meters' || job.kind === 'billing-csv';
       const { kind } = classify(error);
       if (kind !== 'other' || report) reportFailure(job.kind, error);
       if (kind === 'damaged' && report) {
@@ -164,6 +168,7 @@ function runDatabase() {
             (job.trackingOnly ? 'time' : 'billing') +
             ' CSV. Check the file name and folder permissions.',
         };
+      else if (search) reply = { error: 'Could not search your time entries. Try again.' };
       else if (report) reply = { error: 'Could not calculate this report. Try again.' };
       else {
         reply = backups.failure(error);

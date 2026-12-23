@@ -1,6 +1,7 @@
 import * as z from 'zod';
 import { colors, symbolNames } from './project-style';
 import { billingActions, billingChangeSchema, overrideSchema } from './billing-model';
+import { maxSearchPage } from './entry-search';
 import { assistants, sanitizeNote, type Assistant } from './model';
 
 const resumeOverlap = z.enum(['recorded', 'running']);
@@ -59,6 +60,7 @@ export const schema = z.discriminatedUnion('kind', [
     billing: billingChangeSchema.optional(),
   }),
   z.strictObject({ kind: z.literal('archive'), id, archived: z.boolean() }),
+  z.strictObject({ kind: z.literal('deleteProject'), id }),
   // Every active project, top to bottom.
   z.strictObject({ kind: z.literal('reorder'), ids: z.array(id).min(1).max(100000) }),
   z.strictObject({ kind: z.literal('start'), id, mode, note: z.string().trim().max(500).optional() }),
@@ -101,6 +103,14 @@ export const schema = z.discriminatedUnion('kind', [
   }),
 ]);
 export type Action = z.infer<typeof schema>;
+export const searchSchema = z.strictObject({
+  text: z.string().max(200),
+  projectId: id.optional(),
+  from: instant.optional(),
+  until: instant.optional(),
+  before: z.strictObject({ start: instant, id }).optional(),
+  limit: z.number().int().positive().max(maxSearchPage),
+});
 export const timeFields = {
   date: z.iso.date(),
   minutes: z.number().int().positive().max(1500),

@@ -3,6 +3,7 @@ import { ArrowUpRight, Maximize2, ChevronDown, Plus, Timer, PictureInPicture2 } 
 import { dayStart, ordered, summary, type Entry, type Project } from '../model';
 import { BudgetWarning, MiniWarning, ProjectBudget, useProjectMeters } from './Billing';
 import type { LiveMeter } from '../budget';
+import { TimerNote, useNoteDraft } from './TimerNote';
 import {
   type UI,
   api,
@@ -18,16 +19,18 @@ import {
   TimerButton,
   Brand,
   live,
-  lastStop,
+  lastEntry,
   style,
   span,
   clockFormat,
   dateLabel,
+  useRowAction,
   duration,
   pages,
   destinations,
 } from './shared';
-type TimerOptions = Pick<UI, 'open' | 'toggle' | 'billingEnabled'> & {
+type TimerOptions = Pick<UI, 'open' | 'toggle' | 'act' | 'billingEnabled'> & {
+  shortcuts: boolean;
   withBudgets: boolean;
   format: (t: number) => string;
   start: number;
@@ -40,38 +43,54 @@ const TimerRow = memo(function TimerRow({
   current,
   last,
   total,
+  position,
   options,
 }: {
   p: Project;
+  position: number;
   meters?: LiveMeter[];
   now: number;
   current?: Entry;
-  last?: number | null;
+  last?: Entry;
   total: number;
   options: TimerOptions;
 }) {
-  const { withBudgets, billingEnabled, format, start, seconds, open, toggle } = options;
+  const { withBudgets, billingEnabled, format, start, seconds, open, toggle, act, shortcuts } = options;
+  const draft = useNoteDraft(current, last, act);
+  const shortcut = shortcuts && position < 9 ? position + 1 : undefined;
   const sub = compact
     ? undefined
     : current
       ? 'Running since ' +
         (current.start < start ? dateLabel(current.start, true) + ' · ' : '') +
         format(current.start)
-      : last && last > start
-        ? 'Stopped at ' + format(last)
+      : last?.end && last.end > start
+        ? 'Stopped at ' + format(last.end)
         : undefined;
   return (
     <>
       <div
-        className={'project ' + (compact ? 'fastrow' : withBudgets ? 'timerow timed' : 'timerow')}
+        className={
+          'project ' +
+          (compact ? 'fastrow' : withBudgets ? 'timerow timed' : 'timerow') +
+          (draft.target ? ' noting' : '')
+        }
         style={withBudgets ? style(p.color) : undefined}
       >
-        <Name
-          p={p}
-          sub={sub}
-          active={!!current}
-          onClick={() => (compact ? api.show('edit:' + p.id) : open({ kind: 'project', project: p }))}
-        />
+        <div className={'timer-identity' + (current || draft.target ? ' noted' : '')}>
+          <Name
+            p={p}
+            sub={sub}
+            active={!!current}
+            onClick={() => (compact ? api.show('edit:' + p.id) : open({ kind: 'project', project: p }))}
+          />
+          {!compact && shortcut && (
+            <kbd className="shortcut-hint" aria-hidden="true">
+              {shortcut}
+            </kbd>
+          )}
+          <TimerNote p={p} current={current} draft={draft} />
+        </div>
         {withBudgets && (
           <ProjectBudget p={p} meters={meters} now={now} open={open} billingEnabled={billingEnabled} />
         )}
@@ -102,7 +121,13 @@ const TimerRow = memo(function TimerRow({
             {duration(total, seconds)}
           </span>
         </div>
-        <TimerButton p={p} active={!!current} toggle={toggle} />
+        <TimerButton
+          p={p}
+          active={!!current}
+          // Stop keeps a note that is still being typed.
+          toggle={current && draft.changed && !draft.finished ? () => void draft.save(true) : toggle}
+          shortcut={shortcut}
+        />
       </div>
       {!compact && current && <BudgetWarning current={current} meters={meters} now={now} />}
     </>
@@ -153,27 +178,42 @@ export function Timers({ ui }: { ui: UI }) {
     !compact &&
     (ui.budgets ? !!ui.budgets.meters.length : !!state.billing?.policies.some((row) => row.terms.budget));
   const { billingEnabled, toggle } = ui;
-  const { seconds } = state.settings;
+  const { seconds, shortcuts } = state.settings;
+  const act = useRowAction(ui.act);
   const options = useMemo(
-    () => ({ withBudgets, billingEnabled, format: clockFormat.format, start, seconds, open, toggle }),
-    [withBudgets, billingEnabled, clockFormat, start, seconds, open, toggle],
+    () => ({
+      withBudgets,
+      billingEnabled,
+      format: clockFormat.format,
+      start,
+      seconds,
+      shortcuts,
+      open,
+      toggle,
+      act,
+    }),
+    [withBudgets, billingEnabled, clockFormat, start, seconds, shortcuts, open, toggle, act],
   );
   // Yesterday's stops aren't shown on a timer row. Reuse the idle rows
   // while other projects tick or a new session arrives in either window.
   const idle = useMemo(
-    () => projects.map((p) => <TimerRow key={p.id} p={p} options={options} now={options.start} total={0} />),
+    () =>
+      projects.map((p, i) => (
+        <TimerRow key={p.id} p={p} position={i} options={options} now={options.start} total={0} />
+      )),
     [projects, options],
   );
   const rows = projects.map((p, i) => {
     const current = live(state, p),
-      last = compact ? undefined : lastStop(state, p.id),
+      last = lastEntry(state, p.id),
       usage = meters.get(p.id),
       total = data.totals.get(p.id) ?? 0;
-    if (!current && !total && !usage && !(last && last > start)) return idle[i];
+    if (!current && !total && !usage && !(last?.end && last.end > start)) return idle[i];
     return (
       <TimerRow
         key={p.id}
         p={p}
+        position={i}
         meters={usage}
         options={options}
         now={current ? now : start}
@@ -223,7 +263,7 @@ export function Timers({ ui }: { ui: UI }) {
           <p>
             {state.projects.length
               ? 'Restore a project or create a new one to track time.'
-              : 'Name a project, then click Start. You can run several timers at once.'}
+              : 'Name a project and its timer starts right away. You can run several at once.'}
           </p>
           <button className="primary" onClick={() => open({ kind: 'project' })}>
             <Plus />

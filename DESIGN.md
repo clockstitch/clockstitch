@@ -12,7 +12,7 @@ Use the [organization avatar](assets/github-avatar.png) at 900 × 900 pixels and
 
 ![Two active timers and two projects ready to start](screenshots/timers.png)
 
-Pin frequent projects and start a timer beside its name. When another project is active, [choose whether to switch or keep both](screenshots/switch.png). Stop one project directly or confirm **Stop all**. In a [small window](screenshots/narrow.png), the layout keeps names and controls visible and lets the list scroll.
+Drag projects into the order you use them and start a timer beside its name. A running timer shows its note, and the pencil opens it for corrections. When another project is active, [choose whether to switch or keep both](screenshots/switch.png). Stop one project directly or confirm **Stop all**. In a [small window](screenshots/narrow.png), the layout keeps names and controls visible and lets the list scroll.
 
 ## Mini timer
 

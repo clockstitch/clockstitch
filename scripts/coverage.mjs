@@ -31,6 +31,7 @@ try {
     'skills',
     'assets',
     'package.json',
+    'package-lock.json',
     'tsconfig.json',
     'CHANGELOG.md',
   ])
@@ -89,6 +90,7 @@ try {
   run('tests/billing-periods.mjs');
   run('tests/report-options.mjs');
   run('tests/tracking-only.mjs');
+  run('tests/finding-desktop.mjs');
 
   for (const file of await readdir(raw)) map.merge(JSON.parse(await readFile(join(raw, file), 'utf8')));
   const context = report.createContext({ dir: output, coverageMap: map });

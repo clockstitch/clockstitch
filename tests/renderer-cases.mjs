@@ -56,7 +56,8 @@ try {
   const initial = await getState(page);
   initial.clients = [{ id: 1, name: 'Work', access: 'ask' }];
   const status = (await page.evaluate(() => window.clockstitch.backup({ kind: 'list' }))).status;
-  const { device } = await page.evaluate(() => window.clockstitch.setup());
+  // Native time fields follow this computer. Switch to a 12-hour clock to check exact labels.
+  const device = { ...(await page.evaluate(() => window.clockstitch.setup())).device, clock: 'system' };
   const { projects, entries } = initial;
   entries.forEach((e) => (e.note = 'Session ' + e.id));
   await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'Win32' }));
@@ -418,6 +419,7 @@ try {
   await go('Time entries');
   // Travel without replacing the entry or advancing the clock. Both the
   // list and its timeline must pick up the new clock format on focus.
+  await push('device', { ...device, clock: '12' });
   const session = await page.context().newCDPSession(page);
   const startUTC = Date.UTC(2026, 6, 15, 15);
   await page.clock.setFixedTime(startUTC + 3600000);
@@ -438,6 +440,7 @@ try {
     await session.detach();
     await page.clock.setFixedTime(now);
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await push('device', device);
     await update({ entries, since });
   }
   const date = page.getByLabel('Choose day');
@@ -601,6 +604,7 @@ try {
   assert.equal(action.start, instant.start);
   assert.equal(action.end, instant.start);
 
+  await push('device', { ...device, clock: '12' });
   // Editing the same stopped entry from Timeline and List uses one preview.
   const recent = { id: 22, projectId: 3, start: now - 15 * minute, end: now, note: 'Just stopped' };
   await update({ entries: [recent, entries[1]] });
@@ -653,6 +657,7 @@ try {
   assert.deepEqual(await pending('actions'), []);
   await discardChanges(page);
   await gone(dialog);
+  await push('device', device);
   console.log('Duration previews, exact time validation and stale edits passed');
 
   await go('Projects');
@@ -874,6 +879,39 @@ try {
   await gone(dialog);
   await see('Automatic changes undone');
   console.log('Older activity and bulk undo passed');
+  // Assistant times follow the clock chosen in Settings too.
+  const asked = { id: 'clock', source: 'Work', expires: now + 60000, op: 'edit', projectId: projects[0].id };
+  for (const [clock, time, typed] of [
+    ['12', /2:3[12](:\d\d)?\sPM/, '1:05 PM'],
+    ['24', /14:3[12]/, '13:05'],
+  ]) {
+    await push('device', { ...device, clock });
+    await update({ activity: [started] });
+    const row = page.locator('.assistant-row');
+    await row.getByText(time).waitFor();
+    if (clock === '24') assert.doesNotMatch(await row.innerText(), /PM/);
+    await go('Undo several');
+    await dialog.getByLabel('Since').selectOption('custom');
+    const group = dialog.getByRole('group', { name: 'Date and time' });
+    if (await group.count()) {
+      await group.getByLabel('Date and time date').fill('2026-07-14');
+      await group.getByLabel('Date and time time').fill(typed);
+    } else await dialog.getByLabel('Date and time').fill('2026-07-14T13:05');
+    await nextFrame();
+    const last = await app.evaluate(() => globalThis.fixture.plans.splice(0).at(-1).value.scope.since);
+    assert.equal(last, new Date(2026, 6, 14, 13, 5).getTime());
+    await go('Cancel');
+    await gone(dialog);
+    await update({
+      pending: { ...asked, entryId: 1, start: now - 60000, end: now - 30000, previousEnd: now },
+    });
+    const copy = dialog.locator('.dialogcopy').first();
+    await copy.getByText(time).waitFor();
+    if (clock === '24') assert.doesNotMatch(await copy.innerText(), /PM/);
+    await update({ pending: null });
+    await gone(dialog);
+  }
+  await push('device', device);
   for (const [extra, text] of [
     [
       { end: now, note: 'New text', replacesNote: true },

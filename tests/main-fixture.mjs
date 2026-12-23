@@ -28,6 +28,7 @@ import * as timeFormat from '../src/time-format.ts';
 import * as model from '../src/model.ts';
 import * as billing from '../src/billing.ts';
 import * as billingModel from '../src/billing-model.ts';
+import * as validation from '../src/validation.ts';
 import * as budgetMonitor from '../src/budget-monitor.ts';
 
 const entry = resolve('src/main.ts');
@@ -287,6 +288,7 @@ export async function desktop(t, options = {}) {
     ipcMain,
     nativeTheme,
     powerMonitor,
+    systemPreferences: { getUserDefault: (key) => key === options.macClock },
     globalShortcut: {
       register(keys, press) {
         if (taken.has(keys) || hotkeys.has(keys)) return false;
@@ -374,6 +376,7 @@ export async function desktop(t, options = {}) {
       timeZoneWatcher: (change) => timeZone.timeZoneWatcher(change, options.zone ?? (() => 'UTC')),
     },
     './billing-model': billingModel,
+    './validation': validation,
     './budget-monitor': budgetMonitor,
     './helper-profiles': profiles,
     './assistant-setup': assistantSetup,
@@ -438,8 +441,8 @@ export async function desktop(t, options = {}) {
   );
   await flush();
   const main = windows[0];
-  const invoke = (name, ...args) =>
-    handlers.get(name)({ sender: main.webContents, senderFrame: main.webContents.mainFrame }, ...args);
+  const as = (web, name, ...args) => handlers.get(name)({ sender: web, senderFrame: web.mainFrame }, ...args);
+  const invoke = Object.assign((name, ...args) => as(main.webContents, name, ...args), { as });
   function menu(label) {
     const item = calls.menu.flatMap((item) => item.submenu ?? []).find((item) => item.label === label);
     item.click();

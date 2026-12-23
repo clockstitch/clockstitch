@@ -4,6 +4,7 @@ import { databasePath } from '../profile';
 import { isDamagedDatabase, recoverDatabase } from '../recovery';
 import { Service } from '../service';
 import { Tracker } from '../store';
+import { timeFormat } from './clock';
 import type { Context } from './context';
 import { requestedTransfer } from './csv';
 import { broadcast } from './state';
@@ -46,7 +47,10 @@ function recoverOnLaunch(ctx: Context) {
     const running = source.running.size;
     const result = dialog.showMessageBoxSync({
       type: 'warning',
-      message: 'Restore the backup from ' + new Date(source.created).toLocaleString() + '?',
+      message:
+        'Restore the backup from ' +
+        timeFormat(ctx, { dateStyle: 'medium', timeStyle: 'medium' })(source.created) +
+        '?',
       detail: [
         projects.length + ' projects · ' + source.sessions + ' time entries',
         'Clockstitch will keep the damaged database files in a new Recovery folder inside ' +

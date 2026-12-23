@@ -508,6 +508,43 @@ test('a week of automatic changes stays available and one undo covers all of the
   assert.throws(() => act({ kind: 'undoSince', ...scope }), /nothing left/);
 });
 
+test('bulk undo leaves out assistant projects that the user already deleted', async (t) => {
+  const { call, state, act, service } = fixture(t, 'routine');
+  await call({ op: 'create', name: 'Deleted' });
+  const deleted = state().projects.at(-1)!.id;
+  await call({ op: 'add', id: deleted, date: '2026-06-01', minutes: 10, requestId: 'gone' });
+  await call({ op: 'create', name: 'Undone' });
+  const undone = state().projects.at(-1)!.id;
+  await call({ op: 'add', id: undone, date: '2026-06-02', minutes: 10, requestId: 'kept' });
+  // Deletion waits for the time to go first, the same as undoing the creation.
+  assert.throws(() => act({ kind: 'deleteProject', id: deleted }), /has time entries/);
+  act({ kind: 'delete', id: state().entries.find((e) => e.projectId === deleted)!.id });
+  act({ kind: 'deleteProject', id: deleted });
+  const scope = { source: 'Helper', client: 1, since: noon };
+  assert.deepEqual(service().previewUndo(scope, state().revision), {
+    add: 1,
+    timers: 0,
+    running: 0,
+    create: 1,
+    stopped: 0,
+    changed: 0,
+  });
+  act({ kind: 'undoSince', ...scope });
+  assert.ok(!state().projects.some((p) => p.id === deleted || p.id === undone));
+  assert.throws(() => act({ kind: 'undoSince', ...scope }), /nothing left/);
+});
+
+test('deleting a project cancels an assistant request for it', async (t) => {
+  const { call, state, act } = fixture(t, 'ask');
+  act({ kind: 'create', name: 'Mistake', color: 0, icon: 0, start: false });
+  const id = state().projects.at(-1)!.id;
+  const request = call({ op: 'start', id });
+  assert.equal(state().pending?.op, 'start');
+  act({ kind: 'deleteProject', id });
+  await assert.rejects(request, /changed while approval was pending/);
+  assert.equal(state().pending, null);
+});
+
 test('bulk undo starts at the chosen time and rolls back completely on failure', async (t) => {
   const { call, act, store, tick, file } = fixture(t, 'routine');
   await call(add);

@@ -14,6 +14,7 @@ import {
 } from './rows';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { Connections, requestDigest, type Change } from './connections';
+import { EntrySearch, type SearchQuery } from './entry-search';
 import {
   changeWeekStart,
   checkCurrency,
@@ -31,6 +32,7 @@ import {
 } from './billing-store';
 import { zoneName } from './billing-calendar';
 import { planLocks } from './billing-locks';
+import { billableHoursMs } from './ledger';
 import type { BillingLock } from './billing-model';
 import { loadDates } from './billing-report';
 import type { ImportPlan } from './transfers';
@@ -41,6 +43,7 @@ import {
   type Data,
   type DataPatch,
   type Entry,
+  type ProjectUse,
   type UndoScope,
   addDays,
   weekStart,
@@ -63,6 +66,7 @@ const moved = 'Your computer’s clock moved back ';
 export class Tracker {
   private db: DatabaseSync;
   readonly connections: Connections;
+  private finder?: EntrySearch;
   private statements = new Map<string, StatementSync>();
   private readonly running: RunningTime;
   // Set when the last commit had to work around a clock that was set back.
@@ -220,6 +224,23 @@ export class Tracker {
   apply(input: Action) {
     this.commit(input);
     return this.snapshot();
+  }
+  search(query: SearchQuery) {
+    this.finder ??= new EntrySearch(this.db, (sql) => this.stmt(sql));
+    return this.finder.find(query, this.projects());
+  }
+  // What deleting a project would remove, beyond its settings.
+  projectUse(projectId: number): ProjectUse {
+    const locks = this.stmt('SELECT id FROM billing_locks WHERE projectId=?').all(projectId);
+    const charges = this.billedCharges(locks.map(({ id }) => Number(id)));
+    return {
+      entries: this.hasEntries(projectId),
+      billed: locks.length,
+      billedMs: charges.reduce((ms, charge) => ms + billableHoursMs(charge), 0),
+    };
+  }
+  private hasEntries(projectId: number) {
+    return !!this.stmt('SELECT 1 FROM sessions WHERE projectId=? LIMIT 1').get(projectId);
   }
   entry(id: number) {
     return readEntries(this.stmt(selectEntries + ' WHERE id=:id'), { id }).at(0);
@@ -413,9 +434,12 @@ export class Tracker {
         rows.push({ before, after });
       }
     };
-    const start = (id: number, mode?: Choice, note = '') => {
+    const start = (id: number, mode?: Choice, note?: string) => {
       if (project(id).archived) throw Error('Restore this project before starting a timer.');
-      if (get('SELECT id FROM sessions WHERE projectId=? AND end IS NULL', id)) return;
+      if (get('SELECT id FROM sessions WHERE projectId=? AND end IS NULL', id)) {
+        if (note !== undefined) throw Error('This project already has a running timer.');
+        return;
+      }
       if (get('SELECT id FROM sessions WHERE end IS NULL')) {
         if (!mode) throw Error('Another project is still running. Choose whether to switch or run both.');
         if (mode === 'switch') end();
@@ -426,7 +450,7 @@ export class Tracker {
         this.stmt(
           `INSERT INTO sessions(projectId,start,note) VALUES(:id,:t,:note) RETURNING ${sessionFields}`,
         ),
-        { id, t, note },
+        { id, t, note: note ?? '' },
       );
       changed.push(started);
       rows.push({ before: null, after: started });
@@ -486,6 +510,13 @@ export class Tracker {
               'UPDATE projects SET archived=0, position=(SELECT MAX(position)+1 FROM projects) WHERE id=?',
               a.id,
             );
+          break;
+        case 'deleteProject':
+          project(a.id);
+          if (this.hasEntries(a.id))
+            throw Error('This project has time entries. Archive it instead to keep its history.');
+          // Billing rules, reviews and billed work go with the project. Assistant activity keeps the name it recorded.
+          run('DELETE FROM projects WHERE id=?', a.id);
           break;
         case 'reorder': {
           // Accept only the complete active list, so a stale window cannot hide a project.

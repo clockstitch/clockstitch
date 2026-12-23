@@ -31,6 +31,7 @@ import {
 } from '../model';
 import { dateFormatter, Heading, api, local, span, type UI } from './shared';
 import { Dialog } from './Dialogs';
+import { DateTimeInput } from './TimeInput';
 
 function CopyButton({
   k,
@@ -383,15 +384,7 @@ function UndoSeveral({ ui, origins, close }: { ui: UI; origins: Origin[]; close:
           <option value="custom">Choose a time</option>
         </select>
         {since === 'custom' && (
-          <>
-            <label htmlFor="undo-time">Date and time</label>
-            <input
-              id="undo-time"
-              type="datetime-local"
-              value={custom}
-              onChange={(e) => setCustom(e.target.value)}
-            />
-          </>
+          <DateTimeInput label="Date and time" name="since" defaultValue={custom} change={setCustom} />
         )}
       </div>
       <div className="dialogcopy undo-plan" aria-live="polite">
