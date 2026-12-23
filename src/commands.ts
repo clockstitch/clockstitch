@@ -8,7 +8,7 @@ export function validAddress(address: unknown): address is string {
     /^(\/tmp\/clockstitch-[a-f0-9]{36}\.sock|\\\\\.\\pipe\\Clockstitch-[a-f0-9]{36})$/.test(address)
   );
 }
-export async function parseCommand(args: string[]): Promise<Tool | 'mcp'> {
+export async function parseCommand(args: string[]): Promise<Tool | 'mcp' | 'remind'> {
   // A flag keeps a second ID or a stray word from being saved as a note.
   const flag = args.indexOf('--note');
   const note = flag < 0 ? undefined : args[flag + 1];
@@ -18,7 +18,7 @@ export async function parseCommand(args: string[]): Promise<Tool | 'mcp'> {
     args = args.slice(0, flag);
   }
   const [op, arg, ...extra] = args;
-  if (op === 'mcp' && args.length === 1) return 'mcp';
+  if ((op === 'mcp' || op === 'remind') && args.length === 1) return op;
   // One-shot commands like status and start do not use the schema library.
   if (op === 'create' || op === 'add' || op === 'edit' || op === 'delete' || note !== undefined) {
     const { projectFields, toolSchema } = await import('./validation');
@@ -63,7 +63,7 @@ export async function parseCommand(args: string[]): Promise<Tool | 'mcp'> {
     input = { op, id: Number(arg) };
   else
     throw Error(
-      'Usage: clockstitch --profile PROFILE check | ping | projects | status | report today | report week | report month | report YYYY-MM-DD YYYY-MM-DD | budgets | create "Name" | start ID | stop ID [--note "Text"] | add ID YYYY-MM-DD MINUTES REQUEST_ID [--note "Text"] | edit ENTRY_ID MINUTES | delete ENTRY_ID | import | export | mcp',
+      'Usage: clockstitch --profile PROFILE check | ping | projects | status | report today | report week | report month | report YYYY-MM-DD YYYY-MM-DD | budgets | create "Name" | start ID | stop ID [--note "Text"] | add ID YYYY-MM-DD MINUTES REQUEST_ID [--note "Text"] | edit ENTRY_ID MINUTES | delete ENTRY_ID | import | export | remind | mcp',
     );
   if (extra.length) throw Error('Unexpected arguments.');
   return input;

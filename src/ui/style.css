@@ -873,6 +873,27 @@
   .setting .stack {
     max-width: 430px;
   }
+  .setting select {
+    height: 36px;
+    padding: 0 10px;
+    color: var(--ink);
+    background: var(--paper);
+    border: 1px solid var(--edge);
+    border-radius: 9px;
+    font-size: 13px;
+  }
+  .setting:has(+ .reminder-help) {
+    border-bottom: 0;
+  }
+  .reminder-help {
+    display: grid;
+    gap: 8px;
+    padding-bottom: 18px;
+    border-bottom: 1px solid var(--line);
+    .row {
+      flex-wrap: wrap;
+    }
+  }
   .setting .update-actions {
     display: grid;
     flex: none;

@@ -82,6 +82,9 @@ const content = z.strictObject({
     shortcuts: z.boolean(),
     sundayStart: z.boolean(),
   }),
+  // The reminder limit belongs to this computer. An older build can copy it into a backup
+  // without knowing about it. Restoring leaves the current limit alone.
+  reminder: z.unknown().optional(),
 });
 const invalid = 'Choose an intact Clockstitch backup. This file is damaged or has an unsupported format.';
 type Rows = ReturnType<typeof snapshotRows>;
@@ -619,7 +622,7 @@ export function saveLocalBackup(
           DROP TABLE IF EXISTS activity;
           DROP TABLE IF EXISTS time_requests;
           DROP TABLE IF EXISTS budget_alerts;
-          DELETE FROM preferences WHERE key IN ('connector','control');
+          DELETE FROM preferences WHERE key IN ('connector','control','reminder');
           CREATE TABLE clockstitch_backup(version INTEGER, created INTEGER, kind TEXT, checksum TEXT);
         `);
       // Keep the older format when the order is what older builds would show anyway.

@@ -47,7 +47,8 @@ import {
 import { addDays, ordered, dayStart, summary, weekStart, type Project, type Entry } from '../model';
 import { Dialog } from './Dialogs';
 import { BackupSettings, BackupDestination } from './Backups';
-import { BillingSettings } from './BillingSettings';
+import { AlertDelivery, BillingSettings } from './BillingSettings';
+import { defaultReminder, limitLabel, reminderLimits } from '../reminders';
 import {
   BillingReportView,
   DailyBreakdown,
@@ -1004,6 +1005,57 @@ function Switch({
     />
   );
 }
+function LongTimerReminders({ ui }: { ui: UI }) {
+  const { reminder } = ui.state;
+  const save = (minutes: number) => ui.act({ kind: 'reminder', minutes });
+  return (
+    <>
+      <Setting
+        label="Long timer reminders"
+        sub="Get a notification when a timer passes your limit. The timer keeps running until you stop it."
+      >
+        <div className="row">
+          {reminder && (
+            <select
+              aria-label="Remind me after"
+              value={reminder}
+              onChange={(e) => void save(Number(e.target.value))}
+            >
+              {[...new Set([...reminderLimits, reminder])]
+                .sort((a, b) => a - b)
+                .map((minutes) => (
+                  <option key={minutes} value={minutes}>
+                    {limitLabel(minutes)}
+                  </option>
+                ))}
+            </select>
+          )}
+          <input
+            type="checkbox"
+            role="switch"
+            className="toggle"
+            aria-label="Long timer reminders"
+            checked={!!reminder}
+            onChange={(e) => void save(e.target.checked ? defaultReminder : 0)}
+          />
+        </div>
+      </Setting>
+      {reminder && (
+        <div className="reminder-help">
+          <p>
+            Connected assistants also get the reminder with their next reply. Claude Code can wake up for it.{' '}
+            <button className="tlink" onClick={() => ui.go('bot')}>
+              Set up in Integrations
+            </button>
+          </p>
+          <div className="row">
+            <AlertDelivery check />
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
 export function Settings({ ui }: { ui: UI }) {
   const {
     login,
@@ -1211,6 +1263,7 @@ export function Settings({ ui }: { ui: UI }) {
             >
               <Switch ui={ui} k="shortcuts" label="Number shortcuts" />
             </Setting>
+            <LongTimerReminders ui={ui} />
           </section>
           <section aria-labelledby="data">
             <h2 tabIndex={-1} id="data">

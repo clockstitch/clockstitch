@@ -230,6 +230,24 @@ test('automatic snapshots include committed WAL data and suppress idle duplicate
   assert.equal(b.status().items.length, 3);
 });
 
+test('the reminder limit belongs to this computer, not to a backup', async (t) => {
+  const { b, project, svc, state, act, auto } = fixture(t);
+  project('Studio', true);
+  act({ kind: 'reminder', minutes: 240 });
+  assert.equal(auto(), true);
+  act({ kind: 'reminder', minutes: 60 });
+  assert.equal(auto(), false, 'changing the limit needs no new backup');
+  const { file } = b.create('manual');
+  assert.equal(readBackup(join(b.folder, file)).data.reminder, undefined);
+  // An older build copies preferences it doesn't know.
+  const copy = new DatabaseSync(join(b.folder, file));
+  copy.exec("INSERT INTO preferences(key,value) VALUES('reminder',30)");
+  copy.close();
+  await restore(svc, b, b.select(file, state()).token, false);
+  assert.equal(state().projects[0].name, 'Studio');
+  assert.equal(state().reminder, 60);
+});
+
 test('restore stops captured timers at copy time, revokes access, and leaves a reversible safety copy', async (t) => {
   const { b, project, svc, state, advance, act, file, store } = fixture(t);
   project('First', true);

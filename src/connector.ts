@@ -4,6 +4,7 @@ import { request } from './connector-client';
 import { homedir } from 'node:os';
 import type { Tool } from './model';
 import { parseCommand } from './commands';
+import { claudeCode, commandLine, waitForReminder } from './reminder-hook';
 import { version } from '../package.json';
 
 const dataDir = profileDir(
@@ -131,6 +132,20 @@ async function mcp() {
   );
   await server.connect(new StdioServerTransport());
 }
+// Exit code 2 asks Claude Code to wake up and read the message.
+async function remind(profile: string) {
+  // Claude Code sends the hook details on stdin. Discard them.
+  if (!process.stdin.isTTY) process.stdin.resume().on('error', () => {});
+  const session = await claudeCode(process.env, process.ppid, commandLine);
+  const message =
+    session &&
+    (await waitForReminder(
+      (input) => request(dataDir, input, undefined, readProfile(dataDir, profile)),
+      session,
+    ));
+  if (!message) process.exit(0);
+  process.stderr.write(message + '\n', () => process.exit(2));
+}
 async function main() {
   // An obsolete configuration must never fall through to unnamed app access.
   if (
@@ -141,15 +156,15 @@ async function main() {
     throw Error(
       'Remove the old connection code and copy fresh setup instructions from Clockstitch Settings → Integrations.',
     );
-  if (args[0] === '--profile') connection = readProfile(dataDir, args.splice(0, 2)[1] ?? '');
-  else if (process.env.CLOCKSTITCH_PROFILE !== undefined)
-    connection = readProfile(dataDir, process.env.CLOCKSTITCH_PROFILE);
-  if (!connection)
+  const profile = args[0] === '--profile' ? (args.splice(0, 2)[1] ?? '') : process.env.CLOCKSTITCH_PROFILE;
+  if (profile !== undefined) connection = readProfile(dataDir, profile);
+  if (profile === undefined || !connection)
     throw Error(
       'Connect an assistant in Clockstitch Settings → Integrations and copy fresh setup instructions.',
     );
   const input = await parseCommand(args);
   if (input === 'mcp') return mcp();
+  if (input === 'remind') return remind(profile);
   console.log(
     JSON.stringify(await request(dataDir, input, undefined, connection)).replace(
       /[^\x20-\x7e]/g,

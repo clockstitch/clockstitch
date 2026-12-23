@@ -1,5 +1,11 @@
 [
   {
+    "id": "long-timer-reminders",
+    "title": "Catch a forgotten timer",
+    "description": "Choose a limit in Settings → Time tracking and get asked if you’re still working. Assistants see it in their next reply, and Claude Code can wake up to check. Timers keep running until you stop them.",
+    "icon": "Timer"
+  },
+  {
     "id": "assistant-notes-and-reports",
     "title": "Ask your assistant for more",
     "description": "Have it note what you did when it logs time or stops a timer. Ask for totals over any dates or how much of an hour budget is left. It can’t read your notes, rates or earnings.",

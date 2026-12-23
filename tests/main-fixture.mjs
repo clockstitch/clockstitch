@@ -21,6 +21,7 @@ import * as model from '../src/model.ts';
 import * as billing from '../src/billing.ts';
 import * as billingModel from '../src/billing-model.ts';
 import * as budgetMonitor from '../src/budget-monitor.ts';
+import * as reminders from '../src/reminders.ts';
 
 const entry = resolve('src/main.ts');
 const load = createRequire(entry);
@@ -316,6 +317,7 @@ export async function desktop(t, options = {}) {
     './billing': billing,
     './billing-model': billingModel,
     './budget-monitor': budgetMonitor,
+    './reminders': reminders,
     './helper-profiles': profiles,
     './assistant-setup': assistantSetup,
     '../skills/clockstitch/SKILL.md': readFileSync('skills/clockstitch/SKILL.md', 'utf8'),

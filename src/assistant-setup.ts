@@ -1,6 +1,7 @@
 import { profileId } from './helper-profiles';
 import { posix, win32 } from 'node:path';
 import type { Assistant } from './model';
+import { hookHours } from './reminder-hook';
 
 export function skillRequest(skill: string) {
   return `Save only the following text as a private skill named Clockstitch. Leave out this conversation, commands with private codes, personal paths and all real project data. Do not publish it, change permissions or run anything now. Tell me whether the skill was saved.
@@ -61,5 +62,18 @@ Only when requested, use start ID, stop ID, or create "Name" (letters, digits, s
       prompt = `claude mcp add --scope user --transport stdio ${server} ${options} -- ${launch}`;
     if (assistant === 'gemini') prompt = `gemini mcp add --scope user ${options} ${server} ${launch}`;
   }
-  return { helper: command + ' status', mcp, prompt };
+  // Claude Code starts one waiting helper per session. A newer one replaces it after each turn.
+  const hook = {
+    type: 'command',
+    ...(mac
+      ? { command: command + ' remind' }
+      : {
+          shell: 'powershell',
+          command: `$env:ELECTRON_RUN_AS_NODE='1'; & ${launchWindows} --profile ${profileId(connection)} remind | Write-Output; exit $LASTEXITCODE`,
+        }),
+    asyncRewake: true,
+    timeout: hookHours * 3600,
+  };
+  const hooks = { SessionStart: [{ hooks: [hook] }], Stop: [{ hooks: [hook] }] };
+  return { helper: command + ' status', mcp, prompt, hook: JSON.stringify({ hooks }, null, 2) };
 }
