@@ -2,6 +2,7 @@ import { dialog, powerMonitor } from 'electron';
 import { awayHandler } from '../away';
 import { dayStart, sanitizeLabel } from '../model';
 import { span } from '../time-format';
+import { timeZoneWatcher } from '../time-zone';
 import type { Context } from './context';
 import { recordFailure } from './diagnostics';
 import { lastInput, pauseIdle, watchIdle } from './idle';
@@ -107,6 +108,14 @@ export function watchPower(ctx: Context) {
   );
   const track = (event: Parameters<typeof away>[0], at?: number) =>
     void away(event, at).catch(() => recordFailure(ctx, 'Unable to show the time review prompt'));
+  // Reports, budgets and dates sent to assistants use local days.
+  const checkTimeZone = timeZoneWatcher(() => {
+    ctx.backups.refreshTimeZone();
+    ctx.service.refresh();
+  });
+  setInterval(() => {
+    if (!ctx.quitting) checkTimeZone();
+  }, 60_000).unref();
   const states = { suspend: false, 'lock-screen': false };
   const leave = (event: keyof typeof states) => () => {
     states[event] = true;
@@ -115,7 +124,10 @@ export function watchPower(ctx: Context) {
   };
   const enter = (event: 'resume' | 'unlock-screen', ended: keyof typeof states) => () => {
     states[ended] = false;
-    if (!ctx.quitting) void ctx.budgets.tick();
+    if (!ctx.quitting) {
+      checkTimeZone();
+      void ctx.budgets.tick();
+    }
     track(event);
     pauseIdle(ctx, states.suspend || states['lock-screen']);
   };

@@ -101,12 +101,12 @@ Select **Hide amounts** on Reports before screen sharing. This also turns on **S
 Open **Settings → Manage backups**. Clockstitch saves your work immediately in SQLite. It checks for changes at launch, every 30 seconds while running and when you quit. While a timer is active, it also makes an hourly backup. Backups require no account, network or background service. Each computer has its own history.
 
 - **Back up now** saves a separate, verified SQLite file even while timers are running. It includes projects, archived projects, project order, time entries, notes, rates, billing rules, hour budgets, manual overrides, review decisions and display preferences.
-- **Open folder** opens the `Backups` folder beside the local database. Clockstitch keeps the 10 newest automatic files plus the latest one from each of the most recent 30 days with backups. Manual, **Before update**, **Before import** and **Before restore** copies stay until you confirm deletion. Automatic copies are managed by retention.
+- **Open folder** opens the `Backups` folder beside the local database. Clockstitch keeps the 10 newest automatic files, the latest one from each of the last 48 hours and the latest one from each of the most recent 30 days with backups. Manual, **Before update**, **Before import** and **Before restore** copies stay until you confirm deletion. Automatic copies are managed by retention.
 - **Restore** previews a saved file. **Restore from file** opens a copy you moved elsewhere, including a backup from your other computer. Restoring replaces the local history. It does not merge two histories.
 
 Check the date, project and time entry counts, and running timers before choosing **Restore backup**. A timer that was running in the backup ends at the backup time by default. Choose **Keep running** only if you want all the elapsed time since then counted. Restoring turns off local connector access. You can enable it again in **Settings → Integrations**.
 
-Clockstitch verifies the backup again and saves a **Before restore** copy of your current work before making changes. If either check fails, it leaves your current records alone. To undo a restore, select the corresponding **Before restore** copy and review it. If the live database is unreadable and SQLite reports corruption at startup, choose **Choose a backup…**. After confirmation Clockstitch puts the damaged files in a separate `Recovery-` folder in the data directory and starts from the selected backup.
+Clockstitch verifies the backup again and saves a **Before restore** copy of your current work before making changes. If either check fails, it leaves your current records alone. To undo a restore, select the corresponding **Before restore** copy and review it. If some of your saved data is damaged, Clockstitch says so. Choose **Review latest backup**, or **Choose a backup…** if the app cannot open. After confirmation Clockstitch puts the damaged files in a separate `Recovery-` folder in the data directory and starts from the selected backup.
 
 **Protect against drive failure.** The automatic files share the drive with the database. Use **Back up now → Open folder** and copy the new manual `.sqlite` file to a separate private drive periodically. The files include notes and any rates and have no separate encryption. Only restore files you trust.
 
@@ -114,7 +114,7 @@ Clockstitch verifies the backup again and saves a **Before restore** copy of you
 
 1. Set up your sync app and create a private folder on this computer. Use a separate folder for each computer. Backup files include notes and any rates and have no separate encryption.
 2. In **Settings → Backup destination → Choose folder**, select that folder. Review the path and cleanup choice, then select **Save copies**. Clockstitch makes a manual backup immediately and copies new verified snapshots there. Earlier backups stay local.
-3. Check **Last copied to folder** in Settings. This confirms a local file copy. Check OneDrive or Google Drive for upload progress. If the folder is unavailable, Clockstitch keeps working locally and retries on its regular checks while the source files are retained.
+3. Check **Last copied to folder** in Settings. This confirms a local file copy. Check OneDrive or Google Drive for upload progress. If the folder is unavailable or stops responding, Clockstitch keeps working locally and retries on its regular checks while the source files are retained.
 4. To recover data, use **Settings → Manage backups → Restore from file**. The picker starts in the selected folder. Make the file available offline if needed. Check the preview before restoring.
 
 Recommended cleanup keeps the five newest automatic copies and the last copy from each of seven previous active days, up to 12 per configuration. Only verified automatic copies tracked by this computer are eligible. Manual, before-import and before-restore copies stay until you remove them. With cleanup off, copies accumulate. **Stop copying** or switching to another folder ends retries and cleanup for the previous folder without deleting its files. The live database and local backup schedule stay on this computer.
@@ -125,7 +125,7 @@ Recommended cleanup keeps the five newest automatic copies and the last copy fro
 
 **Settings → Export CSV** saves all projects, including archived and empty ones, and their time entries. It includes notes. Running timers export through the time of export. Exports preserve instant stops and timers started in the same millisecond as the export. Keep the `Running` column to import zero-length snapshots. Manually added entries need a positive duration. The file uses UTF-8, quoted fields and UTC timestamps. Protect it like a backup.
 
-**Settings → Import CSV** lets you pick a file up to 64 MB and review counts before merging. Clockstitch matches projects by name, preserves existing settings, skips duplicate entries and imports sessions as stopped. It rejects invalid dates, future entries and conflicts within a project. A failed import leaves the history intact. To undo a merge, open **Manage backups** and restore the **Before import** copy. Use a full backup to move preferences and active timers.
+**Settings → Import CSV** lets you pick a file up to 64 MB and review counts before merging. Clockstitch matches projects by name, preserves existing settings, skips duplicate entries and imports sessions as stopped. A row exported from a running timer matches the entry with the same project, start and note, even if you have stopped it since. It rejects invalid dates, future entries and conflicts within a project, and names the record and dates that overlap. A failed import leaves the history intact. To undo a merge, open **Manage backups** and restore the **Before import** copy. Use a full backup to move preferences and active timers.
 
 For a project list, use only the `Project` column. For time entries include both `Start` and `End` in ISO 8601 with a time zone. Blank dates and notes add a project without any time. Optional columns are `Note`, `Color` (0–6), `Icon` (0–7), `Pinned`, `Archived` and `Running` (flags use 0 or 1). Imported projects join the bottom of the list. `Pinned` is kept for older files and no longer changes the order. Example file
 
@@ -154,17 +154,21 @@ Keep the setup for each connection private. Its profile selects a credential sto
 
 | Permission | What happens |
 | --- | --- |
-| Read only | The assistant can list active projects, check running timers and read totals. |
-| Ask every time | Clockstitch asks you to approve each change within 45 seconds. |
-| Allow routine changes | The assistant can add completed time, start and stop timers and create stopped projects automatically. Clockstitch asks before overlaps, edits, deletions and CSV transfers. |
+| Read only | The assistant can list active projects, check running timers, list time entries and read totals. It can see that an entry has a note, but not what the note says. |
+| Ask every time | Clockstitch asks you to approve each change within three minutes. |
+| Allow routine changes | The assistant can add completed time, start and stop timers and create stopped projects automatically. Clockstitch asks before overlaps, edits, deletions and CSV transfers. It also asks about each change after 100 in an hour or 300 in a day. |
 
 Try “Add two hours to Studio for yesterday.” Clockstitch finds a free interval for that project, using the same rules as **Add time**. It asks before counting time that overlaps another project. Two entries on the same project cannot overlap. Your assistant may also ask for its own permissions.
 
-**Recent activity** shows the last 30 project and time changes from local clients. Use **Undo** for an automatic change while the affected records are still unchanged. Undoing a start removes the running session. Undoing a stop counts all time since the stop. If that would count time for two projects at once, Clockstitch asks you to confirm. Undo is unavailable if the same project has a later entry or a timer started since the stop is still running. A new project must be empty to undo its creation.
+When a request arrives while you’re working in another app, Clockstitch sends a notification without taking the keyboard. Select it to review the request.
+
+**Recent activity** shows recent project and time changes from local clients. Choose **Show more** for older ones. Use **Undo** for an automatic change from the last 7 days while the affected records are still unchanged. Undoing a start removes the running session. Undoing a stop counts all time since the stop. If that would count time for two projects at once, Clockstitch asks you to confirm. Undo is unavailable if the same project has a later entry or a timer started since the stop is still running. A new project must be empty to undo its creation.
+
+To reverse a batch, choose **Undo several**. It removes one assistant’s automatic changes since a time you choose. It shows the counts first and leaves out records that have changed since. Timers that the assistant only stopped stay stopped.
 
 **Disconnect** revokes one connection. If you have several, **Disconnect all assistants** revokes them together. Disconnecting the last assistant turns local access off. Your projects and time entries stay in place.
 
-If an assistant retries an add-time request with the same ID on the same connection, Clockstitch prevents a duplicate even after you undo it or it leaves Recent activity. Restoring a backup clears local activity and the record of previous requests.
+If an assistant retries an add-time request with the same ID on the same connection, Clockstitch returns the original entry and adds nothing. If you deleted or undid that entry, it says so and still adds nothing. Restoring a backup clears local activity and the record of previous requests.
 
 **Having trouble?** Open **Set up** beside the assistant, expand **Can’t connect?** or **Local commands and permissions**, then choose **Test local helper**. This checks the connection on your computer without reading project data. Your assistant still needs to send its own request to show **Connected this session**.
 
@@ -174,25 +178,38 @@ If an assistant retries an add-time request with the same ID on the same connect
 
 For [Codex](https://learn.chatgpt.com/docs/extend/mcp), [Claude Code](https://code.claude.com/docs/en/mcp) and [Gemini CLI](https://geminicli.com/docs/tools/mcp-server/), choose the corresponding assistant and **Copy install command**. Run it in PowerShell on Windows or Terminal on Mac with the matching CLI installed. It registers a separate local server in the user's configuration. Keep the command private. Restart the client and ask it to check your Clockstitch timers.
 
+For Claude Desktop, Cursor and VS Code, choose the assistant, then **Open in** that app. The app shows what it will add and asks first. If nothing opens, use **Advanced setup with MCP**.
+
 For other local clients, choose **Other assistant**, then **Set up → Advanced setup with MCP → Copy MCP config**. Add the `clockstitch` server to the client’s existing `mcpServers` object, keeping other servers. For separate fields, use the exact command, arguments and environment from the configuration, including `CLOCKSTITCH_PROFILE`. If the server name is already taken, use a different server name in the client. Restart the client and call `running_timers`. The client must support local stdio servers on the same computer. Clockstitch has no remote endpoint.
 
 | MCP tool | Helper arguments | What it returns |
 | --- | --- | --- |
 | Helper only | `ping` | Confirms the named profile works without reading data or marking the assistant connected. |
-| Helper only | `check` | Current access, today, yesterday and local time zone. Excludes project and timer data. |
+| `get_context` | `check` | Current access, today, yesterday, local time zone and first day of the week. Excludes project and timer data. |
 | `list_projects` | `projects` | Active project names, IDs and timer status |
 | `running_timers` | `status` | Running projects and UTC start times |
-| `time_report` with `period` set to `today` or `week` | `report today` or `report week` | Local period, elapsed milliseconds, project milliseconds and per-project totals. Weeks start on Monday unless **Start weeks on Sunday** is enabled in Settings. |
+| `time_report` with `period` set to `today` or `week`, or with `from` and `to` dates | `report today`, `report week` or `report FROM TO` | Up to 366 days. Local period, elapsed milliseconds, project milliseconds and per-project totals. Weeks start on Monday unless **Start weeks on Sunday** is enabled in Settings. |
+| `list_entries` with `from`, `to` and optional `projectId` and `limit` | `entries FROM TO [PROJECT_ID]` | Entries from up to 31 days, newest first, with IDs, UTC times and whether each has a note. Returns 100 by default and 200 at most, and says how many it left out. Includes archived projects. |
 | `create_project` with `name` | `create "Project name"` | New project ID and stopped status |
-| `add_time` with `projectId`, `date`, `minutes`, `requestId` | `add ID YYYY-MM-DD MINUTES REQUEST_ID` | Chosen UTC start, end, project ID and entry ID. Use whole minutes and a new alphanumeric request ID per addition. Reuse it on retries to prevent duplicates. |
-| `edit_time` with `entryId` and `minutes` | `edit ENTRY_ID MINUTES` | After approval, changes a completed entry’s duration. Keeps its start and note. |
+| `add_time` with `projectId`, `date`, `minutes`, `requestId` | `add ID YYYY-MM-DD MINUTES REQUEST_ID` | Chosen UTC start, end, project ID and entry ID. Use whole minutes and a new alphanumeric request ID per addition. Reuse it on retries to get the original entry back. Accepts a note. |
+| `edit_time` with `entryId` and `minutes`, `note` or both | `edit ENTRY_ID [MINUTES]` | After approval, changes a completed entry’s duration or replaces its note. Keeps its start. An empty note removes the current one. |
 | `delete_time` with `entryId` | `delete ENTRY_ID` | After approval, removes the completed entry and its note. |
 | `export_csv` | `export` | Counts after you choose a destination or a cancellation result |
 | `import_csv` | `import` | Counts after local review or a cancellation result |
-| `start_timer` with numeric `projectId` | `start ID` | Result of the start or an unchanged status |
-| `stop_timer` with numeric `projectId` | `stop ID` | Result of the stop or an unchanged status |
+| `start_timer` with numeric `projectId` | `start ID` | The new entry and any timer stopped by a switch, or an unchanged status. Accepts a note. |
+| `stop_timer` with numeric `projectId` | `stop ID` | The completed entry or an unchanged status |
 
-**Copy test command** gives a shell command for macOS or PowerShell on Windows. Replace the final `status` with the appropriate helper arguments. The MCP server and the command use the same local service. No client can choose the overlap policy on your behalf. Approval is single-use and expires after 45 seconds. Requests are canceled on disconnect, rejection, revocation or a conflicting local change.
+Add `--note "TEXT"` to the end of `add`, `edit` or `start` to include a note of up to 500 characters.
+
+**Copy test command** gives a shell command for macOS or PowerShell on Windows. Replace the final `status` with the appropriate helper arguments. The MCP server and the command use the same local service. No client can choose the overlap policy on your behalf. Approval is single-use and expires after three minutes. Requests are canceled on disconnect, rejection, revocation or a local change that affects them.
+
+## If your computer’s clock changes
+
+Timers use your computer’s date and time. If the clock is set back while a timer runs and Clockstitch has been open since it started, stopping the timer keeps the time it counted and moves the start earlier. A message asks you to check the entry. If Clockstitch can’t tell how long the timer ran, it asks you to correct the clock or edit the entry. When your time zone changes, day and week totals update within a minute.
+
+## Copy diagnostics for a bug report
+
+**Settings → Copy diagnostics** copies the app version, your operating system and recent crash and storage errors. It leaves out error messages, project names, notes and folder paths. Nothing is sent. Read the text before you paste it into a report.
 
 ## Storage and access
 
@@ -201,4 +218,4 @@ Each computer has its own SQLite database. Only backup copies can be synced thro
 - Windows uses `%LOCALAPPDATA%\Clockstitch Time Tracker\clockstitch.sqlite`.
 - macOS uses `~/Library/Application Support/Clockstitch Time Tracker/clockstitch.sqlite`.
 
-Keep the data directory private. The app uses the permissions of your OS account. The local helper starts accepting requests only after you confirm a connection. Each request needs a valid profile to read project names, timers and totals or request changes. The helper omits notes and offers no backup or restore commands. Other programs running as you may already have direct access to your files. The helper communicates through a per-launch local socket or named pipe.
+Keep the data directory private. The app uses the permissions of your OS account. The local helper starts accepting requests only after you confirm a connection. Each request needs a valid profile to read project names, timers, time entries and totals or request changes. The helper never returns the text of a note and offers no backup or restore commands. Other programs running as you may already have direct access to your files. The helper communicates through a per-launch local socket or named pipe.

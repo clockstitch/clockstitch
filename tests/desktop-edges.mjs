@@ -1,6 +1,7 @@
 // Exercise the built app and real preload with controlled native dialogs.
 import { checkHistoricalEdits, checkUnavailableServices } from './desktop-renderer.mjs';
 import { DatabaseSync } from 'node:sqlite';
+import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, readdir, realpath, utimes, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -496,6 +497,110 @@ async function checkRecovery(file, resume) {
   app = undefined;
 }
 
+const dispatch = async (page, action) => {
+  const { revision } = await getState(page);
+  const reply = await page.evaluate(
+    ([revision, action]) => window.clockstitch.dispatch(revision, action),
+    [revision, action],
+  );
+  assert.equal(reply.error, undefined);
+};
+
+// Damage old history that the app never loads, then follow the guidance.
+async function checkDamagedHistory() {
+  const home = join(root, 'damaged');
+  const file = join(home, 'clockstitch.sqlite');
+  let page = await launch(home);
+  await dispatch(page, { kind: 'create', name: 'Private client', color: 1, icon: 1, start: false });
+  await app.close();
+  const db = new DatabaseSync(file);
+  try {
+    const insert = db.prepare('INSERT INTO sessions(projectId,start,end,note) VALUES(1,?,?,?)');
+    db.exec('BEGIN');
+    for (let i = 0; i < 2000; i++)
+      insert.run(1.6e12 + i * 3600000, 1.6e12 + i * 3600000 + 60000, `Old entry ${i} `.repeat(10).trim());
+    db.exec('COMMIT');
+  } finally {
+    db.close();
+  }
+  page = await launch(home);
+  const saved = await page.evaluate(() => window.clockstitch.backup({ kind: 'create' }));
+  assert.ok(saved.status.items.some((item) => item.kind === 'manual'));
+  await app.close();
+  const bytes = await readFile(file);
+  const at = bytes.indexOf('Old entry 1000 ');
+  assert.ok(at > 0);
+  bytes.fill(0xff, at - (at % 4096), at - (at % 4096) + 4096);
+  await writeFile(file, bytes);
+
+  page = await launch(home);
+  await dispatch(page, { kind: 'create', name: 'After backup', color: 1, icon: 1, start: false });
+  await click(page, 'Settings');
+  await click(page, 'Manage backups');
+  await page.getByText('Some of your saved data is damaged').waitFor({ timeout: 15000 });
+  if (process.env.CLOCKSTITCH_TEST_SHOTS)
+    await page.screenshot({ path: join(process.env.CLOCKSTITCH_TEST_SHOTS, 'damaged.png') });
+  await click(page, 'Review latest backup');
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText(/move the damaged database to a Recovery folder/).waitFor();
+  await dialog.getByText(/1 project · 2000 entries/).waitFor();
+  await click(page, 'Restore backup');
+  await page.getByText(/^Backup restored\. The damaged files are in a Recovery folder/).waitFor();
+  await page.getByText('Automatic backups are on').waitFor();
+  assert.deepEqual(
+    (await getState(page)).projects.map((p) => p.name),
+    ['Private client'],
+  );
+  const kept = (await readdir(home)).filter((name) => name.startsWith('Recovery-'));
+  assert.equal(kept.length, 1);
+  assert.ok((await readdir(join(home, kept[0]))).includes('clockstitch.sqlite'));
+  await dispatch(page, { kind: 'start', id: 1 });
+
+  await click(page, 'Back to Settings');
+  await click(page, 'Copy diagnostics');
+  await page.getByText('Diagnostics copied. Read the text before you share it.').waitFor();
+  if (process.env.CLOCKSTITCH_TEST_SHOTS)
+    await page.screenshot({ path: join(process.env.CLOCKSTITCH_TEST_SHOTS, 'diagnostics.png') });
+  const copied = await app.evaluate(() => globalThis.copied);
+  assert.match(copied, /^Clockstitch \d.*\n.+\n\n.*automatic damaged \[worker, .*\]\n {2}Error SQLITE 11\n/);
+  assert.doesNotMatch(copied, /client|Old entry/i);
+  assert.ok(!copied.includes(home));
+  await app.close();
+  app = undefined;
+}
+
+// Node waits for every worker before it exits. A stalled one must not keep the
+// app from quitting, and the copy it was making must wait for the next launch.
+async function checkStalledFolder() {
+  if (process.platform === 'win32') return;
+  const home = join(root, 'stalled');
+  const drive = join(root, 'drive');
+  await mkdir(home);
+  await mkdir(drive);
+  execFileSync('mkfifo', [join(home, 'pipe')]);
+  const config = join(home, 'backup-destination.json');
+  await writeFile(config, JSON.stringify({ folder: drive, pending: [], cleanup: false, managed: [] }));
+  const page = await launch(home, { CLOCKSTITCH_TEST_STALL: '1' });
+  await dispatch(page, { kind: 'create', name: 'Kept', color: 1, icon: 1, start: true });
+  const creating = page.evaluate(() => window.clockstitch.backup({ kind: 'create' }));
+  await eventually(async () => (await readdir(home)).includes('stalled'), 'the copy never started');
+  const began = Date.now();
+  const report = await page.evaluate(
+    (day) => window.clockstitch.billingReport({ day, period: 'day' }, 1),
+    began,
+  );
+  assert.equal(report.projects.length, 1);
+  assert.equal((await creating).status.items.length, 1);
+  const { pid } = app.process();
+  await app.close();
+  app = undefined;
+  assert.ok(Date.now() - began < 25000, 'Quitting waited for the stalled folder');
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  const { pending } = JSON.parse(await readFile(config, 'utf8'));
+  assert.deepEqual(pending.map(({ file }) => file).sort(), (await readdir(join(home, 'Backups'))).sort());
+  assert.equal(pending.length, 2);
+}
+
 try {
   const home = join(root, 'profile');
   const temp = join(home, 'temp');
@@ -564,8 +669,10 @@ try {
   await checkAbandonedRecovery(file, home);
   await checkRecovery(file, true);
   await checkRecovery(file, false);
+  await checkDamagedHistory();
+  await checkStalledFolder();
   console.log(
-    'Desktop request validation, CSV cancellation, window recovery, idle review and database recovery passed.',
+    'Desktop request validation, CSV cancellation, window recovery, idle review, database recovery, damaged history and a stalled backup folder passed.',
   );
 } catch (error) {
   await captureFailure('desktop-edges', app, error);

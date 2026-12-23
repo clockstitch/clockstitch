@@ -124,14 +124,17 @@ export type State = Data & {
   activity?: Activity[];
   // The user's last change to time entries, while it can still be undone.
   undo?: UndoOffer;
+  // Something the user should check about the latest change.
+  notice?: string;
 };
 export type DataPatch = {
   changed: Entry[];
   removed?: number;
-  project?: Project;
   // A reorder replaces every project's position at once.
   projects?: Project[];
   setting?: Extract<Action, { kind: 'settings' }>;
+  // Something the user should check about this change.
+  notice?: string;
 };
 export type StateUpdate = State | (Pick<State, 'revision' | 'pending' | 'activity' | 'undo'> & DataPatch);
 
@@ -168,17 +171,11 @@ function keepUnchanged(old: Project[], next: Project[]) {
   });
 }
 export function applyPatch<T extends Data>(data: T, patch: DataPatch): T {
-  const { project, setting } = patch;
-  let projects = patch.projects ? keepUnchanged(data.projects, patch.projects) : data.projects;
-  if (project) {
-    // New ids are allocated by AUTOINCREMENT and belong at the end.
-    const index = projects.findIndex((p) => p.id === project.id);
-    projects = index < 0 ? [...projects, project] : projects.with(index, project);
-  }
+  const { setting } = patch;
   return {
     ...data,
     entries: mergeEntries(data, patch),
-    projects,
+    projects: patch.projects ? keepUnchanged(data.projects, patch.projects) : data.projects,
     settings: setting ? { ...data.settings, [setting.key]: setting.value } : data.settings,
   };
 }
@@ -211,7 +208,13 @@ export type Setup = {
 export type BackupKind = 'auto' | 'manual' | 'safety' | 'import' | 'upgrade';
 export type BackupItem = { file: string; created: number; kind: BackupKind; size: number };
 export type CopyStatus = { folder: string; cleanup: boolean; copiedAt?: number; warning: string };
-export type BackupStatus = { items: BackupItem[]; warning: string; destination?: CopyStatus };
+export type BackupStatus = {
+  items: BackupItem[];
+  warning: string;
+  destination?: CopyStatus;
+  // SQLite reported damage in the live database.
+  damaged?: boolean;
+};
 export type RestorePreview = {
   token: string;
   created: number;
@@ -230,6 +233,9 @@ export type BackupReply = {
   preview?: RestorePreview;
   error?: string;
   restored?: boolean;
+  // The live database is damaged, so restoring has to replace its files.
+  damaged?: boolean;
+  notice?: string;
 };
 export type ShortcutStatus = { keys: string | null; active: boolean; error?: string };
 export type TransferCounts = { projects: number; sessions: number; skipped: number };
@@ -295,6 +301,7 @@ export type Bridge = {
   entry: (id: number) => Promise<Entry | undefined>;
   setup: () => Promise<Setup>;
   openDataFolder: () => Promise<boolean>;
+  copyDiagnostics: () => Promise<void>;
   setLogin: (enabled: boolean) => Promise<boolean>;
   moveToApplications: () => Promise<boolean>;
   setTheme: (theme: Theme) => Promise<void>;

@@ -275,6 +275,26 @@ try {
   await page.clock.resume();
   console.log('Message timing and lasting errors passed');
 
+  // A clock warning stays beside the confirmation, so the stop can be undone.
+  // The steady clock keeps counting, so only the wall clock moves back.
+  await act({ kind: 'create', name: 'Travel', color: 3, icon: 3, start: false });
+  await go('Start Travel');
+  await toast(page, 'Timer started').waitFor();
+  const warning = toast(page, 'clock moved back');
+  await app.evaluate(() => (globalThis.advance = -120 * 60000));
+  await go('Stop Travel');
+  await warning.waitFor();
+  await toast(page, 'Timer stopped').hover();
+  await audit('Clock warning');
+  await undo().click();
+  await warning.waitFor({ state: 'detached' });
+  await go('Stop Travel');
+  await warning.waitFor();
+  await click(warning, 'Dismiss');
+  await warning.waitFor({ state: 'detached' });
+  await app.evaluate(() => (globalThis.advance = 0));
+  console.log('Clock warning passed');
+
   // Away time uses the real main process. The stub answers the native question.
   const away = async (answer, leave, enter) => {
     const prompts = await app.evaluate(() => globalThis.prompts.length);
@@ -348,7 +368,8 @@ try {
 
   // Every new control stays reachable at the smallest window and high zoom.
   await act({ kind: 'create', name: 'Support', color: 4, icon: 4, start: false });
-  const small = await runSince(4, 20, 'Zoom');
+  const { id: support } = (await getState(page)).projects.find((p) => p.name === 'Support');
+  const small = await runSince(support, 20, 'Zoom');
   await go('Timers');
   for (const [width, height] of [
     [680, 520],
@@ -363,6 +384,16 @@ try {
       assert.ok(box.x >= 0 && box.x + box.width <= width, 'Clipped at ' + width);
     }
     assert.ok(await live.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+    // The buttons must not cover a field that has the focus.
+    const field = live.getByLabel('Stopped at');
+    await field.focus();
+    assert.ok(
+      await field.evaluate((el) => {
+        const { left, top, width, height } = el.getBoundingClientRect();
+        return document.elementFromPoint(left + width / 2, top + height / 2) === el;
+      }),
+      'Covered at ' + width,
+    );
     await go('Cancel');
     await live.waitFor({ state: 'detached' });
   }

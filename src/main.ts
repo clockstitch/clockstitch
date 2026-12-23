@@ -1,17 +1,16 @@
 import { app, dialog, protocol } from 'electron';
 import { existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { BackupClient } from './backup-client';
 import { registerAlertIpc, registerNotificationIdentity, startBudgets } from './main/alerts';
 import { watchApprovals } from './main/approvals';
 import { registerAssets } from './main/assets';
 import { createBridge, registerAssistantIpc } from './main/assistants';
-import { checkBackups, registerBackupIpc, scheduleBackups } from './main/backup-tasks';
+import { checkBackups, createBackups, registerBackupIpc, scheduleBackups } from './main/backup-tasks';
 import { Context } from './main/context';
 import { registerCsvIpc } from './main/csv';
 import { openDatabase } from './main/database';
-import { pruneStaleUpdates, recordFailure } from './main/diagnostics';
-import { registerLifecycleEvents, registerQuit } from './main/lifecycle';
+import { createDiagnostics, pruneStaleUpdates, recordFailure } from './main/diagnostics';
+import { registerLifecycleEvents, registerQuit, watchErrors } from './main/lifecycle';
 import { watchPower } from './main/power';
 import { loadPreferences, registerPreferenceIpc } from './main/preferences';
 import { registerReportIpc } from './main/reports';
@@ -26,7 +25,8 @@ const override = process.env.CLOCKSTITCH_DATA_DIR;
 const root = (process.platform === 'win32' && process.env.LOCALAPPDATA) || app.getPath('appData');
 const dir = resolve(profileDir(root, override));
 // Check before opening the tracker creates a new database.
-const ctx = new Context(dir, existsSync(databasePath(dir)));
+const ctx = new Context(dir, existsSync(databasePath(dir)), createDiagnostics(dir));
+watchErrors(ctx);
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ]);
@@ -47,6 +47,7 @@ if (!app.requestSingleInstanceLock()) {
     .whenReady()
     .then(boot)
     .catch((e) => {
+      ctx.diagnostics.recordError('main', 'startup failed', e);
       dialog.showErrorBox('Unable to open Clockstitch', e.message);
       app.quit();
     });
@@ -63,7 +64,7 @@ function boot() {
     app.quit();
     return;
   }
-  ctx.backups = new BackupClient(dir);
+  createBackups(ctx);
   startBudgets(ctx);
   createBridge(ctx);
   registerAlertIpc(ctx);

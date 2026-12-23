@@ -1,4 +1,4 @@
-import { app, ipcMain, powerMonitor } from 'electron';
+import { app, dialog, ipcMain, powerMonitor } from 'electron';
 import { stopBudgets } from './alerts';
 import type { Context } from './context';
 import { stopShortcut } from './shortcut';
@@ -14,10 +14,7 @@ export async function prepareToQuit(ctx: Context) {
     await Promise.race([
       ctx.backups.run({ kind: 'close' }).catch((e) => console.error(e)),
       new Promise<void>((resolve) => {
-        timer = setTimeout(() => {
-          void ctx.backups.terminate();
-          resolve();
-        }, 8000);
+        timer = setTimeout(() => resolve(ctx.backups.terminate()), 8000);
       }),
     ]);
   } finally {
@@ -49,6 +46,42 @@ export function registerQuit(ctx: Context) {
       });
   });
   app.on('will-quit', () => closeResources(ctx));
+  // Everything is saved and closed by now. Node would wait forever for a worker
+  // that is stuck on a disconnected drive, so end the process instead.
+  app.on('quit', () => {
+    if (ctx.backups?.blocked) process.kill(process.pid, 'SIGKILL');
+  });
+}
+
+export function watchErrors(ctx: Context) {
+  // Electron only warns about these. The failed task is over and nothing else is
+  // affected, so record it and carry on.
+  process.on('unhandledRejection', (error) => {
+    console.error(error);
+    ctx.diagnostics.recordError('main', 'unhandled rejection', error);
+  });
+  // Electron would show the raw error and keep running. The exception can have
+  // left any module half updated, so close instead. Every change is already
+  // committed, and running timers only need their stored start time.
+  let closing = false;
+  process.on('uncaughtException', (error) => {
+    console.error(error);
+    ctx.diagnostics.recordError('main', 'uncaught exception', error);
+    if (closing) return;
+    closing = true;
+    ctx.quitting = true;
+    dialog.showErrorBox(
+      'Clockstitch has to close',
+      'Something went wrong. Your saved time is on this computer and running timers keep counting. Reopen Clockstitch to continue. To report the problem, choose Copy diagnostics in Settings.',
+    );
+    try {
+      closeResources(ctx);
+    } catch (failure) {
+      console.error(failure);
+    } finally {
+      app.exit(1);
+    }
+  });
 }
 
 export function registerLifecycleEvents(ctx: Context) {

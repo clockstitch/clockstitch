@@ -26,6 +26,7 @@ const api: Bridge = {
   entry: (id) => ipcRenderer.invoke('entry', id),
   setup: () => ipcRenderer.invoke('setup'),
   openDataFolder: () => ipcRenderer.invoke('open-data-folder'),
+  copyDiagnostics: () => ipcRenderer.invoke('copy-diagnostics'),
   setLogin: (enabled) => ipcRenderer.invoke('login', enabled),
   moveToApplications: () => ipcRenderer.invoke('move-to-applications'),
   setTheme: (theme) => ipcRenderer.invoke('set-theme', theme),

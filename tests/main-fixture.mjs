@@ -9,6 +9,9 @@ import { setImmediate as flush } from 'node:timers/promises';
 import { compileFunction } from 'node:vm';
 import { build } from 'esbuild';
 import * as deviceSettings from '../src/device-settings.ts';
+import * as diagnostics from '../src/diagnostics.ts';
+import * as restore from '../src/restore.ts';
+import * as timeZone from '../src/time-zone.ts';
 import * as profiles from '../src/helper-profiles.ts';
 import * as approvalAlert from '../src/approval-alert.ts';
 import * as assistantInstall from '../src/assistant-install.ts';
@@ -92,14 +95,15 @@ export async function desktop(t, options = {}) {
   const time = scheduler();
   const handlers = new Map();
   const clock = { now: Date.now() };
-  const process = {
+  const process = Object.assign(new EventEmitter(), {
     platform,
     argv: [],
     resourcesPath: join(home, 'Resources'),
     execPath: join(home, 'Clockstitch.exe'),
     env: { SystemRoot: join(home, 'Windows'), LOCALAPPDATA: join(home, 'Local') },
     umask() {},
-  };
+    kill: (...args) => (calls.killed = args),
+  });
   const app = Object.assign(new EventEmitter(), {
     isPackaged: true,
     setName(name) {
@@ -364,6 +368,11 @@ export async function desktop(t, options = {}) {
     './model': model,
     './billing': billing,
     './device-settings': deviceSettings,
+    './diagnostics': diagnostics,
+    './restore': restore,
+    './time-zone': {
+      timeZoneWatcher: (change) => timeZone.timeZoneWatcher(change, options.zone ?? (() => 'UTC')),
+    },
     './billing-model': billingModel,
     './budget-monitor': budgetMonitor,
     './helper-profiles': profiles,
@@ -372,7 +381,7 @@ export async function desktop(t, options = {}) {
     './approval-alert': approvalAlert,
     '../skills/clockstitch/SKILL.md': readFileSync('skills/clockstitch/SKILL.md', 'utf8'),
     './recovery': recovery,
-    './backup-client': { BackupClient },
+    './backup-client': { BackupClient, folderResponds: async (folder) => !!folder },
     './bridge': { LocalBridge },
     './updates': { Updates, InstallError, ManualInstallError },
     './install-update': installation,

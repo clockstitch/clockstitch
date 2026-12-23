@@ -333,6 +333,10 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   useEffect(() => {
     let current = initial;
     const update = (message: StateUpdate) => {
+      // This stays beside the confirmation, which may offer to undo the change.
+      if (message.notice) {
+        toasts.warn(message.notice);
+      }
       const next = receiveUpdate(current, message);
       if (!next) {
         // A window that missed an event needs a fresh snapshot before applying more changes.
@@ -500,7 +504,10 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         else notify('Time entry deleted', r.undo);
       } else if (r.undo) notify(changeMessage(r.undo, state), r.undo);
       else if (a.kind === 'save') notify('Time entry saved');
-      if (a.kind === 'undo' && undoable) notify(undoneMessage(undoable));
+      if (a.kind === 'undo' && undoable) {
+        toasts.dismiss('clock');
+        notify(undoneMessage(undoable));
+      }
       if (a.kind === 'undoAutomatic') notify('Automatic change undone');
       if (a.kind === 'undoSince') notify('Automatic changes undone');
       if (a.kind === 'answer' && state.pending) {

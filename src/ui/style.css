@@ -1109,7 +1109,7 @@
     font-size: 13px;
     padding: 11px 16px;
     border-radius: 10px;
-    max-width: 100%;
+    max-width: min(100%, 620px);
     width: max-content;
     box-shadow: 0 5px 20px #11162d22;
     pointer-events: auto;
@@ -2307,6 +2307,12 @@ select {
   }
   .backup-status small {
     line-height: 1.55;
+  }
+  .backup-damage {
+    display: grid;
+    gap: 12px;
+    justify-items: start;
+    margin-bottom: 8px;
   }
   .backup-entry .tile {
     background: var(--tint);

@@ -6,7 +6,7 @@ import { clock, compact, dateLabel } from './shared';
 type Notice = { key: string; text: string; error: boolean };
 type Message = { text: string; undo?: UndoOffer };
 
-// Errors and budget alerts stay until they are dismissed. An error also goes
+// Errors, clock warnings and budget alerts stay until they are dismissed. An error also goes
 // away once the same kind of action works. Other messages replace each other.
 export function useToasts() {
   const [notices, setNotices] = useState<Notice[]>([]);
@@ -28,6 +28,7 @@ export function useToasts() {
       clear: () => setMessage(undefined),
       fail: (key: string, text: string) => add({ key, text, error: true }),
       announce: (text: string) => add({ key: 'announcement', text, error: false }),
+      warn: (text: string) => add({ key: 'clock', text, error: false }),
       dismiss,
     }),
     [notices, message, add, dismiss],

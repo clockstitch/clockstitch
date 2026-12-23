@@ -1,25 +1,21 @@
 import { app } from 'electron';
-import {
-  appendFileSync,
-  existsSync,
-  lstatSync,
-  readdirSync,
-  renameSync,
-  rmdirSync,
-  unlinkSync,
-} from 'node:fs';
+import { lstatSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs';
+import { release } from 'node:os';
 import { join } from 'node:path';
+import { Diagnostics } from '../diagnostics';
 import type { Context } from './context';
+
+export function createDiagnostics(dir: string) {
+  const system = process.getSystemVersion?.() ?? release();
+  return new Diagnostics(dir, {
+    version: app.getVersion(),
+    os: [process.platform, system, process.arch].join(' '),
+  });
+}
 
 export function recordFailure(ctx: Context, kind: string) {
   // Only internal process categories, never error messages, paths or tracker data.
-  try {
-    const file = join(ctx.dir, 'diagnostics.log');
-    if (existsSync(file) && lstatSync(file).size > 65536) renameSync(file, file + '.old');
-    appendFileSync(file, new Date().toISOString() + ' ' + kind + '\n', { mode: 0o600 });
-  } catch {
-    /* Diagnostics are best effort. */
-  }
+  ctx.diagnostics.record('main', kind);
 }
 
 export function pruneStaleUpdates() {
