@@ -16,7 +16,16 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { Connections, requestDigest, type Change } from './connections';
 import { restoreBilling, saveDefault, savePolicy, updatePolicy, saveReview } from './billing-store';
 import type { ImportPlan } from './transfers';
-import { type Action, type Choice, type Data, type DataPatch, type Entry, addDays, weekStart } from './model';
+import {
+  type Action,
+  type Choice,
+  type Data,
+  type DataPatch,
+  type Entry,
+  addDays,
+  appendNote,
+  weekStart,
+} from './model';
 
 // A project cannot overlap itself. Check its last start before the cutoff
 // in the by_time index, preferring a positive duration to a tied instant
@@ -425,6 +434,14 @@ export class Tracker {
           break;
         case 'stop':
           project(a.id);
+          if (a.note) {
+            const open = get('SELECT id,note FROM sessions WHERE projectId=? AND end IS NULL', a.id);
+            if (!open) throw Error('This timer is no longer running.');
+            const current = String(open.note);
+            const next = appendNote(current, a.note);
+            run('UPDATE sessions SET note=? WHERE id=?', next, open.id as number);
+            if (change) change = { ...change, noteLength: next.length - current.length };
+          }
           end(a.id);
           break;
         case 'stopAll':

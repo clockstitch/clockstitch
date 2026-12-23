@@ -7,6 +7,8 @@ export type Change = {
   source: string;
   automatic: boolean;
   request?: string;
+  // How much text a stop added to the entry’s note, so undo can take it back.
+  noteLength?: number;
 };
 
 const shown = 30;
@@ -100,7 +102,10 @@ export class Connections {
       entry?.start ?? null,
       entry?.end ?? null,
       +change.automatic,
-      change.automatic ? this.fingerprint(projectId, entryId) : null,
+      // Keep the length beside the hash. The note itself never enters the log.
+      change.automatic
+        ? this.fingerprint(projectId, entryId) + (change.noteLength ? ':' + change.noteLength : '')
+        : null,
     );
     pruneActivity(this.db);
   }
@@ -118,7 +123,7 @@ export class Connections {
       current = this.fingerprint(row.projectId, row.entryId);
       fingerprints?.set(key, current);
     }
-    if (current !== row.fingerprint) return false;
+    if (current !== row.fingerprint?.split(':')[0]) return false;
     // The original fingerprints predate billing. Undo must never discard billing
     // work added later or reopen a stopped timer with a manual override.
     if (row.op === 'create')
@@ -185,8 +190,15 @@ export class Connections {
     if (!row || !this.available(row)) throw Error('This change can no longer be undone.');
     if (this.overlap(row) !== overlap) throw Error('Review the time overlap before resuming this timer.');
     if (row.op === 'create') this.stmt('DELETE FROM projects WHERE id=?').run(row.projectId);
-    else if (row.op === 'stop') this.stmt('UPDATE sessions SET end=NULL WHERE id=?').run(row.entryId);
-    else this.stmt('DELETE FROM sessions WHERE id=?').run(row.entryId);
+    else if (row.op === 'stop') {
+      // The fingerprint matched, so the added text is still at the end of the note.
+      const added = Number(row.fingerprint!.split(':')[1] ?? 0);
+      const note = String(this.stmt('SELECT note FROM sessions WHERE id=?').get(row.entryId)!.note);
+      this.stmt('UPDATE sessions SET end=NULL,note=? WHERE id=?').run(
+        note.slice(0, note.length - added),
+        row.entryId,
+      );
+    } else this.stmt('DELETE FROM sessions WHERE id=?').run(row.entryId);
     this.stmt('UPDATE activity SET undone=1 WHERE id=?').run(id);
   }
 }

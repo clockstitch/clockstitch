@@ -1,5 +1,11 @@
 [
   {
+    "id": "assistant-notes-and-reports",
+    "title": "Ask your assistant for more",
+    "description": "Have it note what you did when it logs time or stops a timer. Ask for totals over any dates or how much of an hour budget is left. It can’t read your notes, rates or earnings.",
+    "icon": "Plug"
+  },
+  {
     "id": "project-colors-and-icons",
     "title": "Tell projects apart at a glance",
     "description": "Open Color and icon in a project to choose from 12 colors and 24 icons. Preview your choice beside the name and see it in the mini timer."

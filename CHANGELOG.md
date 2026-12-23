@@ -4,6 +4,7 @@
 
 ### Added
 
+- Ask your assistant to add a note when it logs time or stops a timer. Get totals for this month or any dates up to a year, and check how much of an hour budget is left. Existing assistants can read hour budgets after you update. They can’t read notes, rates or earnings.
 - Find project billing and assistant setup in What’s new. Browse the expanded 0.10.0 highlights alongside the newest changes.
 - Choose from 12 colors and 24 icons, preview your selection beside the project name and see it in the mini timer. New projects suggest a color unused by active projects when available. (#48)
 - Drag projects into any order in **Projects**, or focus a project’s handle and use the arrow keys. Timers, the mini timer and number shortcuts follow the same order. This replaces pinning: pinned projects stay at the top until you move them.

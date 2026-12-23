@@ -27,6 +27,22 @@ test('CLI validates addresses and exact arguments before connecting', async () =
   assert.deepEqual(await parseCommand(['create', 'Project A']), { op: 'create', name: 'Project A' });
   assert.deepEqual(await parseCommand(['start', '42']), { op: 'start', id: 42 });
   assert.deepEqual(await parseCommand(['report', 'week']), { op: 'report', period: 'week' });
+  assert.deepEqual(await parseCommand(['report', 'month']), { op: 'report', period: 'month' });
+  assert.deepEqual(await parseCommand(['report', '2026-03-01', '2026-03-31']), {
+    op: 'report',
+    from: '2026-03-01',
+    to: '2026-03-31',
+  });
+  assert.deepEqual(await parseCommand(['budgets']), { op: 'budgets' });
+  assert.deepEqual(await parseCommand(['stop', '2', '--note', ' Fixed login ']), {
+    op: 'stop',
+    id: 2,
+    note: 'Fixed login',
+  });
+  assert.deepEqual(
+    await parseCommand(['add', '1', '2026-03-02', '30', 'request-1', '--note', 'Fixed login']),
+    { op: 'add', id: 1, date: '2026-03-02', minutes: 30, requestId: 'request-1', note: 'Fixed login' },
+  );
   assert.deepEqual(await parseCommand(['export']), { op: 'export' });
   assert.equal(await parseCommand(['mcp']), 'mcp');
   for (const args of [
@@ -36,9 +52,22 @@ test('CLI validates addresses and exact arguments before connecting', async () =
     ['import', 'file'],
     ['mcp', 'extra'],
     ['report', 'year'],
+    ['report', '2026-03-01'],
+    ['budgets', 'week'],
   ])
     await assert.rejects(parseCommand(args), /Usage/);
   await assert.rejects(parseCommand(['start', '1', 'extra']), /Unexpected arguments/);
+  // A second value is never mistaken for a note.
+  await assert.rejects(parseCommand(['stop', '1', '2']), /Unexpected arguments/);
+  for (const args of [
+    ['stop', '1', '--note'],
+    ['stop', '1', '--note', 'Fixed', 'login'],
+    ['start', '1', '--note', 'Fixed login'],
+    ['delete', '1', '--note', 'Fixed login'],
+  ])
+    await assert.rejects(parseCommand(args), /Put --note/);
+  await assert.rejects(parseCommand(['stop', '1', '--note', 'a'.repeat(501)]), /Too big/);
+  await assert.rejects(parseCommand(['report', '2026-03-01', '2026-02-30']), /Invalid/);
   await assert.rejects(parseCommand(['create', 'hello\nworld']), /Invalid input/);
   for (const badName of ['\u200B', 'Billing\u200B', 'Demo\u202E', 'Line1\u2028Line2', 'Line1\u2029Line2'])
     await assert.rejects(parseCommand(['create', badName]), /Invalid input/);

@@ -48,8 +48,8 @@ export function assistantSetup(
     : 'Run this read-only test on this computer and tell me which timers are running.';
   let prompt = `Connect to Clockstitch on my ${shell}. The helper is already installed. ${check} If local execution is unavailable, stop and tell me.
 ${command} ${test}
-Keep the prefix private to this conversation. Never quote it back or save it in a skill. For later requests, replace only the final ${test} with the requested arguments. Use check for local dates, projects to look up IDs, status for timers, report today or report week for totals.
-Only when requested, use start ID, stop ID, or create "Name" (letters, digits, spaces and hyphens only). To log completed time use add ID YYYY-MM-DD MINUTES REQUEST_ID with the local date, whole minutes and a fresh unique alphanumeric request ID. Reuse that ID on retries. Report the actual local interval. Wait for the result before reporting success. Never open the database, change permissions or bypass a denial.`;
+Keep the prefix private to this conversation. Never quote it back or save it in a skill. For later requests, replace only the final ${test} with the requested arguments. Use check for local dates, projects to look up IDs, status for timers, budgets for hour budgets, and report today, report week, report month or report YYYY-MM-DD YYYY-MM-DD for totals.
+Only when requested, use start ID, stop ID, or create "Name" (letters, digits, spaces and hyphens only). To log completed time use add ID YYYY-MM-DD MINUTES REQUEST_ID with the local date, whole minutes and a fresh unique alphanumeric request ID. Reuse that ID on retries. To describe the work, end an add or stop command with --note "Text" (letters, digits, spaces, commas, periods and hyphens only). Report the actual local interval. Wait for the result before reporting success. Never open the database, change permissions or bypass a denial.`;
   if (assistant === 'codex' || assistant === 'claude' || assistant === 'gemini') {
     const server = 'clockstitch-' + profileId(connection).slice(0, 8);
     const options = Object.entries(env)

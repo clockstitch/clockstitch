@@ -2,7 +2,8 @@ import { projectDefaults } from './project-style';
 import { schema, toolSchema } from './validation';
 import { randomUUID } from 'node:crypto';
 import { minute, suggestRange } from './duration';
-import { budgetPeriod, dateKey, policyAt } from './billing';
+import { budgetPeriod, dateKey, monthStart, policyAt } from './billing';
+import { type LiveMeter, loadMeters, usage } from './budget';
 import type { Change } from './connections';
 import { Tracker } from './store';
 import {
@@ -11,6 +12,8 @@ import {
   type Client,
   type Activity,
   addDays,
+  appendNote,
+  sanitizeLabel,
   type Action,
   type Proposal,
   type Data,
@@ -48,6 +51,7 @@ export class Service {
     private timeout = 45000,
     private transfer?: (op: 'import' | 'export', signal: AbortSignal, clientId: number) => Promise<unknown>,
     private clock: () => number = Date.now,
+    private meters: (now: number) => Promise<LiveMeter[] | undefined> = async (now) => loadMeters(store, now),
   ) {
     this.data = store.current();
     this.refreshConnections();
@@ -167,7 +171,7 @@ export class Service {
     const id = request.projectId;
     if (request.op === 'add') {
       const { entry, patch } = this.apply(
-        { kind: 'save', projectId: id, start: request.start, end: request.end, note: '' },
+        { kind: 'save', projectId: id, start: request.start, end: request.end, note: request.note ?? '' },
         change,
       );
       return {
@@ -198,8 +202,8 @@ export class Service {
       return { patch, result: { entryId: entry.id, changed: true } };
     }
     const { patch } = this.apply(
-      op === 'stop'
-        ? { kind: 'stop', id }
+      request.op === 'stop'
+        ? { kind: 'stop', id, note: request.note }
         : { kind: 'start', id, mode: decision === 'allow' ? undefined : decision },
       change,
     );
@@ -272,9 +276,79 @@ export class Service {
     const prefix = `${period.from}|${period.until}|`;
     return !billing.reviews.some((r) => r.projectId === projectId && r.key.startsWith(prefix));
   }
+  // Read totals for a named period or a range of local dates, including both ends.
+  private report({ period, from: first, to: last }: Extract<Tool, { op: 'report' }>) {
+    const { settings, entries, projects, since } = this.data;
+    const now = this.clock();
+    let from: number;
+    let until = now;
+    if (period) {
+      if (first || last) throw Error('Choose a period or dates, not both.');
+      from =
+        period === 'today'
+          ? dayStart(now)
+          : period === 'week'
+            ? weekStart(now, settings.sundayStart)
+            : monthStart(now);
+    } else {
+      if (!first || !last) throw Error('Choose today, week, month or both a from and a to date.');
+      from = Date.parse(first + 'T00:00:00');
+      const end = addDays(Date.parse(last + 'T00:00:00'), 1);
+      if (end <= from) throw Error('The to date must be on or after the from date.');
+      if (from < 0 || from > now) throw Error('Choose a from date from 1970 through today.');
+      if (end > addDays(from, 366)) throw Error('Choose a range of up to 366 days.');
+      until = Math.min(end, now);
+    }
+    // Recent entries are already in memory. Notes are never read for a report.
+    const rows =
+      since !== undefined && from < since
+        ? this.store.entriesBetween(from, until, { omitNotes: true })
+        : entries;
+    const s = summary(rows, from, until, now);
+    return {
+      period: period ?? 'custom',
+      from: new Date(from).toISOString(),
+      to: new Date(until).toISOString(),
+      elapsedMs: s.elapsed,
+      projectMs: s.total,
+      projects: projects
+        .filter((p) => s.totals.has(p.id))
+        .map((p) => ({ id: p.id, name: p.name, ms: s.totals.get(p.id) })),
+    };
+  }
+  // Share hours only. Rates, earnings and rounding rules stay in the app.
+  private async budgetHours(connection: unknown, signal: AbortSignal) {
+    const now = this.clock();
+    const meters = await this.meters(now);
+    // Access can change while the worker reads.
+    if (signal.aborted) throw Error('Client disconnected.');
+    this.store.connections.identify(connection);
+    if (!meters) throw Error('Hour budgets are unavailable. Try again shortly.');
+    const names = new Map(this.data.projects.map((p) => [p.id, p.name]));
+    return {
+      budgets: meters
+        .filter((m) => !m.startPeriod && names.has(m.projectId))
+        .map((m) => {
+          const { limit, used, remaining, percent } = usage(m, now);
+          return {
+            projectId: m.projectId,
+            name: names.get(m.projectId)!,
+            period: m.budget.period,
+            // A lifetime budget has no start or end date.
+            from: m.budget.period === 'lifetime' ? null : new Date(m.from).toISOString(),
+            until: m.budget.period === 'lifetime' ? null : new Date(m.until).toISOString(),
+            basis: m.budget.basis,
+            limitMs: limit,
+            usedMs: used,
+            remainingMs: remaining,
+            percent,
+          };
+        }),
+    };
+  }
   async tool(source: Source, input: Tool, signal: AbortSignal, connection?: unknown) {
     if (this.restoring) throw Error('Restore in progress. Try again shortly.');
-    const { settings, entries, projects } = this.data;
+    const { entries, projects } = this.data;
     if (connection === undefined)
       throw Error(
         'Connect an assistant in Clockstitch Settings → Integrations and copy the new ' +
@@ -287,7 +361,11 @@ export class Service {
     if (a.op === 'ping') return { ok: true };
     if (
       !this.connected.has(client.id) &&
-      (a.op === 'check' || a.op === 'projects' || a.op === 'status' || a.op === 'report')
+      (a.op === 'check' ||
+        a.op === 'projects' ||
+        a.op === 'status' ||
+        a.op === 'report' ||
+        a.op === 'budgets')
     ) {
       this.publish(undefined, client.id);
     }
@@ -323,20 +401,8 @@ export class Service {
         })),
       };
     }
-    if (a.op === 'report') {
-      const now = this.clock(),
-        from = a.period === 'today' ? dayStart(now) : weekStart(now, settings.sundayStart),
-        s = summary(entries, from, now, now);
-      return {
-        period: a.period,
-        from: new Date(from).toISOString(),
-        elapsedMs: s.elapsed,
-        projectMs: s.total,
-        projects: projects
-          .filter((p) => s.totals.has(p.id))
-          .map((p) => ({ id: p.id, name: p.name, ms: s.totals.get(p.id) })),
-      };
-    }
+    if (a.op === 'report') return this.report(a);
+    if (a.op === 'budgets') return this.budgetHours(connection, signal);
     if (!this.canRequest(client.id)) throw Error('Change requests are disabled in Clockstitch.');
     if (this.pending) throw Error('Another request is waiting for approval.');
     const base = { id: randomUUID(), source: client.name, expires: this.clock() + this.timeout };
@@ -363,6 +429,8 @@ export class Service {
     } else if (a.op === 'start' || a.op === 'stop' || a.op === 'add') {
       const project = projects.find((p) => p.id === a.id && !p.archived);
       if (!project) throw Error('Unknown or archived project.');
+      // The approval must show exactly what will be saved.
+      const note = a.op === 'start' ? '' : sanitizeLabel(a.note ?? '');
       if (a.op === 'add') {
         requestKey = String(client.id) + '/' + a.requestId;
         this.store.connections.checkRequest(requestKey);
@@ -373,13 +441,15 @@ export class Service {
         const range = suggestRange(entries, a.id, day, now, a.minutes * minute);
         if (!range) throw Error('No free interval for this project on that date.');
         const overlap = entries.some((e) => e.start < range.end && (e.end ?? Infinity) > range.start);
-        request = { ...base, op: 'add', projectId: a.id, ...range, overlap };
+        request = { ...base, op: 'add', projectId: a.id, ...range, overlap, ...(note && { note }) };
         routine = !overlap && this.routineAddAllowed(a.id, day, now);
       } else {
         const active = entries.filter((e) => e.end === null);
-        const running = active.some((e) => e.projectId === a.id);
+        const timer = active.find((e) => e.projectId === a.id);
+        const running = !!timer;
         if (running === (a.op === 'start')) return { projectId: a.id, running, unchanged: true };
-        request = { ...base, op: a.op, projectId: a.id };
+        if (timer) appendNote(timer.note, note);
+        request = { ...base, op: a.op, projectId: a.id, ...(note && { note }) };
         routine = a.op === 'stop' || active.length === 0;
       }
     } else if (a.op === 'create') {
