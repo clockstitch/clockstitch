@@ -32,6 +32,7 @@ import {
   type RestorePreview,
   type State,
 } from './model';
+import { advice, classify, plainMessage, type FailureKind } from './failures';
 import type { Tracker } from './store';
 import { hasProjectOrder, naturalOrder, snapshotRows } from './rows';
 import { billingSchema, currencySchema, overrideSchema, type BillingLock } from './billing-model';
@@ -499,22 +500,53 @@ export function restoreBackup(
   }
 }
 
-export function expiredAutos(items: BackupItem[]) {
+// Keep the newest 10, the last of each hour for 48 hours and the last of each
+// day for 30 active days. A busy day alone must not use up every older copy.
+export function expiredAutos(items: BackupItem[], now?: number) {
   const autos = items.filter((i) => i.kind === 'auto').sort((a, b) => b.created - a.created);
+  const latest = now ?? autos.at(0)?.created ?? 0;
+  const hours = new Set<number>();
   const days = new Set<number>();
   return autos.filter((item, i) => {
+    const slot = Math.floor(item.created / hour);
+    const hourly = !hours.has(slot) && latest - item.created < 48 * hour;
+    hours.add(slot);
     const day = dayStart(item.created);
     const daily = !days.has(day) && days.size < 30;
     days.add(day);
-    return i >= 10 && !daily;
+    return i >= 10 && !hourly && !daily;
   });
 }
+
+const automaticFailure: Record<FailureKind, string> = {
+  damaged:
+    'Part of your saved data is damaged, so automatic backups have stopped. Restore a backup to fix this.',
+  full: 'Automatic backup failed because the disk is full. Free up some space. Clockstitch will retry.',
+  denied:
+    'Automatic backup failed because Clockstitch can’t write to the Backups folder. Check its permissions. Clockstitch will retry.',
+  unavailable:
+    'Automatic backup failed because the Backups folder is unavailable. Check that it still exists. Clockstitch will retry.',
+  busy: 'Automatic backup failed because another app is using the files. Clockstitch will retry.',
+  disk: 'Automatic backup failed because the disk could not be read or written. Check the drive. Clockstitch will retry.',
+  other:
+    'Automatic backup failed. Clockstitch will retry. If this continues, choose Copy diagnostics in Settings and report the problem.',
+};
+const copyFailure: Record<FailureKind, string> = {
+  damaged: '',
+  full: 'The backup folder is full. Free up some space there. Clockstitch will retry.',
+  denied: 'Clockstitch can’t write to the backup folder. Check its permissions. Clockstitch will retry.',
+  unavailable:
+    'The backup folder is unavailable. Reconnect its drive or check that it still exists. Clockstitch will retry.',
+  busy: 'Another app is using the backup folder. Clockstitch will retry.',
+  disk: 'The backup folder could not be read or written. Check its drive. Clockstitch will retry.',
+  other: '',
+};
 
 const copyRecord = z.strictObject({
   file: z.string().regex(filePattern),
   checksum: z.string().regex(/^[a-f0-9]{64}$/),
 });
-type CopyRecord = z.infer<typeof copyRecord>;
+export type CopyRecord = z.infer<typeof copyRecord>;
 const copySettings = z.strictObject({
   folder: z.string().refine(isAbsolute),
   copiedAt: instant.optional(),
@@ -531,8 +563,16 @@ function canonicalPath(path: string) {
   }
 }
 
+// Where Backups sends finished files. The database worker only reports them, so
+// an unresponsive folder can never hold up reports, imports or restores.
+export type Copies = {
+  readonly status: BackupStatus['destination'];
+  select: (path: string | null, cleanup: boolean) => void;
+  flush: (newCopy?: CopyRecord) => boolean;
+};
+
 // Device-only preferences and retry queue. Never include these in a restored database.
-class BackupCopies {
+export class BackupCopies implements Copies {
   private settings?: z.infer<typeof copySettings>;
   private warning = '';
   private queueDirty = false;
@@ -605,12 +645,19 @@ class BackupCopies {
       if (verifyBackup(target).checksum !== checksum) throw Error('Backup name conflict.');
       return;
     }
-    const temp = join(folder, '.Clockstitch-' + randomUUID() + '.partial');
+    // An unresponsive folder can interrupt a copy without any cleanup. A fixed
+    // name lets the retry replace its own leftover. The backup name is random,
+    // so other devices sharing the folder never use the same one.
+    const temp = join(
+      folder,
+      '.Clockstitch-' + createHash('sha256').update(file).digest('hex').slice(0, 32) + '.partial',
+    );
     // A retry may happen after the source was edited or replaced. Validate it
     // before any bytes enter the selected sync folder.
     if (verifyBackup(source).checksum !== checksum) throw Error(invalid);
     try {
       this.verifyFolder(destination);
+      rmSync(temp, { force: true });
       copyFileSync(source, temp, constants.COPYFILE_EXCL);
       if (verifyBackup(temp).checksum !== checksum) throw Error(invalid);
       const fd = openSync(temp, process.platform === 'win32' ? 'r+' : constants.O_RDWR | noFollow);
@@ -671,6 +718,17 @@ class BackupCopies {
       .map(({ record }) => record);
     return { kept, failed };
   }
+  // Remember new files without touching the destination.
+  queue(copies: CopyRecord[]) {
+    if (!this.settings || !copies.length) return;
+    this.settings.pending.push(...copies);
+    this.queueDirty = true;
+    try {
+      this.save(this.settings);
+    } catch {
+      /* The next flush reports the problem and saves the queue first. */
+    }
+  }
   // Copy failures must not turn a successful local backup, restore or import into a failure.
   flush(newCopy?: CopyRecord) {
     const settings = this.settings;
@@ -685,8 +743,11 @@ class BackupCopies {
       this.queueDirty = true;
     }
     let next = settings;
+    // A failure to save the queue is a local problem, not the folder's.
+    let saving = true;
     try {
       if (this.queueDirty) this.save(settings);
+      saving = false;
       const pending = next.pending.filter(({ file }) =>
         lstatSync(join(this.local, file), { throwIfNoEntry: false })?.isFile(),
       );
@@ -696,12 +757,14 @@ class BackupCopies {
       const remaining: CopyRecord[] = [];
       const managed = new Map(next.managed.map((record) => [record.file, record]));
       let copiedAt = next.copiedAt;
+      let cause: FailureKind = 'other';
       for (const item of pending) {
         try {
           this.publish(destination, item.file, item.checksum);
           if (next.cleanup && item.file.includes('-auto-')) managed.set(item.file, item);
           copiedAt = this.clock();
-        } catch {
+        } catch (error) {
+          cause = classify(error).kind;
           remaining.push(item);
         }
       }
@@ -710,14 +773,17 @@ class BackupCopies {
         ? this.prune(destination, [...managed.values()])
         : { kept: next.managed, failed: false };
       next = { ...next, copiedAt, pending: remaining, managed: kept };
+      saving = true;
       if (JSON.stringify(next) !== JSON.stringify(this.settings)) this.save(next);
       this.warning = remaining.length
-        ? 'Some backups could not be copied. Check space and permissions. Clockstitch will retry.'
+        ? copyFailure[cause] ||
+          'Some backups could not be copied. Check space and permissions. Clockstitch will retry.'
         : failed
           ? 'Could not clean up older automatic copies. Check the backup destination.'
           : '';
-    } catch {
+    } catch (error) {
       this.warning =
+        (!saving && copyFailure[classify(error).kind]) ||
         'Cannot save backup copies. Check the folder and its permissions. Clockstitch will retry.';
     }
     return JSON.stringify(this.settings) !== previousJson || this.warning !== previousWarning;
@@ -726,7 +792,8 @@ class BackupCopies {
 
 function ensureFolder(folder: string) {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
-  if (!lstatSync(folder).isDirectory()) throw Error('The backup folder is unavailable.');
+  if (!lstatSync(folder).isDirectory())
+    throw Object.assign(Error('The backup folder is unavailable.'), { code: 'ENOTDIR' });
 }
 
 // Connection credentials, history and desktop alert receipts are local to this device.
@@ -788,9 +855,11 @@ export function saveLocalBackup(
 }
 
 export class Backups {
-  private copies: BackupCopies;
+  private copies: Copies;
   readonly folder: string;
   private warning = '';
+  private damaged = false;
+  private reported = '';
   private last?: {
     created: number;
     checksum: string;
@@ -799,13 +868,18 @@ export class Backups {
     data?: Data;
   };
   private selection?: { preview: RestorePreview; file: string; checksum: string };
+  // A reviewed backup that could not replace the damaged database in place.
+  damagedRestore?: { file: string; checksum: string; resume: boolean };
+  // Called once for each new kind of failure, not on every retry.
+  onFailure?: (error: unknown) => void;
   constructor(
     dir: string,
     private store: Tracker,
     private clock: () => number = Date.now,
+    copies?: Copies,
   ) {
     this.folder = join(dir, 'Backups');
-    this.copies = new BackupCopies(this.folder, clock);
+    this.copies = copies ?? new BackupCopies(this.folder, clock);
   }
   setDestination(path: string | null, cleanup = true) {
     if (path) this.ensure();
@@ -848,21 +922,30 @@ export class Backups {
     return items.sort((a, b) => b.created - a.created);
   }
   failure(error: unknown): BackupReply {
-    return { error: error instanceof Error ? error.message : 'Backup failed.', status: this.status() };
+    this.noteDamage(error);
+    return { error: error instanceof Error ? plainMessage(error) : 'Backup failed.', status: this.status() };
+  }
+  // Damage can sit in old history that only a report or a full copy reads.
+  noteDamage(error: unknown) {
+    if (classify(error).kind !== 'damaged') return;
+    this.damaged = true;
+    this.warning = automaticFailure.damaged;
   }
   status(): BackupStatus {
+    const damaged = this.damaged ? { damaged: true } : {};
     try {
-      return { items: this.list(), warning: this.warning, destination: this.copies.status };
+      return { items: this.list(), warning: this.warning, destination: this.copies.status, ...damaged };
     } catch {
       return {
         items: [],
         warning: 'Cannot open the local Backups folder. Check its permissions and available space.',
         destination: this.copies.status,
+        ...damaged,
       };
     }
   }
   private prune() {
-    for (const item of expiredAutos(this.list())) {
+    for (const item of expiredAutos(this.list(), this.clock())) {
       const path = join(this.folder, item.file);
       // Only clean up verified, app-generated automatic files. Leave user files and damaged copies alone.
       let header;
@@ -886,6 +969,8 @@ export class Backups {
   }
   private finishAutomatic() {
     this.warning = '';
+    this.damaged = false;
+    this.reported = '';
     try {
       this.prune();
     } catch {
@@ -963,9 +1048,15 @@ export class Backups {
         data,
       };
       return true;
-    } catch {
-      this.warning =
-        'Automatic backup failed. Check disk space and folder permissions. Clockstitch will retry.';
+    } catch (error) {
+      const { kind, code } = classify(error);
+      this.warning = automaticFailure[kind];
+      this.damaged = kind === 'damaged';
+      const failure = kind + ' ' + code;
+      if (failure !== this.reported) {
+        this.reported = failure;
+        this.onFailure?.(error);
+      }
       return true;
     }
   }
@@ -987,9 +1078,11 @@ export class Backups {
     this.selection = { preview, file, checksum };
     return preview;
   }
-  restore(token: string, resume: boolean, state: Pick<State, 'revision' | 'pending'>) {
+  // Calls ready once the file is checked and only this computer's database is left to change.
+  restore(token: string, resume: boolean, state: Pick<State, 'revision' | 'pending'>, ready?: () => void) {
     const selected = this.selection;
     this.selection = undefined;
+    this.damagedRestore = undefined;
     if (
       !selected ||
       selected.preview.token !== token ||
@@ -998,16 +1091,28 @@ export class Backups {
       state.pending
     )
       throw Error('Clockstitch changed. Review the backup again before restoring.');
-    restoreBackup(dirname(this.folder), selected.file, this.store, (source) => {
-      if (source.checksum !== selected.checksum) throw Error('The file changed. Choose the backup again.');
-      try {
-        this.create('safety');
-      } catch {
-        throw Error(
-          'Unable to save a safety copy. Your current data is unchanged. Check disk space and permissions.',
-        );
-      }
-      return resume ? 'resume' : 'stop';
-    });
+    try {
+      restoreBackup(dirname(this.folder), selected.file, this.store, (source) => {
+        if (source.checksum !== selected.checksum) throw Error('The file changed. Choose the backup again.');
+        ready?.();
+        try {
+          this.create('safety');
+        } catch (cause) {
+          const { kind } = classify(cause);
+          throw Error(
+            'Unable to save a safety copy. Your current data is unchanged. ' +
+              (kind === 'other' ? 'Check disk space and permissions.' : advice[kind]),
+            { cause },
+          );
+        }
+        return resume ? 'resume' : 'stop';
+      });
+    } catch (error) {
+      // Damaged pages can be neither copied nor deleted. Recovery sets the
+      // original files aside and installs the same reviewed backup instead.
+      if (classify(error).kind === 'damaged')
+        this.damagedRestore = { file: selected.file, checksum: selected.checksum, resume };
+      throw error;
+    }
   }
 }

@@ -1,4 +1,4 @@
-import { app, ipcMain, nativeTheme, shell } from 'electron';
+import { app, clipboard, ipcMain, nativeTheme, shell } from 'electron';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadDeviceSettings, saveDeviceSettings } from '../device-settings';
@@ -80,6 +80,10 @@ export function registerPreferenceIpc(ctx: Context) {
   ipcMain.handle('setup', (e) => {
     trusted(ctx, e);
     return setup(ctx);
+  });
+  ipcMain.handle('copy-diagnostics', (e) => {
+    trusted(ctx, e);
+    clipboard.writeText(ctx.diagnostics.text());
   });
   ipcMain.handle('open-data-folder', async (e) => {
     trusted(ctx, e);

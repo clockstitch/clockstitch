@@ -1,4 +1,5 @@
 import { dirname, join } from 'node:path';
+import { classify } from './failures';
 import { DatabaseSync } from 'node:sqlite';
 import { saveLocalBackup } from './backups';
 import { adoptZone, createLockTables } from './billing-store';
@@ -199,7 +200,16 @@ export function migrate(db: DatabaseSync, file: string) {
       throw Error('The upgraded database did not pass integrity checks.');
     db.exec('COMMIT');
   } catch (error) {
-    if (db.isTransaction) db.exec('ROLLBACK');
+    try {
+      if (db.isTransaction) db.exec('ROLLBACK');
+    } catch {
+      /* Report the original failure. */
+    }
+    if (classify(error).kind === 'full')
+      throw Error(
+        'The disk is full, so Clockstitch could not upgrade your data. Nothing was changed. Free up some space, then reopen Clockstitch.',
+        { cause: error },
+      );
     throw error;
   }
 }

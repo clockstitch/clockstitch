@@ -314,6 +314,11 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   );
   const [error, setError] = useState('');
   const [message, notify] = useState('');
+  // A warning about the change itself matters more than its confirmation.
+  const warned = useRef(false);
+  function confirm(text: string) {
+    if (!warned.current) notify(text);
+  }
   const [budgetAlerts, setBudgetAlerts] = useState<BudgetUpdate['alerts']>([]);
   const budgets = useBudgets(state, now, (alerts) => setBudgetAlerts((old) => [...old, ...alerts]), page);
   const loadReport = useReportLoader(state, dayStart(now));
@@ -323,6 +328,10 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   useEffect(() => {
     let current = initial;
     const update = (message: StateUpdate) => {
+      if (message.notice) {
+        warned.current = true;
+        notify(message.notice);
+      }
       const next = receiveUpdate(current, message);
       if (!next) {
         // A window that missed an event needs a fresh snapshot before applying more changes.
@@ -387,7 +396,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
   }, [revision, undo]);
   useEffect(() => {
     if (!message) return;
-    const t = setTimeout(() => notify(''), 3600);
+    const t = setTimeout(() => notify(''), Math.max(3600, message.length * 70));
     return () => clearTimeout(t);
   }, [message]);
   useEffect(() => {
@@ -452,6 +461,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
     submitting.current = { revision, kind: a.kind };
     const stopId = a.kind === 'save' && a.end === 'now' ? a.id : undefined;
     if (stopId) stopping.current = stopId;
+    warned.current = false;
     setError('');
     try {
       const r = await api.dispatch(revision, a);
@@ -464,12 +474,12 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
       if (editor && a.kind !== 'answer') setEditor((current) => (current === editor ? null : current));
       if (a.kind === 'create') {
         go('timers');
-        notify(a.start ? 'Project created and timer started' : 'Project created');
+        confirm(a.start ? 'Project created and timer started' : 'Project created');
       }
       if (a.kind === 'save') {
         if (page === 'day' || page === 'history')
           setPast(dayStart(a.start) === today ? null : dayStart(a.start));
-        notify('Time entry saved');
+        confirm('Time entry saved');
       }
       if (a.kind === 'archive')
         notify(a.archived ? 'Project archived. Time entries kept.' : 'Project restored');
@@ -485,8 +495,8 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
           setUndo({ entry, revision: revision + 1, count });
         } else notify('Time entry deleted');
       }
-      if (a.kind === 'markBilled') notify('Marked as billed');
-      if (a.kind === 'unmarkBilled') notify('No longer marked as billed');
+      if (a.kind === 'markBilled') confirm('Marked as billed');
+      if (a.kind === 'unmarkBilled') confirm('No longer marked as billed');
       if (a.kind === 'create' || a.kind === 'update') {
         const terms = a.billing?.terms;
         // Offered when the next project sets up billing.
@@ -508,7 +518,7 @@ function App({ initial, setup }: { initial: State; setup: Setup }) {
         };
         if (a.decision === 'disconnect') notify('Request denied and assistant disconnected');
         else if (a.decision === 'deny') notify('Request denied');
-        else notify(messages[state.pending.op]);
+        else confirm(messages[state.pending.op]);
       }
       return true;
     } catch {

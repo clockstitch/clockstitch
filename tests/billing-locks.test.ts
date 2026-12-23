@@ -15,6 +15,7 @@ import { claimAlerts, loadMeters, usage } from '../src/budget';
 import { BudgetMonitor } from '../src/budget-monitor';
 import { minute } from '../src/duration';
 import { ledger } from '../src/ledger';
+import { migrate, schemaVersion } from '../src/migrations';
 import { Service } from '../src/service';
 import { Tracker } from '../src/store';
 
@@ -726,4 +727,66 @@ test('existing billing profiles record this computer when they upgrade', (t) => 
   } finally {
     upgraded.close();
   }
+});
+
+test('an upgrade that runs out of disk space says so, changes nothing and works on the next launch', (t) => {
+  const p = profile(t);
+  work(p);
+  const db = new DatabaseSync(p.path);
+  try {
+    db.exec(`DROP TABLE billing_charges; DROP TABLE billing_locks; DROP TABLE billing_weeks;
+      DROP TABLE billing_zone; PRAGMA user_version=6; VACUUM`);
+    const pages = db.prepare('PRAGMA page_count').get()!.page_count;
+    db.exec('PRAGMA max_page_count=' + pages);
+    const schema = () => db.prepare('SELECT name,sql FROM sqlite_schema ORDER BY name').all();
+    const before = schema();
+    assert.throws(() => migrate(db, p.path), /The disk is full.*Nothing was changed.*Free up some space/);
+    assert.equal(db.isTransaction, false);
+    assert.deepEqual(schema(), before);
+    assert.equal(db.prepare('PRAGMA user_version').get()!.user_version, 6);
+    db.exec('PRAGMA max_page_count=100000');
+    migrate(db, p.path);
+    assert.equal(db.prepare('PRAGMA user_version').get()!.user_version, schemaVersion);
+  } finally {
+    db.close();
+  }
+  assert.equal(p.store.snapshot().billing!.zone, 'America/New_York');
+});
+
+test('a clock that was set back can move a start into billed time without changing what was billed', (t) => {
+  setZone(t, 'America/New_York');
+  let wall = Date.parse('2026-06-10T12:00:00-04:00');
+  let steady = 0;
+  const store = new Tracker(
+    ':memory:',
+    () => wall,
+    () => steady,
+  );
+  t.after(() => store.close());
+  const terms = { ...initialTerms, billable: true, rate: 100 };
+  store.commit({ ...create, billing: { effective: '2026-01-01', terms } });
+  store.commit({ kind: 'save', projectId: 1, start: wall - hour, end: wall - 30 * minute, note: '' });
+  store.commit({ kind: 'markBilled', projectIds: [1], from: '2026-06-10', to: '2026-06-10' });
+  const { locks } = store.snapshot().billing!;
+  const charges = store.billedCharges([1]);
+  const pass = (ms: number) => {
+    wall += ms;
+    steady += ms;
+  };
+  pass(minute);
+  store.commit({ kind: 'start', id: 1 });
+  pass(20 * minute);
+  wall -= 15 * minute;
+  pass(5 * minute);
+  store.commit({ kind: 'stop', id: 1 });
+  const [entry] = store.snapshot().entries;
+  assert.equal(entry.end! - entry.start, 25 * minute);
+  assert.ok(entry.start < locks![0].until && entry.end! > locks![0].until);
+  assert.deepEqual(store.snapshot().billing!.locks, locks);
+  assert.deepEqual(store.billedCharges([1]), charges);
+  const query = { day: wall, period: 'day' } as const;
+  const { projects, totals } = report(loadPeriod(store, query, 'report', wall), query, wall);
+  const inside = locks![0].until - entry.start;
+  assert.equal(projects[0].billed!.periods[0].change!.tracked, inside);
+  assert.equal(totals.tracked, 30 * minute + 25 * minute - inside);
 });

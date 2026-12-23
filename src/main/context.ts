@@ -4,6 +4,7 @@ import type { BackupClient } from '../backup-client';
 import type { LocalBridge } from '../bridge';
 import type { BudgetMonitor } from '../budget-monitor';
 import type { DeviceSettings } from '../device-settings';
+import type { Diagnostics } from '../diagnostics';
 import type { Service } from '../service';
 
 export const mac = process.platform === 'darwin';
@@ -38,5 +39,6 @@ export class Context {
   constructor(
     readonly dir: string,
     readonly existingProfile: boolean,
+    readonly diagnostics: Diagnostics,
   ) {}
 }

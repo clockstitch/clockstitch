@@ -22,6 +22,10 @@ const instant = z.string().describe('UTC instant');
 const ms = z.number().describe('Milliseconds');
 const span = { start: instant, end: instant, durationMs: ms };
 const flag = z.boolean().optional();
+const warning = z
+  .string()
+  .optional()
+  .describe('Tell the user. The computer’s clock moved back during this time');
 const date = (what: string) => timeFields.date.describe(what + ' (YYYY-MM-DD)');
 const note = (what: string) =>
   noteField.optional().describe(what + ' Plain text on one line, up to 500 characters. Shown to the user.');
@@ -202,6 +206,7 @@ export const tools: Record<string, Definition> = {
         .array(z.looseObject({ entryId: id, projectId: id, project: z.string(), ...span }))
         .optional(),
       noteSaved: flag,
+      warning,
     },
     annotations: { ...change, idempotentHint: true },
     request: ({ projectId, note }) => ({ op: 'start', id: projectId, note }),
@@ -217,6 +222,7 @@ export const tools: Record<string, Definition> = {
       switched: flag,
       entryId: id.optional(),
       ...z.object(span).partial().shape,
+      warning,
     },
     annotations: { ...change, idempotentHint: true },
     request: ({ projectId }) => ({ op: 'stop', id: projectId }),
