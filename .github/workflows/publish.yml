@@ -107,6 +107,26 @@ jobs:
           CLOCKSTITCH_PUBLISH_PASSPHRASE: ${{ secrets.CLOCKSTITCH_PUBLISH_PASSPHRASE }}
         run: node scripts/publish-update.mjs "$GITHUB_RUN_ID" --publish
 
+  # Main keeps its version, so bring the published notes and highlight history back for review.
+  sync-notes:
+    name: Prepare release notes for main
+    needs: publish
+    if: inputs.operation == 'Publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Push a branch with the published notes and link its pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/sync-release.mjs --push
+
   public-downloads:
     needs: [plan, publish]
     if: inputs.operation == 'Publish'

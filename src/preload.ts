@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { BudgetUpdate } from './budget';
-import type { BackupStatus, Bridge, StateUpdate, UpdateStatus } from './model';
+import type { BackupStatus, Bridge, DeviceSettings, StateUpdate, UpdateStatus } from './model';
 function subscribe<T>(channel: string, cb: (data: T) => void) {
   const listener = (_: unknown, data: T) => cb(data);
   ipcRenderer.on(channel, listener);
@@ -28,6 +28,8 @@ const api: Bridge = {
   setLogin: (enabled) => ipcRenderer.invoke('login', enabled),
   moveToApplications: () => ipcRenderer.invoke('move-to-applications'),
   setTheme: (theme) => ipcRenderer.invoke('set-theme', theme),
+  setDevice: (patch) => ipcRenderer.invoke('set-device', patch),
+  onDevice: (fn) => subscribe<DeviceSettings>('device', fn),
   checkHelper: (client) => ipcRenderer.invoke('check-helper', client),
   backup: (task) => ipcRenderer.invoke('backup', task),
   onBackup: (fn) => subscribe<BackupStatus>('backups', fn),

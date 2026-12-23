@@ -66,6 +66,7 @@ import {
   type Entry,
   type Project,
   type Bridge,
+  type DeviceSettings,
   type State,
   type UpdateStatus,
   type Action,
@@ -139,6 +140,8 @@ export type UI = {
   historyStatus?: 'error' | 'loading' | 'refreshing';
   theme: Theme;
   setTheme: (theme: Theme) => void;
+  device: DeviceSettings;
+  setDevice: (patch: Partial<DeviceSettings>) => Promise<boolean>;
   page: Page;
   date: number;
   setDate: (n: number) => void;

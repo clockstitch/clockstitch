@@ -4,10 +4,11 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { setImmediate as flush } from 'node:timers/promises';
 import { compileFunction } from 'node:vm';
-import { transformSync } from 'esbuild';
+import { build } from 'esbuild';
+import * as deviceSettings from '../src/device-settings.ts';
 import * as profiles from '../src/helper-profiles.ts';
 import * as assistantSetup from '../src/assistant-setup.ts';
 import * as installation from '../src/install-update.ts';
@@ -24,11 +25,30 @@ import * as budgetMonitor from '../src/budget-monitor.ts';
 
 const entry = resolve('src/main.ts');
 const load = createRequire(entry);
-const { code } = transformSync(readFileSync(entry, 'utf8'), {
-  loader: 'ts',
+// Bundle the entry with src/main/ so that every split module sees the injected
+// process, timers and console. Other modules stay external and are resolved by
+// the modules map in desktop(), keyed by their path relative to src.
+const split = {
+  name: 'main-process',
+  setup(builder) {
+    builder.onResolve({ filter: /^\./ }, ({ path, importer }) => {
+      const id = relative(dirname(entry), resolve(dirname(importer), path)).replaceAll('\\', '/');
+      if (id.startsWith('main/')) return;
+      return { path: id.startsWith('.') ? id : './' + id, external: true };
+    });
+  },
+};
+const bundled = await build({
+  entryPoints: [entry],
+  bundle: true,
+  write: false,
+  platform: 'node',
   format: 'cjs',
   target: 'node22',
+  external: ['electron'],
+  plugins: [split],
 });
+const code = bundled.outputFiles[0].text;
 const start = compileFunction(code, [
   'require',
   '__dirname',
@@ -314,6 +334,7 @@ export async function desktop(t, options = {}) {
     // a second time with different offsets under the same coverage URL.
     './model': model,
     './billing': billing,
+    './device-settings': deviceSettings,
     './billing-model': billingModel,
     './budget-monitor': budgetMonitor,
     './helper-profiles': profiles,
