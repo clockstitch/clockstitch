@@ -188,7 +188,7 @@ You get one reminder per timer and limit, and so does each connected assistant. 
 
 1. [Connect Claude Code](#connect-a-local-mcp-client) and turn on **Long timer reminders**.
 2. In **Settings → Integrations**, choose **Set up** beside Claude Code, open **Wake Claude about long timers** and choose **Copy plugin command**.
-3. Run it in PowerShell on Windows or Terminal on Mac. It adds the Clockstitch marketplace from this repository and installs the plugin for your user account. You need Claude Code 2.1.292 or later.
+3. Run it in PowerShell on Windows or Terminal on Mac. It adds the Clockstitch marketplace from this repository and installs the plugin for your user account. You need Claude Code 2.1.292 or later. If it says one option isn’t set, that’s the helper folder. You can ignore it when Clockstitch is installed in its usual place.
 4. Start a new Claude Code session.
 
 The command contains your private connection profile, so keep it and your shell history private. Claude Code stores the profile in its credential store. The plugin adds the reminder hooks and the Clockstitch skill. It doesn’t add the MCP server from step 1.
