@@ -52,7 +52,9 @@ export function EntryChanged({
   const changes = differences(ui, before, after);
   const notice = useRef<HTMLDivElement>(null);
   // Saving waits for an answer, so don't leave the reason scrolled out of view.
-  useLayoutEffect(() => notice.current!.scrollIntoView({ block: 'nearest' }), []);
+  useLayoutEffect(() => {
+    notice.current!.scrollIntoView({ block: 'nearest' });
+  }, []);
   const replaced = changes.filter(({ part }) => edited.includes(part)).map(({ part }) => part);
   return (
     <div className="entry-changed" ref={notice}>

@@ -84,6 +84,7 @@ try {
   run('tests/desktop.mjs');
   run('tests/desktop-audit.mjs');
   run('tests/desktop-edges.mjs');
+  run('tests/timer-corrections.mjs');
   run('tests/billing-desktop.mjs');
   run('tests/tracking-only.mjs');
 

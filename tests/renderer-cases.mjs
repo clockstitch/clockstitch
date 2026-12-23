@@ -505,11 +505,20 @@ try {
   await reply('bounds', { earliest: past - 30 * minute, latest: past + 20 * minute });
   await dialog.getByRole('button', { name: 'Use 31 min (maximum)' }).waitFor();
   assert.equal(await draft.inputValue(), 'Unsubmitted note');
-  // Once the refreshed week confirms a conflicting edit, close the stale form.
+  // Once the refreshed week confirms a conflicting edit, explain it and keep the draft.
   await update({});
   await reply('history', [{ ...historicalRows[0], end: past + 120000, note: 'Changed elsewhere' }]);
-  await gone(dialog);
+  const changedAlert = dialog.getByRole('alert').filter({ hasText: 'changed while you were editing' });
+  await changedAlert.getByText('Changed elsewhere').waitFor();
+  await changedAlert.getByText('saving replaces the new time and note with yours').waitFor();
+  assert.equal(await saveEntry.isDisabled(), true);
+  assert.equal(await draft.inputValue(), 'Unsubmitted note');
   await reply('bounds', { earliest: 0, latest: now });
+  await go('Load new values');
+  await gone(changedAlert);
+  assert.equal(await draft.inputValue(), 'Changed elsewhere');
+  await go('Cancel');
+  await gone(dialog);
   await see('Changed elsewhere');
   assert.deepEqual(await pending('actions'), []);
 
@@ -584,7 +593,7 @@ try {
   await see('Times cannot be in the future.');
   assert.match(await exactEnd.inputValue(), /^2026-07-15T15:00(:00)?$/);
   assert.deepEqual(await pending('actions'), []);
-  await go('Cancel');
+  await discardChanges(page);
   await page.getByText('Instant').click();
   await go('Adjust times');
   await go('Save');
@@ -636,8 +645,13 @@ try {
   assert.equal(maximum.end, now);
   await see('History changed. Review this entry.');
   assert.equal(await draft.inputValue(), 'Keep this draft');
-  // An external correction of just the start makes this draft stale.
+  // An external correction of just the start is explained and blocks Save. The draft stays.
   await update({ entries: [{ ...recent, start: recent.start + minute }, entries[1], previous] });
+  await dialog.getByRole('alert').filter({ hasText: 'changed while you were editing' }).waitFor();
+  assert.ok(await saveEntry.isDisabled());
+  assert.equal(await draft.inputValue(), 'Keep this draft');
+  assert.deepEqual(await pending('actions'), []);
+  await discardChanges(page);
   await gone(dialog);
   console.log('Duration previews, exact time validation and stale edits passed');
 
