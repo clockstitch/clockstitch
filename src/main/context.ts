@@ -2,6 +2,7 @@ import type { BrowserWindow, Tray } from 'electron';
 import type { BackupClient } from '../backup-client';
 import type { LocalBridge } from '../bridge';
 import type { BudgetMonitor } from '../budget-monitor';
+import type { DeviceSettings } from '../device-settings';
 import type { Service } from '../service';
 
 export const mac = process.platform === 'darwin';
@@ -11,6 +12,8 @@ export const mac = process.platform === 'darwin';
 export class Context {
   // Assigned in order by boot() in main.ts. Code that can run before or after
   // boot, such as the quit handlers, must still check for them.
+  // Preferences for this computer. Replaced on change, so read it when needed.
+  device!: DeviceSettings;
   service!: Service;
   backups!: BackupClient;
   budgets!: BudgetMonitor;

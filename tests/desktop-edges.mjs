@@ -43,6 +43,27 @@ async function eventually(predicate, description) {
   assert.fail(description);
 }
 
+async function checkDevice(page, tray, home) {
+  const file = join(home, 'device-settings.json');
+  for (const window of [page, tray])
+    await window.evaluate(() => {
+      globalThis.device = [];
+      window.clockstitch.onDevice((value) => globalThis.device.push(value));
+    });
+  const set = (patch) => tray.evaluate((patch) => window.clockstitch.setDevice(patch), patch);
+  await assert.rejects(set({ currency: 'euro' }), /Invalid device setting/);
+  const { device } = await page.evaluate(() => window.clockstitch.setup());
+  const saved = await set({ currency: 'EUR' });
+  assert.deepEqual(saved, { ...device, currency: 'EUR' });
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), saved);
+  for (const window of [page, tray]) {
+    await window.waitForFunction(() => globalThis.device.length);
+    assert.deepEqual(await window.evaluate(() => globalThis.device), [saved]);
+    assert.deepEqual((await window.evaluate(() => window.clockstitch.setup())).device, saved);
+  }
+  await set({ currency: null });
+}
+
 async function checkRequests(page, tray) {
   for (const [method, value, reason] of [
     ['transfer', 'export', /main window/],
@@ -493,9 +514,11 @@ try {
   }
   await writeFile(join(home, 'window-state.json'), '{"width":1,"height":1}');
   await writeFile(join(home, 'appearance.txt'), 'not-a-theme');
+  await writeFile(join(home, 'device-settings.json'), '{');
   const page = await launch(home);
   const { tray } = await desktopWindows(app);
   await checkRequests(page, tray);
+  await checkDevice(page, tray, home);
   await tray.evaluate(() => window.dispatchEvent(new Event('blur')));
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
   await click(page, 'Time entries');

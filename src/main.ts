@@ -12,7 +12,7 @@ import { openDatabase } from './main/database';
 import { pruneStaleUpdates, recordFailure } from './main/diagnostics';
 import { registerLifecycleEvents, registerQuit } from './main/lifecycle';
 import { watchPower } from './main/power';
-import { loadTheme, registerPreferenceIpc } from './main/preferences';
+import { loadPreferences, registerPreferenceIpc } from './main/preferences';
 import { registerReportIpc } from './main/reports';
 import { broadcast, registerStateIpc } from './main/state';
 import { createMenu, createTray } from './main/tray';
@@ -56,7 +56,7 @@ function boot() {
   app.on('child-process-gone', (_, details) => recordFailure(ctx, details.type + ' ' + details.reason));
   registerNotificationIdentity();
   registerPreferenceIpc(ctx);
-  loadTheme(ctx);
+  loadPreferences(ctx);
   if (!openDatabase(ctx)) {
     app.quit();
     return;

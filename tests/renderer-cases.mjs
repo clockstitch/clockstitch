@@ -55,50 +55,59 @@ try {
   const initial = await getState(page);
   initial.clients = [{ id: 1, name: 'Work', access: 'ask' }];
   const status = (await page.evaluate(() => window.clockstitch.backup({ kind: 'list' }))).status;
+  const { device } = await page.evaluate(() => window.clockstitch.setup());
   const { projects, entries } = initial;
   entries.forEach((e) => (e.note = 'Session ' + e.id));
   await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'Win32' }));
-  await app.evaluate(({ ipcMain, BrowserWindow }, state) => {
-    const web = BrowserWindow.getAllWindows()[0].webContents;
-    globalThis.fixture = {
-      state,
-      web,
-      updates: [],
-      history: [],
-      reports: [],
-      bounds: [],
-      backups: [],
-      actions: [],
-      moves: 0,
-      copies: [],
-    };
-    const f = globalThis.fixture;
-    function defer(queue, value) {
-      const reply = Promise.withResolvers();
-      queue.push({ ...reply, value });
-      return reply.promise;
-    }
-    for (const channel of ['act', 'snapshot', 'backup', 'setup', 'updates']) ipcMain.removeHandler(channel);
-    ipcMain.handle('snapshot', () => f.state);
-    ipcMain.handle('updates', (_, op) => defer(f.updates, op));
-    ipcMain.handle('billing-report', (_, query, revision) => defer(f.reports, { query, revision }));
-    ipcMain.handle('history', (_, day, revision) => defer(f.history, { day, revision }));
-    ipcMain.handle('edit-bounds', (_, ...args) => defer(f.bounds, args));
-    ipcMain.handle('act', (_, revision, action) => defer(f.actions, { revision, action }));
-    ipcMain.handle('backup', (_, task) => defer(f.backups, task));
-    ipcMain.handle('setup', () => ({ path: 'Local storage', theme: 'system', moveToApplications: true }));
-    ipcMain.handle('move-to-applications', () => {
-      f.moves++;
-      return true;
-    });
-    ipcMain.handle('open-data-folder', () => {
-      throw Error('Folder unavailable');
-    });
-    ipcMain.handle('copy', (_, key, id) => {
-      f.copies.push({ key, id });
-      if (key === 'prompt') throw Error('Clipboard unavailable');
-    });
-  }, initial);
+  await app.evaluate(
+    ({ ipcMain, BrowserWindow }, { state, device }) => {
+      const web = BrowserWindow.getAllWindows()[0].webContents;
+      globalThis.fixture = {
+        state,
+        web,
+        updates: [],
+        history: [],
+        reports: [],
+        bounds: [],
+        backups: [],
+        actions: [],
+        moves: 0,
+        copies: [],
+      };
+      const f = globalThis.fixture;
+      function defer(queue, value) {
+        const reply = Promise.withResolvers();
+        queue.push({ ...reply, value });
+        return reply.promise;
+      }
+      for (const channel of ['act', 'snapshot', 'backup', 'setup', 'updates']) ipcMain.removeHandler(channel);
+      ipcMain.handle('snapshot', () => f.state);
+      ipcMain.handle('updates', (_, op) => defer(f.updates, op));
+      ipcMain.handle('billing-report', (_, query, revision) => defer(f.reports, { query, revision }));
+      ipcMain.handle('history', (_, day, revision) => defer(f.history, { day, revision }));
+      ipcMain.handle('edit-bounds', (_, ...args) => defer(f.bounds, args));
+      ipcMain.handle('act', (_, revision, action) => defer(f.actions, { revision, action }));
+      ipcMain.handle('backup', (_, task) => defer(f.backups, task));
+      ipcMain.handle('setup', () => ({
+        path: 'Local storage',
+        theme: 'system',
+        device,
+        moveToApplications: true,
+      }));
+      ipcMain.handle('move-to-applications', () => {
+        f.moves++;
+        return true;
+      });
+      ipcMain.handle('open-data-folder', () => {
+        throw Error('Folder unavailable');
+      });
+      ipcMain.handle('copy', (_, key, id) => {
+        f.copies.push({ key, id });
+        if (key === 'prompt') throw Error('Clipboard unavailable');
+      });
+    },
+    { state: initial, device },
+  );
   const go = (name) => click(page, name);
   const dialog = page.getByRole('dialog');
   const see = (text) => page.getByText(text, { exact: true }).waitFor();

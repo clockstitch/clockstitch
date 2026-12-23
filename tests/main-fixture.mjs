@@ -8,6 +8,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { setImmediate as flush } from 'node:timers/promises';
 import { compileFunction } from 'node:vm';
 import { build } from 'esbuild';
+import * as deviceSettings from '../src/device-settings.ts';
 import * as profiles from '../src/helper-profiles.ts';
 import * as assistantSetup from '../src/assistant-setup.ts';
 import * as installation from '../src/install-update.ts';
@@ -333,6 +334,7 @@ export async function desktop(t, options = {}) {
     // a second time with different offsets under the same coverage URL.
     './model': model,
     './billing': billing,
+    './device-settings': deviceSettings,
     './billing-model': billingModel,
     './budget-monitor': budgetMonitor,
     './helper-profiles': profiles,
