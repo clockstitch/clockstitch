@@ -436,13 +436,16 @@ function NewConnection({ ui, onClose }: { ui: UI; onClose: (name?: string) => vo
       <div className="access-summary" id="access-summary">
         <ShieldCheck aria-hidden="true" />
         <div>
-          <p>This assistant can read project names, running timers and totals. Notes stay private.</p>
+          <p>
+            This assistant can read project names, running timers, totals and hour budgets. It can’t read
+            notes, rates or earnings.
+          </p>
           <p aria-live="polite">
             {access === 'ask'
               ? 'Clockstitch will ask you to approve each change.'
               : access === 'read'
                 ? 'This assistant can’t make changes.'
-                : 'It can add time, start and stop timers and create projects without asking. You’ll still approve overlaps, edits, deletions and CSV transfers.'}
+                : 'It can add time and notes, start and stop timers and create projects without asking. You’ll still approve overlaps, edits, deletions and CSV transfers.'}
           </p>
         </div>
       </div>
@@ -578,8 +581,8 @@ export function Bot({ ui, back }: { ui: UI; back?: { label: string; go: () => vo
               </div>
             ))}
             <p className="assistant-note">
-              <strong>Routine changes</strong> include adding time, starting or stopping a timer and creating
-              a project. You’ll still approve overlaps, edits, deletions and CSV transfers.
+              <strong>Routine changes</strong> include adding time and notes, starting or stopping a timer and
+              creating a project. You’ll still approve overlaps, edits, deletions and CSV transfers.
             </p>
             {clients.length > 1 && (
               <button className="tlink assistant-off" onClick={() => setConfirm({ kind: 'off' })}>
@@ -606,9 +609,9 @@ export function Bot({ ui, back }: { ui: UI; back?: { label: string; go: () => vo
               'This disconnects all assistants and revokes their setup codes. To connect again, you’ll need new instructions. Your time entries stay in place.'
             ) : confirm.kind === 'routine' ? (
               <>
-                <b>{confirm.client.name}</b> can add time, start and stop timers and create projects without
-                asking. You’ll still review overlaps, edits, deletions and CSV transfers. Anyone using this
-                setup code on this computer gets the same access.
+                <b>{confirm.client.name}</b> can add time and notes, start and stop timers and create projects
+                without asking. You’ll still review overlaps, edits, deletions and CSV transfers. Anyone using
+                this setup code on this computer gets the same access.
               </>
             ) : (
               <>

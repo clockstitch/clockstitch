@@ -657,10 +657,13 @@ async function requestedTransfer(op: 'import' | 'export', signal: AbortSignal, c
   }
   return result.counts ?? { canceled: true };
 }
+async function budgetMeters(now: number) {
+  return (await backups.run({ kind: 'meters', now })).meters;
+}
 function openTracker() {
   const store = new Tracker(databasePath(dir));
   try {
-    service = new Service(store, broadcast, 45000, requestedTransfer);
+    service = new Service(store, broadcast, 45000, requestedTransfer, Date.now, budgetMeters);
   } catch (e) {
     store.close();
     throw e;
@@ -969,7 +972,7 @@ function boot() {
       }
     },
     snapshot: () => service.snapshot(),
-    load: async (now) => (await backups.run({ kind: 'meters', now })).meters,
+    load: budgetMeters,
     claim: (keys) => service.claimBudgetAlerts(keys),
     publish(update) {
       if (quitting) return;

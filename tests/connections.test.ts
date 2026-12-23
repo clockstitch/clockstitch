@@ -12,7 +12,7 @@ import { parseCommand } from '../src/commands';
 import { receiveUpdate, type Action, type Tool } from '../src/model';
 import { Connections } from '../src/connections';
 import { migrate, schemaVersion } from '../src/migrations';
-import { initialTerms } from '../src/billing-model';
+import { initialTerms, type Budget } from '../src/billing-model';
 import { monthStart } from '../src/billing';
 
 function fixture(t: test.TestContext, path = ':memory:') {
@@ -600,4 +600,174 @@ test('pending check runs before data lookups, routine bursts rate-limit, and den
   await assert.rejects(call(code, { op: 'start', id: 1 }), /Too many automatic requests/);
   tick(1);
   await call(code, { op: 'start', id: 1 });
+});
+
+test('assistant notes are shown before saving, kept out of replies and removed by undo', async (t) => {
+  const { call, act, connect, routine, answer, tick, state, db } = fixture(t);
+  const code = routine();
+  const asking = connect('Asks').code;
+  await call(code, { op: 'create', name: 'Studio' });
+
+  // Invisible and direction-changing characters cannot disguise the text being approved.
+  const request = call(asking, { ...add, note: ' Fixed\u202Elogin\nand tests ' });
+  assert.equal((state().pending as { note?: string }).note, 'Fixed login and tests');
+  answer('allow');
+  const added = (await request) as { entryId: number };
+  assert.equal(db.entry(added.entryId)!.note, 'Fixed login and tests');
+  assert.doesNotMatch(JSON.stringify([added, state().activity]), /login/);
+
+  // A blank note is the same as no note.
+  await call(code, { op: 'start', id: 1 });
+  tick();
+  await call(code, { op: 'stop', id: 1, note: '\u200B' });
+  assert.equal(db.snapshot().entries[0].note, '');
+  tick();
+
+  await call(code, { op: 'start', id: 1 });
+  const timer = db.snapshot().entries[0];
+  act({ kind: 'save', ...timer, note: 'My plan 🧵' });
+  tick();
+  const stopped = await call(code, { op: 'stop', id: 1, note: 'Shipped it 🚀' });
+  assert.doesNotMatch(JSON.stringify([stopped, state().activity]), /plan|Shipped/);
+  assert.equal(db.entry(timer.id)!.note, 'My plan 🧵\nShipped it 🚀');
+  // Undo resumes the timer with only the note the user wrote.
+  act({ kind: 'undoAutomatic', id: state().activity![0].id });
+  assert.deepEqual({ ...db.entry(timer.id) }, { ...timer, note: 'My plan 🧵' });
+
+  await assert.rejects(call(code, { op: 'stop', id: 1, note: 'a'.repeat(495) }), /no room/);
+  assert.equal(db.entry(timer.id)!.end, null);
+  assert.equal(state().pending, null);
+  // An edit after the stop still blocks undo, so newer text is never cut.
+  await call(code, { op: 'stop', id: 1, note: 'Done' });
+  act({ kind: 'save', ...db.entry(timer.id)!, note: 'My plan 🧵\nDone and reviewed' });
+  assert.equal(state().activity![0].canUndo, false);
+});
+
+test('reports cover a month or any local dates, including history outside the live window', async (t) => {
+  const { call, act, routine, state } = fixture(t);
+  const code = routine();
+  await call(code, { op: 'create', name: 'Studio' });
+  await call(code, { op: 'create', name: 'Research' });
+  const at = (month: number, day: number, hour: number) => new Date(2026, month - 1, day, hour).getTime();
+  const save = (projectId: number, start: number, end: number) =>
+    act({ kind: 'save', projectId, start, end, note: 'Private note' });
+  save(1, at(3, 1, 9), at(3, 1, 11));
+  save(2, at(3, 1, 10), at(3, 1, 12));
+  save(1, at(3, 31, 23), at(4, 1, 1));
+  save(1, at(12, 1, 9), at(12, 1, 10));
+  save(1, at(12, 14, 9), at(12, 14, 10));
+  assert.ok(state().entries.length < 5, 'March is outside the live window');
+  type Report = {
+    period: string;
+    from: string;
+    to: string;
+    elapsedMs: number;
+    projectMs: number;
+    projects: { id: number; ms: number }[];
+  };
+  const report = async (input: { period?: 'today' | 'week' | 'month'; from?: string; to?: string }) =>
+    (await call(code, { op: 'report', ...input })) as Report;
+  const hours = (n: number) => n * 3600000;
+
+  const march = await report({ from: '2026-03-01', to: '2026-03-31' });
+  assert.equal(march.period, 'custom');
+  assert.equal(march.from, new Date(2026, 2, 1).toISOString());
+  assert.equal(march.to, new Date(2026, 3, 1).toISOString());
+  assert.equal(march.projectMs, hours(5));
+  assert.equal(march.elapsedMs, hours(4));
+  assert.deepEqual(
+    march.projects.map(({ id, ms }) => [id, ms]),
+    [
+      [1, hours(3)],
+      [2, hours(2)],
+    ],
+  );
+  assert.doesNotMatch(JSON.stringify(march), /Private/);
+  assert.equal((await report({ from: '2026-04-01', to: '2026-04-01' })).projectMs, hours(1));
+  assert.equal((await report({ period: 'month' })).projectMs, hours(2));
+  assert.equal((await report({ period: 'today' })).projectMs, hours(1));
+  // A month in progress ends now rather than in the future.
+  const december = await report({ from: '2026-12-01', to: '2026-12-31' });
+  assert.equal(december.to, new Date(2026, 11, 14, 14).toISOString());
+  assert.equal(december.projectMs, hours(2));
+
+  for (const [input, error] of [
+    [{}, /Choose today/],
+    [{ from: '2026-03-01' }, /both a from and a to date/],
+    [{ period: 'week', from: '2026-03-01', to: '2026-03-02' }, /not both/],
+    [{ from: '2026-03-02', to: '2026-03-01' }, /on or after/],
+    [{ from: '2026-12-15', to: '2026-12-16' }, /through today/],
+    [{ from: '2025-01-01', to: '2026-01-02' }, /366 days/],
+    [{ from: '2026-02-30', to: '2026-03-01' }, /Invalid/],
+  ] as const)
+    await assert.rejects(report(input), error);
+});
+
+test('budget hours include a running timer without rates, and stop when access is revoked', async (t) => {
+  const { call, act, connect, tick, state } = fixture(t);
+  const { code, id } = connect('Reader');
+  act({ kind: 'permission', id, access: 'read' });
+  assert.deepEqual(await call(code, { op: 'budgets' }), { budgets: [] });
+  assert.equal(state().clients![0].connected, true);
+  const budget: Omit<Budget, 'period'> = {
+    minutes: 120,
+    basis: 'tracked',
+    overage: 'warn',
+    thresholds: [80],
+    desktop: false,
+  };
+  const create = (name: string, period: 'month' | 'lifetime') =>
+    act({
+      kind: 'create',
+      name,
+      color: 0,
+      icon: 0,
+      start: false,
+      billing: {
+        effective: '2020-01-01',
+        terms: { ...initialTerms, rate: 12345, currency: 'USD', budget: { ...budget, period } },
+      },
+    });
+  create('Studio', 'month');
+  create('Research', 'lifetime');
+  act({ kind: 'start', id: 1 });
+  tick(90);
+  const reply = (await call(code, { op: 'budgets' })) as { budgets: Record<string, unknown>[] };
+  assert.deepEqual(reply.budgets[0], {
+    projectId: 1,
+    name: 'Studio',
+    period: 'month',
+    from: new Date(2026, 11, 1).toISOString(),
+    until: new Date(2027, 0, 1).toISOString(),
+    basis: 'tracked',
+    limitMs: 120 * 60000,
+    usedMs: 90 * 60000,
+    remainingMs: 30 * 60000,
+    percent: 75,
+  });
+  assert.equal(reply.budgets[1].from, null);
+  assert.equal(reply.budgets[1].until, null);
+  assert.doesNotMatch(JSON.stringify(reply), /rate|USD|123|rounding|earning/i);
+
+  const revoked = call(code, { op: 'budgets' });
+  act({ kind: 'disconnect', id });
+  await assert.rejects(revoked, /revoked/);
+});
+
+test('budget hours report an unavailable worker instead of an empty list', async (t) => {
+  const store = new Tracker(':memory:');
+  const svc = new Service(
+    store,
+    () => {},
+    2000,
+    undefined,
+    Date.now,
+    async () => undefined,
+  );
+  t.after(() => svc.close());
+  svc.dispatch(0, { kind: 'connect', name: 'Reader' });
+  await assert.rejects(
+    svc.tool('Local MCP', { op: 'budgets' }, new AbortController().signal, svc.connectionCode(1)),
+    /unavailable/,
+  );
 });

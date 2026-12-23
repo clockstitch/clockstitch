@@ -154,13 +154,17 @@ Keep the setup for each connection private. Its profile selects a credential sto
 
 | Permission | What happens |
 | --- | --- |
-| Read only | The assistant can list active projects, check running timers and read totals. |
+| Read only | The assistant can list active projects, check running timers and read totals and hour budgets. |
 | Ask every time | Clockstitch asks you to approve each change within 45 seconds. |
-| Allow routine changes | The assistant can add completed time, start and stop timers and create stopped projects automatically. Clockstitch asks before overlaps, edits, deletions and CSV transfers. |
+| Allow routine changes | The assistant can add completed time with a note, start and stop timers and create stopped projects automatically. Clockstitch asks before overlaps, edits, deletions and CSV transfers. |
 
 Try “Add two hours to Studio for yesterday.” Clockstitch finds a free interval for that project, using the same rules as **Add time**. It asks before counting time that overlaps another project. Two entries on the same project cannot overlap. Your assistant may also ask for its own permissions.
 
-**Recent activity** shows the last 30 project and time changes from local clients. Use **Undo** for an automatic change while the affected records are still unchanged. Undoing a start removes the running session. Undoing a stop counts all time since the stop. If that would count time for two projects at once, Clockstitch asks you to confirm. Undo is unavailable if the same project has a later entry or a timer started since the stop is still running. A new project must be empty to undo its creation.
+Ask for a note to record what you did, such as “Stop Studio and note that the login fix is done.” The note appears in the approval request. Clockstitch adds it below any note already on the timer and removes line breaks and invisible characters. Notes hold up to 500 characters. Assistants can write notes but can’t read them back.
+
+For totals, try “How many hours did I spend on each project in March?” or “How much of the Studio budget is left?” Assistants see project names, tracked hours and hour budgets. They never see rates or earnings.
+
+**Recent activity** shows the last 30 project and time changes from local clients. Use **Undo** for an automatic change while the affected records are still unchanged. Undoing a start removes the running session. Undoing a stop counts all time since the stop and removes the note that came with it. If that would count time for two projects at once, Clockstitch asks you to confirm. Undo is unavailable if the same project has a later entry or a timer started since the stop is still running. A new project must be empty to undo its creation.
 
 **Disconnect** revokes one connection. If you have several, **Disconnect all assistants** revokes them together. Disconnecting the last assistant turns local access off. Your projects and time entries stay in place.
 
@@ -182,15 +186,16 @@ For other local clients, choose **Other assistant**, then **Set up → Advanced 
 | Helper only | `check` | Current access, today, yesterday and local time zone. Excludes project and timer data. |
 | `list_projects` | `projects` | Active project names, IDs and timer status |
 | `running_timers` | `status` | Running projects and UTC start times |
-| `time_report` with `period` set to `today` or `week` | `report today` or `report week` | Local period, elapsed milliseconds, project milliseconds and per-project totals. Weeks start on Monday unless **Start weeks on Sunday** is enabled in Settings. |
+| `time_report` with `period` set to `today`, `week` or `month`, or with `from` and `to` dates | `report today`, `report week`, `report month` or `report YYYY-MM-DD YYYY-MM-DD` | Start and end instants, elapsed milliseconds, project milliseconds and per-project totals. Local dates include both ends and cover up to 366 days. Weeks start on Monday unless **Start weeks on Sunday** is enabled in Settings. |
+| `project_budgets` | `budgets` | Current hour budgets for active projects, with the period, whether it counts tracked or billable time, and limit, used and remaining milliseconds. Excludes rates and earnings. |
 | `create_project` with `name` | `create "Project name"` | New project ID and stopped status |
-| `add_time` with `projectId`, `date`, `minutes`, `requestId` | `add ID YYYY-MM-DD MINUTES REQUEST_ID` | Chosen UTC start, end, project ID and entry ID. Use whole minutes and a new alphanumeric request ID per addition. Reuse it on retries to prevent duplicates. |
+| `add_time` with `projectId`, `date`, `minutes`, `requestId` and an optional `note` | `add ID YYYY-MM-DD MINUTES REQUEST_ID --note "Text"` | Chosen UTC start, end, project ID and entry ID. Use whole minutes and a new alphanumeric request ID per addition. Reuse it on retries to prevent duplicates. |
 | `edit_time` with `entryId` and `minutes` | `edit ENTRY_ID MINUTES` | After approval, changes a completed entry’s duration. Keeps its start and note. |
 | `delete_time` with `entryId` | `delete ENTRY_ID` | After approval, removes the completed entry and its note. |
 | `export_csv` | `export` | Counts after you choose a destination or a cancellation result |
 | `import_csv` | `import` | Counts after local review or a cancellation result |
 | `start_timer` with numeric `projectId` | `start ID` | Result of the start or an unchanged status |
-| `stop_timer` with numeric `projectId` | `stop ID` | Result of the stop or an unchanged status |
+| `stop_timer` with numeric `projectId` and an optional `note` | `stop ID --note "Text"` | Result of the stop or an unchanged status |
 
 **Copy test command** gives a shell command for macOS or PowerShell on Windows. Replace the final `status` with the appropriate helper arguments. The MCP server and the command use the same local service. No client can choose the overlap policy on your behalf. Approval is single-use and expires after 45 seconds. Requests are canceled on disconnect, rejection, revocation or a conflicting local change.
 
@@ -201,4 +206,4 @@ Each computer has its own SQLite database. Only backup copies can be synced thro
 - Windows uses `%LOCALAPPDATA%\Clockstitch Time Tracker\clockstitch.sqlite`.
 - macOS uses `~/Library/Application Support/Clockstitch Time Tracker/clockstitch.sqlite`.
 
-Keep the data directory private. The app uses the permissions of your OS account. The local helper starts accepting requests only after you confirm a connection. Each request needs a valid profile to read project names, timers and totals or request changes. The helper omits notes and offers no backup or restore commands. Other programs running as you may already have direct access to your files. The helper communicates through a per-launch local socket or named pipe.
+Keep the data directory private. The app uses the permissions of your OS account. The local helper starts accepting requests only after you confirm a connection. Each request needs a valid profile to read project names, timers, totals and hour budgets or request changes. The helper omits notes and offers no backup or restore commands. Other programs running as you may already have direct access to your files. The helper communicates through a per-launch local socket or named pipe.

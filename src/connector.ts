@@ -22,7 +22,7 @@ async function invoke(input: Tool, signal: AbortSignal) {
 }
 async function mcp() {
   // One-shot desktop commands don't need the MCP server or transport.
-  const { projectFields, timeFields } = await import('./validation');
+  const { projectFields, reportFields, timeFields } = await import('./validation');
   const { z } = await import('zod');
   const { McpServer } = await import('@modelcontextprotocol/sdk/server/mcp.js');
   const { StdioServerTransport } = await import('@modelcontextprotocol/sdk/server/stdio.js');
@@ -42,11 +42,21 @@ async function mcp() {
     'time_report',
     {
       description:
-        'Local day or week so far, using the week start set in Clockstitch. Returns elapsed and summed project milliseconds.',
-      inputSchema: { period: z.enum(['today', 'week']) },
+        'Totals for a period so far (today, week or month, using the week start set in Clockstitch) or for local dates from and to (YYYY-MM-DD, inclusive, up to 366 days). Send a period or both dates. Returns elapsed and summed project milliseconds.',
+      inputSchema: reportFields,
       annotations: read,
     },
-    ({ period }, ctx) => invoke({ op: 'report', period }, ctx.signal),
+    (fields, ctx) => invoke({ op: 'report', ...fields }, ctx.signal),
+  );
+  server.registerTool(
+    'project_budgets',
+    {
+      description:
+        'Current hour budgets for active projects: limit, used and remaining milliseconds. Tracked budgets count recorded time and billable budgets count rounded billable time. Rates and earnings are never included.',
+      inputSchema: {},
+      annotations: read,
+    },
+    (_, ctx) => invoke({ op: 'budgets' }, ctx.signal),
   );
   server.registerTool(
     'create_project',
@@ -62,7 +72,7 @@ async function mcp() {
     'add_time',
     {
       description:
-        'Add completed time for a project on a local date (YYYY-MM-DD). Give each distinct request a unique requestId and reuse it on retries. Returns the chosen interval and entryId. Overlaps need approval.',
+        'Add completed time for a project on a local date (YYYY-MM-DD). Give each distinct request a unique requestId and reuse it on retries. Returns the chosen interval and entryId. An optional note describes the work and may appear in exports. Overlaps need approval.',
       inputSchema: { projectId: id, ...timeFields },
       annotations: { readOnlyHint: false, openWorldHint: false },
     },
@@ -99,17 +109,26 @@ async function mcp() {
       (_, ctx) => invoke({ op }, ctx.signal),
     );
   }
-  for (const op of ['start', 'stop'] as const) {
-    server.registerTool(
-      op + '_timer',
-      {
-        description: `Request to ${op} one project timer. The user decides how to handle concurrent timers.`,
-        inputSchema: { projectId: z.number().int().positive() },
-        annotations: { readOnlyHint: false, idempotentHint: true, openWorldHint: false },
-      },
-      ({ projectId }, ctx) => invoke({ op, id: projectId }, ctx.signal),
-    );
-  }
+  const timer = { readOnlyHint: false, idempotentHint: true, openWorldHint: false };
+  server.registerTool(
+    'start_timer',
+    {
+      description: 'Request to start one project timer. The user decides how to handle concurrent timers.',
+      inputSchema: { projectId: id },
+      annotations: timer,
+    },
+    ({ projectId }, ctx) => invoke({ op: 'start', id: projectId }, ctx.signal),
+  );
+  server.registerTool(
+    'stop_timer',
+    {
+      description:
+        'Request to stop one project timer. An optional note describes the work, is added below any existing note and may appear in exports.',
+      inputSchema: { projectId: id, note: timeFields.note },
+      annotations: timer,
+    },
+    ({ projectId, note }, ctx) => invoke({ op: 'stop', id: projectId, note }, ctx.signal),
+  );
   await server.connect(new StdioServerTransport());
 }
 async function main() {

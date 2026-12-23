@@ -148,6 +148,9 @@ export function RequestDialog({ ui }: { ui: UI }) {
   const r = ui.state.pending!;
   const name = 'projectId' in r ? ui.state.projects.find((x) => x.id === r.projectId)!.name : '';
   const time = (ms: number) => new Date(ms).toLocaleString();
+  const note = r.op === 'add' || r.op === 'stop' ? r.note : undefined;
+  const hasNote =
+    r.op === 'stop' && !!ui.state.entries.find((e) => e.end === null && e.projectId === r.projectId)?.note;
   const answer = (decision: Choice | 'allow' | 'deny' | 'disconnect') =>
     ui.act({ kind: 'answer', request: r.id, decision });
   if (r.op === 'start' && running(ui.state).length)
@@ -229,6 +232,12 @@ export function RequestDialog({ ui }: { ui: UI }) {
               ? 'Notes will be included in the file.'
               : 'You can review the changes before importing.'}{' '}
             The helper only receives a summary.
+          </>
+        )}
+        {note && (
+          <>
+            <br />
+            {hasNote ? 'Adds to the current note:' : 'Note:'} <bdi>{note}</bdi>
           </>
         )}
       </p>

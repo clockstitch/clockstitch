@@ -7,6 +7,7 @@ const resumeOverlap = z.enum(['recorded', 'running']);
 export type ResumeOverlap = z.infer<typeof resumeOverlap>;
 const id = z.number().int().positive();
 const mode = z.enum(['parallel', 'switch']).optional();
+const note = z.string().trim().max(500);
 const instant = z.number().int().nonnegative().max(8640000000000000);
 export const projectFields = {
   name: z
@@ -59,7 +60,7 @@ export const schema = z.discriminatedUnion('kind', [
   // Every active project, top to bottom.
   z.strictObject({ kind: z.literal('reorder'), ids: z.array(id).min(1).max(100000) }),
   z.strictObject({ kind: z.literal('start'), id, mode }),
-  z.strictObject({ kind: z.literal('stop'), id }),
+  z.strictObject({ kind: z.literal('stop'), id, note: note.optional() }),
   z.strictObject({ kind: z.literal('stopAll') }),
   z.strictObject({
     kind: z.literal('save'),
@@ -67,7 +68,7 @@ export const schema = z.discriminatedUnion('kind', [
     projectId: id,
     start: instant,
     end: z.union([instant, z.literal('now')]).nullable(),
-    note: z.string().trim().max(500),
+    note,
     billableMinutes: overrideSchema.nullable().optional(),
   }),
   z.strictObject({ kind: z.literal('delete'), id }),
@@ -87,15 +88,22 @@ export const timeFields = {
   date: z.iso.date(),
   minutes: z.number().int().positive().max(1500),
   requestId: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/),
+  note: note.optional(),
+};
+export const reportFields = {
+  period: z.enum(['today', 'week', 'month']).optional(),
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
 };
 export const toolSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('projects') }),
   z.strictObject({ op: z.literal('status') }),
   z.strictObject({ op: z.literal('check') }),
   z.strictObject({ op: z.literal('ping') }),
-  z.strictObject({ op: z.literal('report'), period: z.enum(['today', 'week']) }),
+  z.strictObject({ op: z.literal('report'), ...reportFields }),
+  z.strictObject({ op: z.literal('budgets') }),
   z.strictObject({ op: z.literal('start'), id }),
-  z.strictObject({ op: z.literal('stop'), id }),
+  z.strictObject({ op: z.literal('stop'), id, note: timeFields.note }),
   z.strictObject({ op: z.literal('add'), id, ...timeFields }),
   z.strictObject({ op: z.literal('edit'), entryId: id, minutes: timeFields.minutes }),
   z.strictObject({ op: z.literal('delete'), entryId: id }),

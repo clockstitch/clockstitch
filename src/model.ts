@@ -70,9 +70,10 @@ export type Proposal = {
   source: string;
   expires: number;
 } & (
-  | { op: 'start' | 'stop'; projectId: number }
+  | { op: 'start'; projectId: number }
+  | { op: 'stop'; projectId: number; note?: string }
   | { op: 'create'; name: string }
-  | { op: 'add'; projectId: number; start: number; end: number; overlap: boolean }
+  | { op: 'add'; projectId: number; start: number; end: number; overlap: boolean; note?: string }
   | {
       op: 'edit' | 'delete';
       projectId: number;
@@ -270,6 +271,15 @@ export function ordered(projects: Project[]) {
     .sort(
       (a, b) => (a.position ?? 0) - (b.position ?? 0) || Number(b.pinned) - Number(a.pinned) || a.id - b.id,
     );
+}
+// A timer can already have a note. Keep it and add the new text below.
+export function appendNote(current: string, added: string) {
+  const note = current && added ? current + '\n' + added : current || added;
+  if (note.length > 500)
+    throw Error(
+      'This timer’s note has no room for that text. Use a shorter note. The timer is still running.',
+    );
+  return note;
 }
 export function dayStart(t: number) {
   const d = new Date(t);

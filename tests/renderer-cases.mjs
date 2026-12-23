@@ -776,8 +776,10 @@ try {
       expires: now + 30000,
       op: 'stop',
       projectId: projects[0].id,
+      note: 'Fixed login',
     },
   });
+  await dialog.getByText(/note: Fixed login$/i).waitFor();
   await go('Deny & disconnect');
   await update({ pending: null, clients: [] });
   await gone(dialog);
