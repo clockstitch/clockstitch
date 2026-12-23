@@ -2,12 +2,34 @@
 
 # Clockstitch
 
-Run a timer for each project on Windows or macOS. Each project gets its full time. When timers overlap, Clockstitch also shows how much time elapsed. Track time offline without an account.
+**Let your AI clock in.** Clockstitch is a free desktop time tracker for people who work with AI. Ask Claude Code, Codex, Gemini CLI or Grok Bot to start a timer, log finished work or total your week. By default, nothing changes until you approve it.
+
+Run a timer for each project on Windows or macOS, even when your agents work side by side. Each project gets its full time. When timers overlap, Clockstitch also shows how much time elapsed. Track time offline without an account.
 
 [![Desktop CI](https://github.com/clockstitch/clockstitch/actions/workflows/desktop.yml/badge.svg)](https://github.com/clockstitch/clockstitch/actions/workflows/desktop.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-087959)](LICENSE)
 
-[Download](#download) · [Feature tour](#feature-tour) · [Screenshots](screenshots/README.md) · [Shortcuts](#keyboard-shortcuts) · [FAQ](#faq) · [Release notes](https://github.com/clockstitch/clockstitch/releases) · [Sponsors](#sponsors) · [Development](#development)
+[Work with your assistant](#work-with-your-assistant) · [Download](#download) · [Feature tour](#feature-tour) · [Screenshots](screenshots/README.md) · [Shortcuts](#keyboard-shortcuts) · [FAQ](#faq) · [Release notes](https://github.com/clockstitch/clockstitch/releases) · [Sponsors](#sponsors) · [Development](#development)
+
+## Work with your assistant
+
+| Ask | What happens |
+| --- | --- |
+| “Start a timer for Studio.” | Clockstitch asks you to approve, then starts the timer. |
+| “Add two hours to Studio for yesterday.” | Clockstitch finds a free interval and shows you the times before saving. |
+| “Where did my week go?” | Your assistant reads the total for each project. Nothing changes. |
+
+1. [Install Clockstitch](#download) and keep it open on the computer where your assistant runs.
+2. Open **Settings → Integrations** and choose **Connect an assistant**. Pick Claude Code, Codex, Gemini CLI or Grok Bot. Choose **Other assistant** for anything else that can run commands or local MCP servers on this computer.
+3. Choose **Read only**, **Ask every time** or **Allow routine changes**, then follow the instructions for your app.
+
+[![Three connected assistants, each with its own permission](screenshots/connector.png)](docs/guide.md#connect-an-assistant)
+
+Every assistant has its own permission. Clockstitch always asks before overlaps, edits, deletions and CSV transfers. Review what each assistant did in **Recent activity**, where you can undo automatic changes while the records are unchanged.
+
+Clockstitch doesn’t monitor your apps or agent sessions. You or a connected assistant start and stop each timer. Clockstitch leaves your notes out of its responses. Your assistant may send project names and totals to its own service.
+
+[Setup and permissions](docs/guide.md#connect-an-assistant) · [MCP tools](docs/guide.md#connect-a-local-mcp-client) · [Grok Bot on Windows](docs/grok-bot-windows.md)
 
 ## Download
 
@@ -49,7 +71,7 @@ Open **Color and icon** to choose from 12 colors and 24 icons. Preview your choi
 
 ### Switch projects or run both
 
-Click **Start** beside another project. Choose **Run both** to track them together or **Switch projects** to stop the first timer as the second starts. [See the choices](screenshots/switch.png). Select **Remember my choice** to skip the question, or change it later under **Settings → When another timer is running**.
+Click **Start** beside another project. Choose **Run both** to track them together or **Switch projects** to stop the first timer as the second starts. [See the choices](screenshots/switch.png). If agents are working on two projects at once, **Run both** gives each project its full time. Select **Remember my choice** to skip the question, or change it later under **Settings → When another timer is running**.
 
 Open the [mini timer](screenshots/README.md#mini-tracker) from the Windows system tray or Mac menu bar. Closing the window, quitting the app or putting your computer to sleep leaves timers running. Use **Stop** or **Stop all** to finish tracking.
 

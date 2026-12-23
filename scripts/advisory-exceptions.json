@@ -1,8 +1,1 @@
-[
-  {
-    "id": "GHSA-rwwr-mcmf-whxp",
-    "package": "plist",
-    "reason": "Only the Mac packaging tools use plist, to read Info.plist files from Electron and our own build. The advisory covers a binary parser that 3.1.1 does not contain. plist 5 has no default export, so @electron/packager 20.3.1 and @electron/universal 3.0.6 cannot load it. Remove this once both accept plist 5.0.1 or later.",
-    "expires": "2027-01-31"
-  }
-]
+[]

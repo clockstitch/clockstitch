@@ -487,6 +487,7 @@ try {
     'import_csv',
     'list_entries',
     'list_projects',
+    'project_budgets',
     'running_timers',
     'start_timer',
     'stop_timer',
@@ -641,8 +642,16 @@ try {
     const d = new Date(Date.now() - daysAgo * 86400000);
     return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
   };
-  const recorded = await localCommand('add ' + project.id + ' ' + localDate(2) + ' 30 grokTest1');
+  const reported = await localCommand('report ' + localDate(2) + ' ' + localDate(2));
+  const recorded = await localCommand(
+    'add ' + project.id + ' ' + localDate(2) + ' 30 grokTest1 --note "Fixed login, then tests."',
+  );
   assert.equal(Date.parse(recorded.end) - Date.parse(recorded.start), 30 * 60000);
+  const saved = (await data()).entries.find((entry) => entry.id === recorded.entryId);
+  assert.equal(saved.note, 'Fixed login, then tests.');
+  const after = await localCommand('report ' + localDate(2) + ' ' + localDate(2));
+  assert.equal(after.projectMs - reported.projectMs, 30 * 60000);
+  assert.ok(Array.isArray((await localCommand('budgets')).budgets));
   assert.equal((await data()).activity[0].source, 'Grok Bot');
   await click('Recent activity');
   await page

@@ -8,6 +8,7 @@ const resumeOverlap = z.enum(['recorded', 'running']);
 export type ResumeOverlap = z.infer<typeof resumeOverlap>;
 const id = z.number().int().positive();
 const mode = z.enum(['parallel', 'switch']).optional();
+const noteText = z.string().trim().max(500);
 const instant = z.number().int().nonnegative().max(8640000000000000);
 export const projectFields = {
   name: z
@@ -30,7 +31,7 @@ export const projectFields = {
 };
 // Notes still being typed for the timers that an action stops.
 const notes = z
-  .array(z.strictObject({ id, note: z.string().trim().max(500) }))
+  .array(z.strictObject({ id, note: noteText }))
   .max(100000)
   .optional();
 const undoScope = { source: z.string().min(1).max(64), client: id.nullable(), since: instant };
@@ -69,8 +70,8 @@ export const schema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('deleteProject'), id }),
   // Every active project, top to bottom.
   z.strictObject({ kind: z.literal('reorder'), ids: z.array(id).min(1).max(100000) }),
-  z.strictObject({ kind: z.literal('start'), id, mode, note: z.string().trim().max(500).optional(), notes }),
-  z.strictObject({ kind: z.literal('stop'), id, notes }),
+  z.strictObject({ kind: z.literal('start'), id, mode, note: noteText.optional(), notes }),
+  z.strictObject({ kind: z.literal('stop'), id, note: noteText.optional(), notes }),
   z.strictObject({ kind: z.literal('stopAll'), notes }),
   z.strictObject({
     kind: z.literal('save'),
@@ -78,7 +79,7 @@ export const schema = z.discriminatedUnion('kind', [
     projectId: id,
     start: instant,
     end: z.union([instant, z.literal('now')]).nullable(),
-    note: z.string().trim().max(500),
+    note: noteText,
     billableMinutes: overrideSchema.nullable().optional(),
   }),
   z.strictObject({ kind: z.literal('delete'), id }),
@@ -122,24 +123,23 @@ export const timeFields = {
   minutes: z.number().int().positive().max(1500),
   requestId: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/),
 };
+export const periodField = z.enum(['today', 'week', 'month']);
+export const reportFields = {
+  period: periodField.optional(),
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
+};
 export const noteField = z.string().max(500);
 const note = noteField.overwrite(sanitizeNote).optional();
 export const entryLimit = { default: 100, max: 200 };
 export const limitField = z.number().int().positive().max(entryLimit.max);
-export const periodField = z.enum(['today', 'week']);
 export const toolSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('projects') }),
   z.strictObject({ op: z.literal('status') }),
   z.strictObject({ op: z.literal('check') }),
   z.strictObject({ op: z.literal('ping') }),
-  z
-    .strictObject({
-      op: z.literal('report'),
-      period: periodField.optional(),
-      from: timeFields.date.optional(),
-      to: timeFields.date.optional(),
-    })
-    .refine((r) => (r.period ? !r.from && !r.to : r.from && r.to), 'Use a period, or both from and to.'),
+  z.strictObject({ op: z.literal('report'), ...reportFields }),
+  z.strictObject({ op: z.literal('budgets') }),
   z.strictObject({
     op: z.literal('entries'),
     from: timeFields.date,
@@ -148,7 +148,7 @@ export const toolSchema = z.discriminatedUnion('op', [
     limit: limitField.optional(),
   }),
   z.strictObject({ op: z.literal('start'), id, note }),
-  z.strictObject({ op: z.literal('stop'), id }),
+  z.strictObject({ op: z.literal('stop'), id, note }),
   z.strictObject({ op: z.literal('add'), id, ...timeFields, note }),
   z
     .strictObject({ op: z.literal('edit'), entryId: id, minutes: timeFields.minutes.optional(), note })

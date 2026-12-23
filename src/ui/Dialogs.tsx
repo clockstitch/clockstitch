@@ -172,6 +172,10 @@ export function RequestDialog({ ui }: { ui: UI }) {
       />
     );
   const note = 'note' in r ? r.note : undefined;
+  const addsNote =
+    r.op === 'stop' &&
+    !!note &&
+    !!ui.state.entries.find((e) => e.end === null && e.projectId === r.projectId)?.note;
   const billed =
     r.op === 'add' || r.op === 'delete' || (r.op === 'edit' && r.end !== r.previousEnd)
       ? billedDuring(
@@ -260,6 +264,12 @@ export function RequestDialog({ ui }: { ui: UI }) {
               ? 'Notes will be included in the file.'
               : 'You can review the changes before importing.'}{' '}
             The helper only receives a summary.
+          </>
+        )}
+        {addsNote && (
+          <>
+            <br />
+            The note below is added to the current note.
           </>
         )}
       </p>

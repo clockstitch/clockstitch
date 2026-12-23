@@ -9,15 +9,18 @@ export function validAddress(address: unknown): address is string {
   );
 }
 export async function parseCommand(args: string[]): Promise<Tool | 'mcp'> {
-  // A note is always the last option, so it can never be mistaken for another argument.
-  const noted = args.at(-2) === '--note' && ['add', 'edit', 'start'].includes(args[0]);
-  const note = noted ? { note: args.at(-1) } : {};
-  if (noted) args = args.slice(0, -2);
+  // A flag keeps a second ID or a stray word from being saved as a note.
+  const flag = args.indexOf('--note');
+  const noted = flag >= 0;
+  if (noted && (args.length !== flag + 2 || !['add', 'edit', 'start', 'stop'].includes(args[0])))
+    throw Error('Put --note "Text" at the end of an add, edit, start or stop command.');
+  const note = noted ? { note: args[flag + 1] } : {};
+  if (noted) args = args.slice(0, flag);
   const [op, arg, ...extra] = args;
   if (op === 'mcp' && args.length === 1) return 'mcp';
   const dates = op === 'report' && args.length === 3;
   // One-shot commands like status and start do not use the schema library.
-  if (['create', 'add', 'edit', 'delete', 'entries'].includes(op) || dates || (op === 'start' && noted)) {
+  if (['create', 'add', 'edit', 'delete', 'entries'].includes(op) || dates || noted) {
     const { projectFields, toolSchema } = await import('./validation');
     if (op === 'create' && arg) {
       const name = projectFields.name.parse(arg);
@@ -41,7 +44,8 @@ export async function parseCommand(args: string[]): Promise<Tool | 'mcp'> {
         ...(args.length === 3 && { minutes: positive(args[2]) }),
         ...note,
       });
-    if (op === 'start' && args.length === 2) return toolSchema.parse({ op, id: positive(arg), ...note });
+    if ((op === 'start' || op === 'stop') && args.length === 2)
+      return toolSchema.parse({ op, id: positive(arg), ...note });
     if (dates) return toolSchema.parse({ op, from: arg, to: args[2] });
     if (op === 'entries' && (args.length === 3 || args.length === 4))
       return toolSchema.parse({
@@ -59,17 +63,18 @@ export async function parseCommand(args: string[]): Promise<Tool | 'mcp'> {
       op === 'check' ||
       op === 'projects' ||
       op === 'status' ||
+      op === 'budgets' ||
       op === 'import' ||
       op === 'export')
   )
     input = { op };
-  else if (op === 'report' && ['today', 'week'].includes(arg))
-    input = { op, period: arg as 'today' | 'week' };
+  else if (op === 'report' && ['today', 'week', 'month'].includes(arg))
+    input = { op, period: arg as 'today' | 'week' | 'month' };
   else if ((op === 'start' || op === 'stop') && /^[1-9]\d*$/.test(arg) && Number.isSafeInteger(Number(arg)))
     input = { op, id: Number(arg) };
   else
     throw Error(
-      'Usage: clockstitch --profile PROFILE check | ping | projects | status | report today | report week | report FROM TO | entries FROM TO [PROJECT_ID] | create "Name" | start ID [--note "TEXT"] | stop ID | add ID YYYY-MM-DD MINUTES REQUEST_ID [--note "TEXT"] | edit ENTRY_ID [MINUTES] [--note "TEXT"] | delete ENTRY_ID | import | export | mcp',
+      'Usage: clockstitch --profile PROFILE check | ping | projects | status | report today | report week | report month | report FROM TO | budgets | entries FROM TO [PROJECT_ID] | create "Name" | start ID [--note "TEXT"] | stop ID [--note "TEXT"] | add ID YYYY-MM-DD MINUTES REQUEST_ID [--note "TEXT"] | edit ENTRY_ID [MINUTES] [--note "TEXT"] | delete ENTRY_ID | import | export | mcp',
     );
   if (extra.length) throw Error('Unexpected arguments.');
   return input;

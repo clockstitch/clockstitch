@@ -20,6 +20,8 @@ export type Change = {
   request?: string;
   // What the request asked for, to recognize an ID reused for something else.
   details?: string;
+  // How much text a stop added to the entry’s note, so undo can take it back.
+  noteLength?: number;
 };
 
 const shown = 30;
@@ -95,11 +97,11 @@ export class Connections {
 
   // Include the whole row in the comparison so undo never erases a subsequent
   // edit, including a private note. No copy of that note enters the log.
-  private fingerprint(projectId: number, entryId: number | null, reopened = false) {
+  private fingerprint(projectId: number, entryId: number | null, before?: { end: null; note: string }) {
     const project = this.stmt('SELECT * FROM projects WHERE id=?').get(projectId);
     const entry = entryId ? this.stmt('SELECT * FROM sessions WHERE id=?').get(entryId) : null;
     return createHash('sha256')
-      .update(JSON.stringify([project, reopened ? { ...entry, end: null } : entry]))
+      .update(JSON.stringify([project, before ? { ...entry, ...before } : entry]))
       .digest('hex');
   }
   record(change: Change, at: number, projectId: number, entry?: Entry) {
@@ -126,7 +128,10 @@ export class Connections {
       entry?.start ?? null,
       entry?.end ?? null,
       +change.automatic,
-      change.automatic ? this.fingerprint(projectId, entryId) : null,
+      // Keep the length beside the hash. The note itself never enters the log.
+      change.automatic
+        ? this.fingerprint(projectId, entryId) + (change.noteLength ? ':' + change.noteLength : '')
+        : null,
       change.clientId ?? null,
     );
     pruneActivity(this.db, at);
@@ -170,7 +175,7 @@ export class Connections {
       current = this.fingerprint(row.projectId, row.entryId);
       fingerprints?.set(key, current);
     }
-    if (current !== row.fingerprint) return false;
+    if (current !== row.fingerprint?.split(':')[0]) return false;
     // The original fingerprints predate billing. Undo must never discard billing
     // work added later or reopen a stopped timer with a manual override.
     if (row.op === 'create')
@@ -245,16 +250,24 @@ export class Connections {
   }
   private revert(row: ActivityRow) {
     if (row.op === 'create') this.stmt('DELETE FROM projects WHERE id=?').run(row.projectId);
-    else if (row.op === 'stop') this.stmt('UPDATE sessions SET end=NULL WHERE id=?').run(row.entryId);
+    else if (row.op === 'stop')
+      this.stmt('UPDATE sessions SET end=NULL,note=? WHERE id=?').run(this.beforeStop(row).note, row.entryId);
     else this.stmt('DELETE FROM sessions WHERE id=?').run(row.entryId);
     this.stmt('UPDATE activity SET undone=1 WHERE id=?').run(row.id);
+  }
+  // Only for an entry that still matches the stop, so the text it added is
+  // still at the end of the note.
+  private beforeStop(stop: ActivityRow) {
+    const added = Number(stop.fingerprint?.split(':')[1] ?? 0);
+    const note = String(this.stmt('SELECT note FROM sessions WHERE id=?').get(stop.entryId)?.note ?? '');
+    return { end: null, note: note.slice(0, note.length - added) };
   }
   // The entry is exactly as the stop left it, and reopening it would give back
   // exactly what the start created. Nobody else has touched it in between.
   private sameTimer(start: ActivityRow, stop: ActivityRow) {
     return (
-      stop.fingerprint === this.fingerprint(stop.projectId, stop.entryId) &&
-      start.fingerprint === this.fingerprint(start.projectId, start.entryId, true) &&
+      stop.fingerprint?.split(':')[0] === this.fingerprint(stop.projectId, stop.entryId) &&
+      start.fingerprint === this.fingerprint(start.projectId, start.entryId, this.beforeStop(stop)) &&
       !this.stmt('SELECT 1 FROM billing_overrides WHERE entryId=?').get(stop.entryId)
     );
   }

@@ -7,10 +7,10 @@
       content="default-src 'none'; script-src 'sha256-hfafieyxdBm6/7MIhAVTa5hTC4rgCtmoTL9Qo/m8iRI='; img-src 'self'; font-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Clockstitch | Free project time tracker for Mac and Windows</title>
+    <title>Clockstitch | Free time tracker your AI assistant can use</title>
     <meta
       name="description"
-      content="Clockstitch is a free time tracker for Mac and Windows. Track projects offline, set hourly rates and hour budgets, review hours by month and export to CSV."
+      content="Free time tracker for Mac and Windows. Ask Claude Code, Codex, Gemini CLI or Grok Bot to start timers, log finished work and total your hours."
     />
     <meta name="referrer" content="no-referrer" />
     <meta name="color-scheme" content="light dark" />
@@ -21,8 +21,8 @@
     <meta name="robots" content="max-image-preview:large" />
     <meta property="og:site_name" content="Clockstitch" />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="Free time tracker for Mac and Windows" />
-    <meta property="og:description" content="Start a timer from your menu bar or system tray. Track billable hours and hour budgets, then export to CSV." />
+    <meta property="og:title" content="Let your AI clock in" />
+    <meta property="og:description" content="Ask your AI assistant to start timers, log finished work and total your hours. Free for Mac and Windows." />
     <meta property="og:url" content="https://clockstitch.com/" />
     <meta property="og:image" content="https://clockstitch.com/assets/clockstitch-v1.jpg" />
     <meta property="og:image:secure_url" content="https://clockstitch.com/assets/clockstitch-v1.jpg" />
@@ -36,8 +36,8 @@
     <meta property="og:video:width" content="1200" />
     <meta property="og:video:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Free time tracker for Mac and Windows" />
-    <meta name="twitter:description" content="Start a timer from your menu bar or system tray. Track billable hours and hour budgets, then export to CSV." />
+    <meta name="twitter:title" content="Let your AI clock in" />
+    <meta name="twitter:description" content="Ask your AI assistant to start timers, log finished work and total your hours. Free for Mac and Windows." />
     <meta name="twitter:image" content="https://clockstitch.com/assets/clockstitch-v1.jpg" />
     <meta name="twitter:image:alt" content="Clockstitch. Your timers, one click away. A dial shows 45 minutes. Free for Mac and Windows." />
     <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
@@ -54,7 +54,7 @@
             "@id": "https://clockstitch.com/#app",
             "name": "Clockstitch",
             "url": "https://clockstitch.com/",
-            "description": "Clockstitch is a free time tracker for Mac and Windows. Track projects offline, set hourly rates and hour budgets, review hours by month and export to CSV.",
+            "description": "Free time tracker for Mac and Windows. Ask Claude Code, Codex, Gemini CLI or Grok Bot to start timers, log finished work and total your hours.",
             "applicationCategory": "BusinessApplication",
             "operatingSystem": ["macOS 13 or later", "Windows 10", "Windows 11"],
             "image": "https://clockstitch.com/assets/clockstitch-v1.jpg",
@@ -74,6 +74,8 @@
               "priceCurrency": "USD"
             },
             "featureList": [
+              "Local MCP server for AI assistants",
+              "Permissions for each assistant",
               "Concurrent project timers",
               "Elapsed time without double counting",
               "Offline tracking",
@@ -122,10 +124,26 @@
             "mainEntity": [
               {
                 "@type": "Question",
+                "name": "Which AI assistants can I use?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Clockstitch has guided setup for Claude Code, Codex, Gemini CLI and Grok Bot. Other assistants can connect if they run commands or local MCP servers on the same computer. Your assistant may send results to its service."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Does Clockstitch track my agents automatically?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "No. You or a connected assistant start and stop each timer. Clockstitch doesn’t monitor your apps or agent sessions."
+                }
+              },
+              {
+                "@type": "Question",
                 "name": "What is Clockstitch?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Clockstitch is a free, open-source time tracker for Mac and Windows. Each project has its own timer. You can set hourly rates and hour budgets, review your hours by day, week or month and export to CSV. You can also import CSV files up to 64 MB."
+                  "text": "Clockstitch is a free, open-source time tracker for Mac and Windows. Each project has its own timer. Start it yourself or ask your AI assistant. Review your hours by day, week or month and import or export entries as CSV."
                 }
               },
               {
@@ -162,14 +180,6 @@
               },
               {
                 "@type": "Question",
-                "name": "Can I use Clockstitch with an AI assistant?",
-                "acceptedAnswer": {
-                  "@type": "Answer",
-                  "text": "Yes. Clockstitch works with Grok Bot, Claude Code, Codex, Gemini CLI and other assistants that run on the same computer. Keep Clockstitch open, then connect one in Settings under Integrations. Access stays off until you confirm. Choose read only, approve each change (the default) or allow routine changes. Assistants don’t receive your rates or earnings. Your assistant may send results to its service."
-                }
-              },
-              {
-                "@type": "Question",
                 "name": "Does Clockstitch sync between computers?",
                 "acceptedAnswer": {
                   "@type": "Answer",
@@ -189,7 +199,7 @@
         ><img src="assets/mark.svg" alt="" width="40" height="40" loading="eager" />Clockstitch</a
       >
       <nav aria-label="Main">
-        <a href="#tour">How it works</a>
+        <a href="#assistants">How it works</a>
         <a href="#faq">FAQ</a>
         <a href="https://github.com/clockstitch/clockstitch"
           ><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24">
@@ -218,13 +228,12 @@
             <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24">
               <path d="M2 10v4m5-9v14m5-17v20m5-16v12m5-8v4" stroke-width="2.5" />
             </svg>
-            Desktop time tracker
+            Time tracking with AI
           </p>
-          <h1 id="headline">Your timers,<br /><em>one click away.</em></h1>
+          <h1 id="headline">Let your AI<br /><em>clock in.</em></h1>
           <p class="lead">
-            Clockstitch runs in the menu bar on macOS 13 or later and the system tray on Windows 10 or 11.
-            Start a timer to see your time on each project by day, week or month, with hourly rates and
-            hour budgets when you need them.
+            Ask Claude Code, Codex, Gemini CLI or Grok Bot to start a timer, log finished work or total your
+            week. By default, nothing changes until you approve it.
           </p>
           <p class="device-note">
             Open this page on your Mac or Windows PC to download Clockstitch.<noscript>
@@ -315,15 +324,40 @@
           </p>
         </li>
       </ul>
-      <section class="tour wrap" id="tour" tabindex="-1" aria-labelledby="tour-title">
+      <section class="tour wrap" id="assistants" tabindex="-1" aria-labelledby="assistants-title">
         <div>
           <p class="kicker">How it works</p>
-          <h2 id="tour-title">Why do my totals differ?</h2>
+          <h2 id="assistants-title">Tell your assistant what you did</h2>
           <p>
-            In this example, the four projects add up to <strong>4 hours and 3 minutes</strong>. Studio and
-            Research overlap for 21 minutes, about 9% of that time. Clockstitch gives each project its full
-            time and also shows <strong>3 hours and 42 minutes elapsed</strong>, which counts the overlap
-            once.
+            Connect it in <strong>Settings → Integrations</strong>. Let it read your totals, ask before each
+            change or make routine changes on its own. Review what it did in
+            <strong>Recent activity</strong>.
+          </p>
+          <a
+            class="more"
+            href="https://github.com/clockstitch/clockstitch/blob/main/docs/guide.md#connect-an-assistant"
+            >Connect an assistant
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24">
+              <path d="M6 18 18 6M7 6h11v11" /></svg
+          ></a>
+        </div>
+        <dl>
+          <dt>“Start a timer for Studio.”</dt>
+          <dd>Clockstitch asks you first, then starts the timer.</dd>
+          <dt>“Add two hours to Studio for yesterday.”</dt>
+          <dd>Clockstitch finds a free interval and shows you the times before saving.</dd>
+          <dt>“Where did my week go?”</dt>
+          <dd>Your assistant reads the total for each project. Nothing changes.</dd>
+        </dl>
+      </section>
+      <section class="tour wrap" id="tour" tabindex="-1" aria-labelledby="tour-title">
+        <div>
+          <p class="kicker">Parallel work</p>
+          <h2 id="tour-title">Two projects at once? Your day still adds up.</h2>
+          <p>
+            Run a timer for each project while your agents work side by side. These four projects add up to
+            <strong>4 hours and 3 minutes</strong>. Studio and Research overlap for 21 minutes, so
+            <strong>3 hours and 42 minutes</strong> elapsed.
           </p>
           <p>
             Click a block on the timeline to correct an entry. If you forgot to start a timer, choose
@@ -482,13 +516,29 @@
       <section class="faq wrap" id="faq" tabindex="-1" aria-labelledby="faq-title">
         <h2 id="faq-title">Frequently asked questions</h2>
         <div>
+          <h3 class="kicker">How does it work with AI?</h3>
+          <details>
+            <summary>Which AI assistants can I use?</summary>
+            <p>
+              Clockstitch has guided setup for Claude Code, Codex, Gemini CLI and Grok Bot. Other assistants
+              can connect if they run commands or local MCP servers on the same computer. Your assistant may
+              send results to its service.
+            </p>
+          </details>
+          <details>
+            <summary>Does Clockstitch track my agents automatically?</summary>
+            <p>
+              No. You or a connected assistant start and stop each timer. Clockstitch doesn’t monitor your
+              apps or agent sessions.
+            </p>
+          </details>
           <h3 class="kicker">How do I track time?</h3>
           <details>
             <summary>What is Clockstitch?</summary>
             <p>
               Clockstitch is a free, open-source time tracker for Mac and Windows. Each project has its own
-              timer. You can set hourly rates and hour budgets, review your hours by day, week or month and
-              export to CSV. You can also import CSV files up to 64 MB.
+              timer. Start it yourself or ask your AI assistant. Review your hours by day, week or month and
+              import or export entries as CSV.
             </p>
           </details>
           <details>
@@ -521,20 +571,6 @@
               No. Clockstitch saves your entries and notes on your computer. You can track time and read
               reports offline. Clockstitch checks for changes every 30 seconds while running so it can back up
               your work. When you’re online, the installed app downloads updates in the background.
-            </p>
-          </details>
-          <details>
-            <summary>Can I use Clockstitch with an AI assistant?</summary>
-            <p>
-              Yes. Clockstitch works with Grok Bot, Claude Code, Codex, Gemini CLI and other assistants that
-              run on the same computer. Keep Clockstitch open, then
-              <a
-                href="https://github.com/clockstitch/clockstitch/blob/main/docs/guide.md#connect-an-assistant"
-                >connect one</a
-              >
-              in Settings under Integrations. Access stays off until you confirm. Choose read only, approve
-              each change (the default) or allow routine changes. Assistants don’t receive
-              your rates or earnings. Your assistant may send results to its service.
             </p>
           </details>
           <details>

@@ -17,6 +17,8 @@ function openTracker(ctx: Context) {
       (state, patch) => broadcast(ctx, state, patch),
       undefined,
       (op, signal, clientId) => requestedTransfer(ctx, op, signal, clientId),
+      undefined,
+      async (now) => (await ctx.backups.run({ kind: 'meters', now })).meters,
     );
   } catch (e) {
     store.close();

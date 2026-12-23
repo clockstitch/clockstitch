@@ -111,6 +111,7 @@ test('a real MCP client can use, lose and regain the bundled connector', { timeo
     list_projects: read,
     running_timers: read,
     time_report: read,
+    project_budgets: read,
     list_entries: read,
     create_project: [false, false, undefined],
     add_time: [false, false, true],

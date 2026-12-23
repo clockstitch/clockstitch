@@ -667,15 +667,15 @@ function NewConnection({ ui, onClose }: { ui: UI; onClose: (name?: string) => vo
         <ShieldCheck aria-hidden="true" />
         <div>
           <p>
-            This assistant can read project names, timers, time entries and totals. It can see that an entry
-            has a note, but not what the note says.
+            This assistant can read project names, timers, time entries, totals and hour budgets. It can see
+            that an entry has a note, but not what the note says. It can’t read rates or earnings.
           </p>
           <p aria-live="polite">
             {access === 'ask'
               ? 'Clockstitch will ask you to approve each change.'
               : access === 'read'
                 ? 'This assistant can’t make changes.'
-                : `It can add time, start and stop timers and create projects without asking, up to ${routineLimits.hour} changes an hour and ${routineLimits.day} a day. You’ll still approve overlaps, edits, deletions and CSV transfers.`}
+                : `It can add time and notes, start and stop timers and create projects without asking, up to ${routineLimits.hour} changes an hour and ${routineLimits.day} a day. You’ll still approve overlaps, edits, deletions and CSV transfers.`}
           </p>
         </div>
       </div>
@@ -811,9 +811,9 @@ export function Bot({ ui, back }: { ui: UI; back?: { label: string; go: () => vo
               </div>
             ))}
             <p className="assistant-note">
-              <strong>Routine changes</strong> include adding time, starting or stopping a timer and creating
-              a project. After {routineLimits.hour} changes in an hour or {routineLimits.day} in a day,
-              Clockstitch asks about each one. You’ll still approve overlaps, edits, deletions and CSV
+              <strong>Routine changes</strong> include adding time and notes, starting or stopping a timer and
+              creating a project. After {routineLimits.hour} changes in an hour or {routineLimits.day} in a
+              day, Clockstitch asks about each one. You’ll still approve overlaps, edits, deletions and CSV
               transfers.
             </p>
             {clients.length > 1 && (
@@ -841,10 +841,10 @@ export function Bot({ ui, back }: { ui: UI; back?: { label: string; go: () => vo
               'This disconnects all assistants and revokes their setup codes. To connect again, you’ll need new instructions. Your time entries stay in place.'
             ) : confirm.kind === 'routine' ? (
               <>
-                <b>{confirm.client.name}</b> can add time, start and stop timers and create projects without
-                asking, up to {routineLimits.hour} changes an hour and {routineLimits.day} a day. You’ll still
-                review overlaps, edits, deletions and CSV transfers. Anyone using this setup code on this
-                computer gets the same access.
+                <b>{confirm.client.name}</b> can add time and notes, start and stop timers and create projects
+                without asking, up to {routineLimits.hour} changes an hour and {routineLimits.day} a day.
+                You’ll still review overlaps, edits, deletions and CSV transfers. Anyone using this setup code
+                on this computer gets the same access.
               </>
             ) : (
               <>

@@ -33,7 +33,7 @@
   {
     "id": "assistant-entries",
     "title": "Do more with your assistant",
-    "description": "Ask your assistant to list past entries, report on any dates and add notes. Undo several of its changes at once in Recent activity.",
+    "description": "Ask your assistant to list past entries, total any dates, add notes or say how much of an hour budget is left. Undo several of its changes at once in Recent activity.",
     "icon": "MessageSquareText"
   },
   {

@@ -139,6 +139,22 @@ test(
       weekStart: 'monday',
     };
     const week = { period: 'week', from: start, to: end, elapsedMs: 5, projectMs: 5, projects: [] };
+    const budgets = {
+      budgets: [
+        {
+          projectId: 1,
+          name: 'Studio',
+          period: 'lifetime',
+          from: null,
+          until: null,
+          basis: 'tracked',
+          limitMs: 10,
+          usedMs: 5,
+          remainingMs: 5,
+          percent: 50,
+        },
+      ],
+    };
     const entry = { entryId: 4, projectId: 1, project: 'Studio', archived: false, date: '2026-10-14' };
     const entries = {
       from: '2026-10-01',
@@ -159,6 +175,7 @@ test(
         { op: 'report', from: '2026-10-01', to: '2026-10-14' },
         { ...week, period: 'custom' },
       ],
+      ['project_budgets', {}, { op: 'budgets' }, budgets],
       [
         'list_entries',
         { from: '2026-10-01', to: '2026-10-14', projectId: 1, limit: 5 },
@@ -186,8 +203,8 @@ test(
       ],
       [
         'stop_timer',
-        { projectId: 2 },
-        { op: 'stop', id: 2 },
+        { projectId: 2, note: 'Fixed login' },
+        { op: 'stop', id: 2, note: 'Fixed login' },
         { projectId: 2, running: false, switched: false, entryId: 5, ...times },
       ],
       [

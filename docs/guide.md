@@ -208,15 +208,19 @@ Keep the setup for each connection private. Its profile selects a credential sto
 
 | Permission | What happens |
 | --- | --- |
-| Read only | The assistant can list active projects, check running timers, list time entries and read totals. It can see that an entry has a note, but not what the note says. |
+| Read only | The assistant can list active projects, check running timers, list time entries and read totals and hour budgets. It can see that an entry has a note, but not what the note says. |
 | Ask every time | Clockstitch asks you to approve each change within three minutes. |
-| Allow routine changes | The assistant can add completed time, start and stop timers and create stopped projects automatically. Clockstitch asks before overlaps, edits, deletions, CSV transfers and time added more than 14 days back. It also asks about each change after 100 in an hour or 300 in a day. |
+| Allow routine changes | The assistant can add completed time and notes, start and stop timers and create stopped projects automatically. Clockstitch asks before overlaps, edits, deletions, CSV transfers and time added more than 14 days back. It also asks about each change after 100 in an hour or 300 in a day. |
 
 Try “Add two hours to Studio for yesterday.” Clockstitch finds a free interval for that project, using the same rules as **Add time**. It asks before counting time that overlaps another project. Two entries on the same project cannot overlap. Your assistant may also ask for its own permissions.
 
+Ask for a note to record what you did, such as “Stop Studio and note that the login fix is done.” The note appears in the approval request. When a timer stops, the note goes below any note already on it. Clockstitch removes line breaks and invisible characters. Notes hold up to 500 characters. Assistants can write notes but can’t read them back.
+
+For totals, try “How many hours did I spend on each project in March?” or “How much of the Studio budget is left?” Assistants see project names, tracked hours and hour budgets. They never see rates or earnings.
+
 When a request arrives while you’re working in another app, Clockstitch sends a notification without taking the keyboard. Select it to review the request.
 
-**Recent activity** shows recent project and time changes from local clients. Choose **Show more** for older ones. Use **Undo** for an automatic change from the last 7 days while the affected records are still unchanged. Undoing a start removes the running session. Undoing a stop counts all time since the stop. If that would count time for two projects at once, Clockstitch asks you to confirm. Undo is unavailable if the same project has a later entry or a timer started since the stop is still running. A new project must be empty to undo its creation.
+**Recent activity** shows recent project and time changes from local clients. Choose **Show more** for older ones. Use **Undo** for an automatic change from the last 7 days while the affected records are still unchanged. Undoing a start removes the running session. Undoing a stop counts all time since the stop and removes the note that came with it. If that would count time for two projects at once, Clockstitch asks you to confirm. Undo is unavailable if the same project has a later entry or a timer started since the stop is still running. A new project must be empty to undo its creation.
 
 To reverse a batch, choose **Undo several**. It removes one assistant’s automatic changes since a time you choose. It shows the counts first and leaves out records that have changed since. Timers that the assistant only stopped stay stopped.
 
@@ -242,7 +246,8 @@ For other local clients, choose **Other assistant**, then **Set up → Advanced 
 | `get_context` | `check` | Current access, today, yesterday, local time zone and first day of the week. Excludes project and timer data. |
 | `list_projects` | `projects` | Active project names, IDs and timer status |
 | `running_timers` | `status` | Running projects and UTC start times |
-| `time_report` with `period` set to `today` or `week`, or with `from` and `to` dates | `report today`, `report week` or `report FROM TO` | Up to 366 days. Local period, elapsed milliseconds, project milliseconds and per-project totals. Weeks start on Monday unless **Start weeks on Sunday** is enabled in Settings. |
+| `time_report` with `period` set to `today`, `week` or `month`, or with `from` and `to` dates | `report today`, `report week`, `report month` or `report FROM TO` | Start and end instants, elapsed milliseconds, project milliseconds and per-project totals. Local dates include both ends and cover up to 366 days. Weeks start on Monday unless **Start weeks on Sunday** is enabled in Settings. |
+| `project_budgets` | `budgets` | Current hour budgets for active projects, with the period, whether it counts tracked or billable time, and limit, used and remaining milliseconds. Excludes rates and earnings. |
 | `list_entries` with `from`, `to` and optional `projectId` and `limit` | `entries FROM TO [PROJECT_ID]` | Entries from up to 31 days, newest first, with IDs, UTC times and whether each has a note. Returns 100 by default and 200 at most, and says how many it left out. Includes archived projects. |
 | `create_project` with `name` | `create "Project name"` | New project ID and stopped status |
 | `add_time` with `projectId`, `date`, `minutes`, `requestId` | `add ID YYYY-MM-DD MINUTES REQUEST_ID` | Chosen UTC start, end, project ID and entry ID. Use whole minutes and a new alphanumeric request ID per addition. Reuse it on retries to get the original entry back. Accepts a note. |
@@ -251,7 +256,7 @@ For other local clients, choose **Other assistant**, then **Set up → Advanced 
 | `export_csv` | `export` | Counts after you choose a destination or a cancellation result |
 | `import_csv` | `import` | Counts after local review or a cancellation result |
 | `start_timer` with numeric `projectId` | `start ID` | The new entry and any timer stopped by a switch, or an unchanged status. Accepts a note. |
-| `stop_timer` with numeric `projectId` | `stop ID` | The completed entry or an unchanged status |
+| `stop_timer` with numeric `projectId` | `stop ID` | The completed entry or an unchanged status. Accepts a note, which goes below any existing one. |
 
 Add `--note "TEXT"` to the end of `add`, `edit` or `start` to include a note of up to 500 characters.
 
@@ -272,4 +277,4 @@ Each computer has its own SQLite database. Only backup copies can be synced thro
 - Windows uses `%LOCALAPPDATA%\Clockstitch Time Tracker\clockstitch.sqlite`.
 - macOS uses `~/Library/Application Support/Clockstitch Time Tracker/clockstitch.sqlite`.
 
-Keep the data directory private. The app uses the permissions of your OS account. The local helper starts accepting requests only after you confirm a connection. Each request needs a valid profile to read project names, timers, time entries and totals or request changes. The helper never returns the text of a note and offers no backup or restore commands. Other programs running as you may already have direct access to your files. The helper communicates through a per-launch local socket or named pipe.
+Keep the data directory private. The app uses the permissions of your OS account. The local helper starts accepting requests only after you confirm a connection. Each request needs a valid profile to read project names, timers, time entries, totals and hour budgets or request changes. The helper never returns the text of a note and offers no backup or restore commands. Other programs running as you may already have direct access to your files. The helper communicates through a per-launch local socket or named pipe.

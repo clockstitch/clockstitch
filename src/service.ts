@@ -2,8 +2,9 @@ import { projectDefaults } from './project-style';
 import { entryLimit, schema, toolSchema, undoScopeSchema } from './validation';
 import { randomUUID } from 'node:crypto';
 import { minute, suggestRange } from './duration';
-import { billedDuring, dateKey, openToRoutine } from './billing';
+import { billedDuring, dateKey, monthStart, openToRoutine } from './billing';
 import { calendarFor } from './billing-calendar';
+import { type LiveMeter, loadMeters, usage } from './budget';
 import { approvalMs } from './approval';
 import { automaticTotal, type Change } from './connections';
 import { Tracker } from './store';
@@ -16,6 +17,7 @@ import {
   type Entry,
   type UndoScope,
   addDays,
+  appendNote,
   routineLimits,
   type Action,
   type Proposal,
@@ -74,6 +76,7 @@ export class Service {
     private timeout = approvalMs,
     private transfer?: (op: 'import' | 'export', signal: AbortSignal, clientId: number) => Promise<unknown>,
     private clock: () => number = Date.now,
+    private meters: (now: number) => Promise<LiveMeter[] | undefined> = async (now) => loadMeters(store, now),
   ) {
     this.data = store.current();
     this.refreshConnections();
@@ -305,7 +308,7 @@ export class Service {
     const { patch, changed } = this.apply(
       request.op === 'start'
         ? { kind: 'start', id, mode: decision === 'allow' ? undefined : decision, note: request.note }
-        : { kind: 'stop', id },
+        : { kind: 'stop', id, note: request.note },
       change,
     );
     const closed = changed.flatMap(({ id, projectId, start, end }) =>
@@ -351,7 +354,13 @@ export class Service {
     if (r.op === 'start' || r.op === 'stop') {
       for (const e of entries)
         if (e.end === null && (r.op === 'start' || e.projectId === r.projectId))
-          facts.push([e.id, e.start, this.projectName(e.projectId)]);
+          facts.push([
+            e.id,
+            e.start,
+            this.projectName(e.projectId),
+            // The approval says whether there is a note to add to.
+            ...(r.op === 'stop' && r.note ? [!!e.note, appendNote(e.note, r.note)] : []),
+          ]);
       return JSON.stringify(facts);
     }
     let entry: Entry | undefined;
@@ -508,9 +517,79 @@ export class Service {
       omitted: found.length - rows.length,
     };
   }
+  // Read totals for a named period or a range of local dates, including both ends.
+  private report({ period, from: first, to: last }: Extract<Tool, { op: 'report' }>) {
+    const { settings, entries, projects, since } = this.data;
+    const now = this.clock();
+    let from: number;
+    let until = now;
+    if (period) {
+      if (first || last) throw Error('Choose a period or dates, not both.');
+      from =
+        period === 'today'
+          ? dayStart(now)
+          : period === 'week'
+            ? weekStart(now, settings.sundayStart)
+            : monthStart(now);
+    } else {
+      if (!first || !last) throw Error('Choose today, week, month or both a from and a to date.');
+      from = Date.parse(first + 'T00:00:00');
+      const end = addDays(Date.parse(last + 'T00:00:00'), 1);
+      if (end <= from) throw Error('The to date must be on or after the from date.');
+      if (from < 0 || from > now) throw Error('Choose a from date from 1970 through today.');
+      if (end > addDays(from, 366)) throw Error('Choose a range of up to 366 days.');
+      until = Math.min(end, now);
+    }
+    // Recent entries are already in memory. Notes are never read for a report.
+    const rows =
+      since !== undefined && from < since
+        ? this.store.entriesBetween(from, until, { omitNotes: true })
+        : entries;
+    const s = summary(rows, from, until, now);
+    return {
+      period: period ?? 'custom',
+      from: new Date(from).toISOString(),
+      to: new Date(until).toISOString(),
+      elapsedMs: s.elapsed,
+      projectMs: s.total,
+      projects: projects
+        .filter((p) => s.totals.has(p.id))
+        .map((p) => ({ id: p.id, name: p.name, ms: s.totals.get(p.id) })),
+    };
+  }
+  // Share hours only. Rates, earnings and rounding rules stay in the app.
+  private async budgetHours(connection: unknown, signal: AbortSignal) {
+    const now = this.clock();
+    const meters = await this.meters(now);
+    // Access can change while the worker reads.
+    if (signal.aborted) throw Error('Client disconnected.');
+    this.store.connections.identify(connection);
+    if (!meters) throw Error('Hour budgets are unavailable. Try again shortly.');
+    const names = new Map(this.data.projects.map((p) => [p.id, p.name]));
+    return {
+      budgets: meters
+        .filter((m) => !m.startPeriod && names.has(m.projectId))
+        .map((m) => {
+          const { limit, used, remaining, percent } = usage(m, now);
+          return {
+            projectId: m.projectId,
+            name: names.get(m.projectId)!,
+            period: m.budget.period,
+            // A lifetime budget has no start or end date.
+            from: m.budget.period === 'lifetime' ? null : new Date(m.from).toISOString(),
+            until: m.budget.period === 'lifetime' ? null : new Date(m.until).toISOString(),
+            basis: m.budget.basis,
+            limitMs: limit,
+            usedMs: used,
+            remainingMs: remaining,
+            percent,
+          };
+        }),
+    };
+  }
   async tool(source: Source, input: Tool, signal: AbortSignal, connection?: unknown) {
     if (this.restoring) throw Error('Restore in progress. Try again shortly.');
-    const { settings, entries, projects } = this.data;
+    const { entries, projects, settings } = this.data;
     if (connection === undefined)
       throw Error(
         'Connect an assistant in Clockstitch Settings → Integrations and copy the new ' +
@@ -523,7 +602,7 @@ export class Service {
     if (a.op === 'ping') return { ok: true };
     if (
       !this.connected.has(client.id) &&
-      ['check', 'projects', 'status', 'report', 'entries'].includes(a.op)
+      ['check', 'projects', 'status', 'report', 'budgets', 'entries'].includes(a.op)
     ) {
       this.publish(undefined, client.id);
     }
@@ -554,30 +633,8 @@ export class Service {
         })),
       };
     }
-    if (a.op === 'report') {
-      const now = this.clock();
-      let from, s;
-      let to = now;
-      if (a.period) {
-        from = a.period === 'today' ? dayStart(now) : weekStart(now, settings.sundayStart);
-        s = summary(entries, from, now, now);
-      } else {
-        const range = this.range(a.from!, a.to!, 366);
-        from = range.from;
-        to = Math.max(from, Math.min(range.until, now));
-        s = summary(this.store.entriesBetween(from, range.until, { omitNotes: true }), from, to, now);
-      }
-      return {
-        period: a.period ?? 'custom',
-        from: iso(from),
-        to: iso(to),
-        elapsedMs: s.elapsed,
-        projectMs: s.total,
-        projects: projects
-          .filter((p) => s.totals.has(p.id))
-          .map((p) => ({ id: p.id, name: p.name, ms: s.totals.get(p.id) })),
-      };
-    }
+    if (a.op === 'report') return this.report(a);
+    if (a.op === 'budgets') return this.budgetHours(connection, signal);
     if (a.op === 'entries') return this.listEntries(a);
     if (!this.canRequest(client.id)) throw Error('Change requests are disabled in Clockstitch.');
     if (this.pending) throw Error('Another request is waiting for approval.');
@@ -644,13 +701,11 @@ export class Service {
             running,
             unchanged: true,
             ...(current && { entryId: current.id, start: iso(current.start) }),
-            // Never overwrite the note of a timer that somebody else started.
-            ...(a.op === 'start' && a.note && { noteSaved: false }),
+            // Never change the note of a timer that somebody else started or stopped.
+            ...(a.note && { noteSaved: false }),
           };
-        request =
-          a.op === 'start'
-            ? { ...base, op: a.op, projectId: a.id, ...(a.note && { note: a.note }) }
-            : { ...base, op: a.op, projectId: a.id };
+        if (current) appendNote(current.note, a.note ?? '');
+        request = { ...base, op: a.op, projectId: a.id, ...(a.note && { note: a.note }) };
         routine = a.op === 'stop' || active.length === 0;
       }
     } else if (a.op === 'create') {

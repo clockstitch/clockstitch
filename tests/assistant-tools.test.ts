@@ -133,10 +133,11 @@ test('time_report totals an explicit range and rejects ambiguous arguments', asy
   const range = await report({ from: '2026-06-01', to: '2026-06-01' });
   assert.deepEqual([range.period, range.elapsedMs, range.projectMs], ['custom', 90 * minute, 120 * minute]);
   assert.equal((await report({ period: 'today' })).projectMs, 0);
-  assert.equal((await report({ from: '2026-07-01', to: '2026-07-02' })).projectMs, 0);
-  for (const bad of [{}, { from: '2026-06-01' }, { period: 'week', from: '2026-06-01', to: '2026-06-02' }])
-    await assert.rejects(report(bad), /Use a period/);
-  await assert.rejects(report({ from: '2025-01-01', to: '2026-06-01' }), /at most 366/);
+  await assert.rejects(report({ from: '2026-07-01', to: '2026-07-02' }), /through today/);
+  for (const bad of [{}, { from: '2026-06-01' }])
+    await assert.rejects(report(bad), /Choose today, week, month or both/);
+  await assert.rejects(report({ period: 'week', from: '2026-06-01', to: '2026-06-02' }), /not both/);
+  await assert.rejects(report({ from: '2025-01-01', to: '2026-06-01' }), /up to 366/);
 });
 
 test('helper arguments cover entries, ranges and notes, and keep strict syntax', async () => {
@@ -158,6 +159,7 @@ test('helper arguments cover entries, ranges and notes, and keep strict syntax',
     to: '2026-06-02',
   });
   assert.deepEqual(await parsed('start', '1', '--note', 'Plan'), { op: 'start', id: 1, note: 'Plan' });
+  assert.deepEqual(await parsed('stop', '1', '--note', 'Plan'), { op: 'stop', id: 1, note: 'Plan' });
   assert.deepEqual(await parsed('edit', '4', '--note', 'Plan'), { op: 'edit', entryId: 4, note: 'Plan' });
   assert.deepEqual(await parsed('add', '1', '2026-06-01', '5', 'x', '--note', 'Plan'), {
     op: 'add',
@@ -171,7 +173,7 @@ test('helper arguments cover entries, ranges and notes, and keep strict syntax',
     ['entries', '2026-06-01'],
     ['entries', '2026-06-01', '2026-06-02', '0'],
     ['report', '2026-06-01', 'x'],
-    ['stop', '1', '--note', 'Plan'],
+    ['stop', '1', 'Plan'],
     ['edit', '4'],
     ['start', '1', '--note'],
   ])
@@ -510,6 +512,50 @@ test('a week of automatic changes stays available and one undo covers all of the
   );
   assert.ok(entries.some((e) => e.id === manual) && entries.some((e) => e.note === 'Checked'));
   assert.throws(() => act({ kind: 'undoSince', ...scope }), /nothing left/);
+});
+
+test('bulk undo recognizes a timer that its stop added a note to', async (t) => {
+  const { call, state, act, service, store, tick } = fixture(t, 'routine');
+  await call({ op: 'start', id: 1, note: 'Plan' });
+  tick(minute);
+  await call({ op: 'stop', id: 1, note: 'Done' });
+  assert.equal(store().snapshot().entries[0].note, 'Plan\nDone');
+  const repeated = await call({ op: 'stop', id: 1, note: 'Again' });
+  assert.deepEqual([repeated.unchanged, repeated.noteSaved], [true, false]);
+
+  act({ kind: 'start', id: 2 });
+  tick(minute);
+  await call({ op: 'stop', id: 2, note: 'Stopped' });
+  const scope = { source: 'Helper', client: 1, since: noon };
+  const { timers, stopped, changed } = service().previewUndo(scope, state().revision);
+  assert.deepEqual([timers, stopped, changed], [1, 1, 0]);
+  act({ kind: 'undoSince', ...scope });
+  assert.deepEqual(
+    store()
+      .snapshot()
+      .entries.map((e) => [e.projectId, e.note]),
+    [[2, 'Stopped']],
+  );
+});
+
+test('a note added to a timer cancels a stop that was approved for different text', async (t) => {
+  const { call, state, act, answer, store, tick } = fixture(t);
+  act({ kind: 'start', id: 1 });
+  tick(minute);
+  const timer = store().snapshot().entries[0];
+  const stop = call({ op: 'stop', id: 1, note: 'Done' });
+  // Unrelated work leaves the request alone.
+  act({ kind: 'start', id: 2, mode: 'parallel' });
+  assert.equal(state().pending?.op, 'stop');
+  act({ kind: 'save', ...timer, note: 'x'.repeat(498) });
+  await assert.rejects(stop, /changed while approval was pending/);
+  assert.equal(store().entry(timer.id)!.end, null);
+
+  act({ kind: 'save', ...timer, note: 'Plan' });
+  const again = call({ op: 'stop', id: 1, note: 'Done' });
+  answer('allow');
+  await again;
+  assert.equal(store().entry(timer.id)!.note, 'Plan\nDone');
 });
 
 test('bulk undo leaves out assistant projects that the user already deleted', async (t) => {

@@ -79,7 +79,7 @@ export const tools: Record<string, Definition> = {
   time_report: {
     title: 'Get time totals',
     description:
-      'Totals for today or the week so far with period, using the week start set in Clockstitch, or for local dates with from and to (inclusive, up to 366 days). Returns elapsed and summed project milliseconds.',
+      'Totals for a period so far (today, week or month) with period, using the week start set in Clockstitch, or for local dates with from and to (inclusive, up to 366 days). Returns elapsed and summed project milliseconds.',
     input: {
       period: periodField.optional(),
       from: date('First local date, with to').optional(),
@@ -95,6 +95,29 @@ export const tools: Record<string, Definition> = {
     },
     annotations: read,
     request: (args) => ({ op: 'report', ...args }),
+  },
+  project_budgets: {
+    title: 'Get hour budgets',
+    description:
+      'Current hour budgets for active projects: limit, used and remaining milliseconds. Tracked budgets count recorded time and billable budgets count rounded billable time. Rates and earnings are never included.',
+    output: {
+      budgets: z.array(
+        z.looseObject({
+          projectId: id,
+          name: z.string(),
+          period: z.string(),
+          from: instant.nullable(),
+          until: instant.nullable(),
+          basis: z.string().describe('tracked or billable'),
+          limitMs: ms,
+          usedMs: ms,
+          remainingMs: ms,
+          percent: z.number(),
+        }),
+      ),
+    },
+    annotations: read,
+    request: () => ({ op: 'budgets' }),
   },
   list_entries: {
     title: 'List time entries',
@@ -213,8 +236,9 @@ export const tools: Record<string, Definition> = {
   },
   stop_timer: {
     title: 'Stop timer',
-    description: 'Request to stop one project timer. Returns the completed entry.',
-    input: { projectId: id },
+    description:
+      'Request to stop one project timer. Returns the completed entry. A note goes below any note the timer already has. If it does not fit, the timer keeps running. If the timer was already stopped, unchanged is true and a note is not saved.',
+    input: { projectId: id, note: note('Describes the work.') },
     output: {
       projectId: id,
       running: z.boolean(),
@@ -222,10 +246,11 @@ export const tools: Record<string, Definition> = {
       switched: flag,
       entryId: id.optional(),
       ...z.object(span).partial().shape,
+      noteSaved: flag,
       warning,
     },
     annotations: { ...change, idempotentHint: true },
-    request: ({ projectId }) => ({ op: 'stop', id: projectId }),
+    request: ({ projectId, note }) => ({ op: 'stop', id: projectId, note }),
   },
 };
 

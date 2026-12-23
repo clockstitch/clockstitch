@@ -48,6 +48,7 @@ import {
   type ProjectUse,
   type UndoScope,
   addDays,
+  appendNote,
   weekStart,
 } from './model';
 import { RunningTime } from './running-time';
@@ -541,6 +542,14 @@ export class Tracker {
           break;
         case 'stop':
           project(a.id);
+          if (a.note) {
+            const open = get('SELECT id,note FROM sessions WHERE projectId=? AND end IS NULL', a.id);
+            if (!open) throw Error('This timer is no longer running.');
+            const current = String(open.note);
+            const next = appendNote(current, a.note);
+            run('UPDATE sessions SET note=? WHERE id=?', next, open.id as number);
+            if (change) change = { ...change, noteLength: next.length - current.length };
+          }
           end(a.id);
           break;
         case 'stopAll':
