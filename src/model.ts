@@ -41,8 +41,11 @@ export type ClientAccess = 'read' | 'ask' | 'routine';
 export const assistants = {
   grok: 'Grok Bot',
   claude: 'Claude Code',
+  claudeDesktop: 'Claude Desktop',
   codex: 'Codex',
+  cursor: 'Cursor',
   gemini: 'Gemini CLI',
+  vscode: 'VS Code',
   other: 'Other assistant',
 } as const;
 export type Assistant = keyof typeof assistants;
@@ -53,8 +56,12 @@ export type Client = {
   access: ClientAccess;
   connected?: boolean;
 };
+// Automatic changes per connection. Past either limit Clockstitch asks again.
+export const routineLimits = { hour: 100, day: 300 } as const;
 export type Activity = {
   overlap?: ResumeOverlap;
+  // Missing on changes recorded before connections were tracked by ID.
+  clientId?: number | null;
   id: number;
   at: number;
   source: string;
@@ -66,15 +73,33 @@ export type Activity = {
   undone: boolean;
   canUndo: boolean;
 };
+export type ActivityPage = { rows: Activity[]; more: boolean };
+// The changes one assistant made automatically since a point in time.
+export type UndoScope = { source: string; client: number | null; since: number };
+export type UndoPlan = {
+  add: number;
+  // A start and its stop, undone together by removing the entry.
+  timers: number;
+  // Timers that are still running and would lose their time.
+  running: number;
+  create: number;
+  // Timers the assistant stopped but did not start. Resuming them would count
+  // all time since, so that stays a separate decision.
+  stopped: number;
+  changed: number;
+};
 export type Source = 'Local MCP' | 'Desktop helper';
 export type Proposal = {
   id: string;
   source: string;
   expires: number;
+  // Asked only because the connection used up its automatic changes.
+  limited?: boolean;
 } & (
-  | { op: 'start' | 'stop'; projectId: number }
+  | { op: 'start'; projectId: number; note?: string }
+  | { op: 'stop'; projectId: number }
   | { op: 'create'; name: string }
-  | { op: 'add'; projectId: number; start: number; end: number; overlap: boolean }
+  | { op: 'add'; projectId: number; start: number; end: number; overlap: boolean; note?: string }
   | {
       op: 'edit' | 'delete';
       projectId: number;
@@ -82,6 +107,10 @@ export type Proposal = {
       start: number;
       end: number;
       previousEnd: number;
+      overlap?: boolean;
+      note?: string;
+      // Says that a note is there, never what it contains.
+      replacesNote?: boolean;
     }
   | { op: 'import' }
   | { op: 'export' }
@@ -217,6 +246,8 @@ export type UpdateStatus = {
     | 'restarting'
     | 'error';
 };
+// Opened the other app, showed the file in its folder, or neither.
+export type InstallResult = 'opened' | 'folder' | 'failed';
 type HistoryReply = Entry[] | { blocks: string[] };
 
 export function unpackWeek(reply: HistoryReply) {
@@ -262,6 +293,9 @@ export type Bridge = {
   checkHelper: (client: number) => Promise<void>;
   backup: (task: BackupTask) => Promise<BackupReply>;
   onBackup: (listener: (status: BackupStatus) => void) => () => void;
+  activity: (limit: number) => Promise<ActivityPage>;
+  previewUndo: (scope: UndoScope, revision: number) => Promise<UndoPlan>;
+  installAssistant: (client: number) => Promise<InstallResult>;
   dispatch: (revision: number, action: Action) => Promise<{ error?: string }>;
   subscribe: (listener: (update: StateUpdate) => void) => () => void;
   show: (view: string) => void;
@@ -279,6 +313,10 @@ export function projectKey(name: string) {
 // Strip control, bidi/format and Unicode line-separator characters from plain-text labels.
 export function sanitizeLabel(text: string) {
   return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').trim();
+}
+// Text from an assistant becomes one plain line, the same as a project name.
+export function sanitizeNote(text: string) {
+  return sanitizeLabel(text.replace(/\p{Cs}/gu, ''));
 }
 // Profiles and backups from before drag-and-drop order fall back to pins, then creation order.
 export function ordered(projects: Project[]) {

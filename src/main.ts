@@ -3,6 +3,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { BackupClient } from './backup-client';
 import { registerAlertIpc, registerNotificationIdentity, startBudgets } from './main/alerts';
+import { watchApprovals } from './main/approvals';
 import { registerAssets } from './main/assets';
 import { createBridge, registerAssistantIpc } from './main/assistants';
 import { checkBackups, registerBackupIpc, scheduleBackups } from './main/backup-tasks';
@@ -72,6 +73,7 @@ function boot() {
   registerAssistantIpc(ctx);
   registerWindowIpc(ctx);
   openMainWindow(ctx);
+  watchApprovals(ctx);
   enableUpdates(ctx);
   createTray(ctx);
   createMenu(ctx);

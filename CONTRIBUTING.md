@@ -34,6 +34,10 @@ The optional `action` accepts `projects`, `copies` or `assistants`. Omit it for 
 
 **Reviewers** compare the decision with the diff. Verify the ID is new for a new feature and unchanged for an edit. Check any affected shortcut from **What’s new**, including when a feature is renamed or removed. Confirm **Release history** stays read-only. Use `npm start` to preview pending entries under **Unreleased**. The PR quality job runs `npm run test:upgrades` with all stable tags to check the catalog against published history before merging.
 
+## Dependencies
+
+Add a package to `dependencies` if code in `src/` imports it at run time, even though the build bundles it. Everything else goes in `devDependencies`. The build fails if it would ship a development-only package.
+
 ## Prevent repeat failures
 
 For a significant bug or recurring review correction, include the following evidence in the PR.

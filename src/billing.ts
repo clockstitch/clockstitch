@@ -62,6 +62,22 @@ function effective<T extends { effective: string }>(rows: T[] | undefined, day: 
 export function defaultAt(data: BillingData | undefined, day: string): Rounding {
   return effective(data?.defaults, day)?.rounding ?? exact;
 }
+// Whether this time, or only another part of its billing dates, has been
+// marked as billed.
+export function billedDuring(
+  billing: BillingData | undefined,
+  projectId: number,
+  from: number,
+  until: number,
+): 'time' | 'day' | undefined {
+  const locks = billing?.locks?.filter((lock) => lock.projectId === projectId) ?? [];
+  if (!locks.length) return;
+  if (locks.some((lock) => lock.from < until && lock.until > from)) return 'time';
+  const { dayStart, addDays } = calendarFor(billing!.zone);
+  const first = dayStart(from),
+    last = addDays(dayStart(Math.max(from, until - 1)), 1);
+  return locks.some((lock) => lock.from < last && lock.until > first) ? 'day' : undefined;
+}
 // Automatic changes must not touch billed work, a finished budget period or one
 // with overage decisions.
 export function openToRoutine(
@@ -75,9 +91,7 @@ export function openToRoutine(
   const calendar = calendarFor(billing.zone);
   const { dateKey, dayStart, addDays } = calendar;
   const day = dayStart(t);
-  const next = addDays(day, 1);
-  if (billing.locks?.some((lock) => lock.projectId === projectId && lock.from < next && lock.until > day))
-    return false;
+  if (billedDuring(billing, projectId, day, addDays(day, 1))) return false;
   const { budget } = policyAt(billing, projectId, dateKey(day));
   const period = budget ? budgetPeriod(budget, day, weekHistory(data), calendar) : undefined;
   if (!period) return true;

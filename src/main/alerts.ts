@@ -65,7 +65,7 @@ try { $n.get_Setting().ToString() } catch {
   return 'unknown';
 }
 
-function checkAlertPermission() {
+export function checkAlertPermission() {
   permissionCheck ??= nativePermission().finally(() => {
     permissionCheck = undefined;
   });

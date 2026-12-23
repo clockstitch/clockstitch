@@ -481,7 +481,9 @@ try {
     'delete_time',
     'edit_time',
     'export_csv',
+    'get_context',
     'import_csv',
+    'list_entries',
     'list_projects',
     'running_timers',
     'start_timer',
@@ -494,6 +496,13 @@ try {
   const report = (await call('time_report', { period: 'today' })).content[0].text;
   assert(!report.includes('Private details'));
   assert(JSON.parse(report).projectMs >= JSON.parse(report).elapsedMs);
+  const context = (await call('get_context')).structuredContent;
+  assert.equal(context.access, 'read');
+  const range = { from: context.today, to: context.today };
+  const listed = await call('list_entries', range);
+  assert.ok(listed.structuredContent.entries.some((e) => e.running));
+  assert.ok(!listed.content[0].text.includes('Private details'));
+  assert.deepEqual((await helper('entries', range.from, range.to)).truncated, false);
   assert.equal((await call('start_timer', { projectId: 1 })).isError, true);
   await page.getByLabel('Permissions for Local assistant').selectOption('ask');
   await waitForState((s) => s.clients[0].access, 'ask');
@@ -535,6 +544,14 @@ try {
   }
   const deniedByButton = call('stop_timer', { projectId: 2 });
   await wait('Timer request');
+  // Recorded by the windowless preload instead of reaching the desktop.
+  const notices = await app.evaluate(() =>
+    globalThis.background?.notices.map(({ title, actions }) => ({ title, actions: actions?.length ?? 0 })),
+  );
+  if (notices) {
+    assert.match(notices.at(-1).title, /^Local assistant wants to stop the timer for /);
+    assert.equal(notices.at(-1).actions, 0);
+  }
   await click('Deny');
   assert((await deniedByButton).isError);
   assert.equal(await page.getByLabel('Project name').inputValue(), 'Unsaved project');

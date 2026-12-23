@@ -26,6 +26,7 @@ export async function prepareToQuit(ctx: Context) {
 
 export function closeResources(ctx: Context) {
   stopBudgets(ctx);
+  ctx.approvals?.close();
   ctx.bridge?.stop();
   ctx.service?.close();
   ctx.tray?.destroy();
